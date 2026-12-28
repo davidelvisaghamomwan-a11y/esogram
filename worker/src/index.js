@@ -9915,22 +9915,97 @@ async function requestAccountDataDownload(request, env) {
   const email = String(body.email ?? user.email ?? '').trim();
   if (!email) throw new HttpError(400, 'email_required', 'Add an email address first');
   const at = now();
+  const expiresAt = addDays(at, 7);
+  const requestId = `dl_${crypto.randomUUID()}`;
+  let archiveKey = null;
+  let archiveUrl = null;
+  let status = 'queued';
+  let ready = false;
+
+  // Build and store a JSON export in R2 when the bucket binding is available.
+  if (env.FILES?.put) {
+    try {
+      const [profile, posts, comments, likes, saves, following, followers] = await Promise.all([
+        one(env, 'SELECT id, username, display_name, email, bio, website, is_private, is_verified, created_at FROM users WHERE id = ?', user.id),
+        all(env, 'SELECT id, media_type, caption, tags, audience, created_at FROM posts WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 500', user.id),
+        all(env, 'SELECT id, post_id, body, parent_id, created_at FROM comments WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 500', user.id),
+        all(env, 'SELECT post_id, created_at FROM likes WHERE user_id = ? ORDER BY created_at DESC LIMIT 500', user.id),
+        all(env, 'SELECT post_id, created_at FROM saves WHERE user_id = ? ORDER BY created_at DESC LIMIT 500', user.id),
+        all(env, 'SELECT following_id, created_at FROM follows WHERE follower_id = ? ORDER BY created_at DESC LIMIT 500', user.id),
+        all(env, 'SELECT follower_id, created_at FROM follows WHERE following_id = ? ORDER BY created_at DESC LIMIT 500', user.id),
+      ]);
+      const archive = JSON.stringify({
+        exported_at: at,
+        expires_at: expiresAt,
+        profile,
+        posts,
+        comments,
+        likes,
+        saves,
+        following,
+        followers,
+      }, null, 2);
+      archiveKey = `exports/${user.id}/${requestId}.json`;
+      await env.FILES.put(archiveKey, archive, {
+        httpMetadata: { contentType: 'application/json; charset=utf-8' },
+      });
+      archiveUrl = mediaUrl(request, archiveKey, env);
+      status = 'ready';
+      ready = true;
+    } catch {
+      archiveKey = null;
+      archiveUrl = null;
+    }
+  }
+
   await run(
     env,
     'INSERT INTO account_data_requests (id, user_id, email, status, created_at) VALUES (?,?,?,?,?)',
-    `dl_${crypto.randomUUID()}`,
+    requestId,
     user.id,
     email,
-    'queued',
+    status,
     at
   );
+
+  // Send confirmation email via Resend in the background when configured.
+  const subject = 'Your Esogram data export request';
+  const textLines = [
+    `Hi ${user.display_name || user.username || 'there'},`,
+    '',
+    ready && archiveUrl
+      ? `Your Esogram data archive is ready and will expire in 7 days (${expiresAt}).`
+      : `Your Esogram data archive request has been queued and will expire in 7 days (${expiresAt}).`,
+    ...(ready && archiveUrl ? ['', `Download link: ${archiveUrl}`] : []),
+    '',
+    'If you did not request this, you can safely ignore this email.',
+  ];
+  const text = textLines.join('\n');
+  const html = textLines.map((line) =>
+    line.startsWith('Download link: ')
+      ? `<p>Download link: <a href="${supportHtmlEscape(archiveUrl)}">${supportHtmlEscape(archiveUrl)}</a></p>`
+      : line ? `<p>${supportHtmlEscape(line)}</p>` : ''
+  ).join('');
+  inBackground(
+    request,
+    sendResendSupportEmail(env, {
+      to: email,
+      subject,
+      text,
+      html,
+      idempotencyKey: `data-export-${requestId}`,
+    }).catch(() => {})
+  );
+
   return json({
     email,
-    url: null,
-    ready: false,
+    url: archiveUrl,
+    ready,
     requestedAt: at,
-    expiresAt: addDays(at, 7),
-    message: 'Your archive is queued. The link arrives by email when it is ready.',
+    expiresAt,
+    message: ready
+      ? 'Your archive is ready. We also sent the link to your email (expires in 7 days).'
+      : 'Your archive is queued. The link arrives by email when it is ready.',
   });
 }
 

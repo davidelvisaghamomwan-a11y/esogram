@@ -93,7 +93,7 @@ export default function DataDownloadScreen() {
       setArchiveBusy(false);
       show(
         result.ok
-          ? `Archive requested. The link comes by email within 48 hours and expires in 4 days.`
+          ? `Archive requested. The link comes by email within 48 hours and expires in 7 days.`
           : result.message
       );
       return;
