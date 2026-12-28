@@ -32,6 +32,7 @@ import { useBlockedStore } from '@/store/blockedStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useFeedStore } from '@/store/feedStore';
 import { isFeedApiConfigured, loadHomeFeed, type FeedComment } from '@/lib/feed';
+import { useLiveCounts } from '@/lib/liveCounts';
 import { fetchPostById } from '@/lib/api';
 import { orderPhotoPosts } from '@/lib/exploreViewer';
 import { archivePostEverywhere, deleteModeratedPostOptimistically, deletePostOptimistically } from '@/lib/postRemoval';
@@ -100,7 +101,11 @@ export default function PostDetailScreen() {
     enabled: Boolean(postId),
     fallbackComments: feedComments,
   });
-  const commentCount = Math.max(threadCommentCount, (comments[postId] ?? []).length);
+  // Live comment count (refreshed every 15 s) wins; the thread is the fallback.
+  const commentCount = post?.liveCommentCount ?? Math.max(threadCommentCount, (comments[postId] ?? []).length);
+  const applyLiveCounts = useProfileStore((state) => state.applyLiveCounts);
+  const liveIds = useMemo(() => (postId ? [postId] : []), [postId]);
+  useLiveCounts(liveIds, applyLiveCounts);
 
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [tagsOpen, setTagsOpen] = useState(false);

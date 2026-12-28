@@ -64,6 +64,7 @@ import {
   recordAdEvent,
 } from '@/lib/api';
 import { isFeedApiConfigured, loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
+import { isHeldByLocalChange, markLocalLikeChange, useLiveCounts } from '@/lib/liveCounts';
 import { fetchAllFollowingRemote } from '@/lib/followApi';
 import { readCachedAi, readCachedHome, syncHomeCache, writeCachedAi, writeCachedHome } from '@/lib/feedCache';
 import { takeAndroidHomePage, takeAndroidHomeProfile } from '@/lib/androidHomeLaunch';
@@ -814,6 +815,7 @@ const Home = () => {
   const handleToggleLike = useCallback(async (post) => {
     if (!guardRestrictedAction('like')) return;
     const liked = !post.likedByMe;
+    markLocalLikeChange(post.id);
     setPosts((current) =>
       current.map((item) =>
         item.id === post.id
@@ -992,6 +994,24 @@ const Home = () => {
   );
   // The dropdown decides which posts reach the list; blocked, muted and gone
   // accounts are filtered out first, as before.
+  // Live counts: likes and comments on the loaded posts refresh every 15 s.
+  // Only posts whose numbers actually moved are replaced, so the list does
+  // not redraw when nothing changed.
+  const applyLiveCounts = useCallback((counts) => {
+    setPosts((current) => {
+      let changed = false;
+      const next = current.map((post) => {
+        const live = counts[post.id];
+        if (!live || isHeldByLocalChange(post.id)) return post;
+        if (post.likes === live.likes && Boolean(post.likedByMe) === live.liked && post.liveCommentCount === live.comments) return post;
+        changed = true;
+        return { ...post, likes: live.likes, likedByMe: live.liked, liveCommentCount: live.comments };
+      });
+      return changed ? next : current;
+    });
+  }, []);
+  const liveCountIds = useMemo(() => posts.map((post) => post.id), [posts]);
+  useLiveCounts(liveCountIds, applyLiveCounts);
   const feedPosts = useMemo(() => {
     // A caption edited from this screen is newer than the page that loaded it.
     const withEdits = posts.map((post) =>

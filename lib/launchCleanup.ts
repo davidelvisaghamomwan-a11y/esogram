@@ -1,10 +1,8 @@
 /**
  * Launch cleanup for transient UI, route and draft state.
  *
- * Navigation is never persisted or restored: every cold start opens the normal
- * entry route (auth gate or Home). On an app version/build change, transient
- * draft and sheet snapshots are cleared too, while auth session tokens and
- * user preferences (language, theme, account settings) stay untouched.
+ * A minimal account-scoped route may be restored after session verification.
+ * Drafts, media picker state, editor state and transient sheets are never restored.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
@@ -19,9 +17,11 @@ export const EDITOR_DRAFTS_KEY = 'esogram.editor.drafts.v1';
 export const DM_DRAFTS_KEY = 'esogram.dm.drafts.v1';
 export const STORY_STORE_KEY = 'instaclone.stories.v1';
 export const SHARED_EDITOR_DRAFT_PREFIX = 'esogram.shared-editor-draft.v1.';
+export const BACKGROUND_RESUME_KEY = 'esogram.background.resume.v1';
 
 const ALWAYS_CLEAR_KEYS = [LEGACY_RESUME_STATE_KEY, LEGACY_MEDIA_PICKER_KEY];
 const VERSION_CLEAR_KEYS = [
+  BACKGROUND_RESUME_KEY,
   LEGACY_RESUME_STATE_KEY,
   LEGACY_MEDIA_PICKER_KEY,
   CREATE_DRAFTS_KEY,

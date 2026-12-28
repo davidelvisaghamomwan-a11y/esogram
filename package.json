@@ -14,7 +14,8 @@
     "test:media": "node scripts/media-plan.test.mts",
     "test:screens": "node scripts/screens.test.mts",
     "reels-format": "node scripts/reels-format-check.mjs",
-    "reels-caption": "node scripts/reels-caption-check.mjs"
+    "reels-caption": "node scripts/reels-caption-check.mjs",
+    "test:brightdata-instagram": "node scripts/brightdata-instagram.test.mjs"
   },
   "dependencies": {
     "@config-plugins/react-native-webrtc": "13.0.0",
