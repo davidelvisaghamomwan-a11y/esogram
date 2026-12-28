@@ -679,7 +679,7 @@ export function scoreCandidate(post, profile = {}, context = {}) {
   const weights = context.surface === 'reels'
     ? { interest: 0.17, watch: 0.34, relationship: 0.06, engagement: 0.39, recency: 0.03, quality: 0.01 }
     : context.surface === 'home'
-      ? { interest: 0.22, watch: 0.30, relationship: 0.07, engagement: 0.34, recency: 0.03, quality: 0.04 }
+      ? { interest: 0.19, watch: 0.24, relationship: 0.16, engagement: 0.26, recency: 0.11, quality: 0.04 }
       : RANK_WEIGHTS;
   const normalizedTopicAffinity = 1 - Math.exp(-affinity / 4.5);
   const hashtagAffinity = 1 - Math.exp(-hashtagTotal / 4.5);
@@ -903,8 +903,8 @@ export function rankHomeRows(rows, profile = {}, options = {}) {
     }));
     if (options.diversify === false) ordered = withMix;
     else {
-      const unseenOrdered = diversifyRankingOrder(withMix.filter((item) => !item.post.seen));
-      const seenOrdered = diversifyRankingOrder(withMix.filter((item) => item.post.seen), { after: unseenOrdered.at(-1) ?? null });
+      const unseenOrdered = diversifyRankingOrder(withMix.filter((item) => !item.post.seen), { creatorCap: 2, creatorWindow: 6 });
+      const seenOrdered = diversifyRankingOrder(withMix.filter((item) => item.post.seen), { creatorCap: 2, creatorWindow: 6, after: unseenOrdered.at(-1) ?? null });
       ordered = [...unseenOrdered, ...seenOrdered];
     }
   } else {

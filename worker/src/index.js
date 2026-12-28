@@ -944,12 +944,12 @@ async function rankedSurfaceRows(env, viewer, surface, offset, limit, options = 
   };
   let ordered;
   if (home) {
-    const unseenOrdered = diversify(rankedRows.filter((row) => !row.seen));
+    const unseenOrdered = diversify(rankedRows.filter((row) => !row.seen), 2);
     const seenRows = rankedRows.filter((row) => row.seen);
     // Seen posts are mixed with a new seed for each Home open, so the same
     // post does not sit at the top every time after the user has seen it.
     const seenPool = Number.isInteger(options.seenSeed) ? seededShuffle(seenRows, options.seenSeed) : seenRows;
-    const seenOrdered = diversify(seenPool, 0, unseenOrdered.at(-1) ?? null);
+    const seenOrdered = diversify(seenPool, 2, unseenOrdered.at(-1) ?? null);
     ordered = [...unseenOrdered, ...seenOrdered];
   } else {
     ordered = diversify(rankedRows, 2);
@@ -4354,6 +4354,11 @@ async function home(request, env) {
     nextCursor = btoa(JSON.stringify({ v: 3, seen: Boolean(lastSeen), createdAt: last.created_at, id: last.id }));
   } else if (!mixed && !viewer && rows.length === limit && last) {
     nextCursor = encodeCursor(last.created_at, last.id);
+  }
+  // Signed-out For You pages keep the SQL cursor boundary above so paging
+  // never skips or duplicates rows, then rank and space creators within each page.
+  if (!mixed && !viewer && view === 'for_you' && visible.length > 1) {
+    visible = rankHomeRows(visible, {}, { limit: visible.length, scoreOrder: true, now: now() }).rows;
   }
   return json({
     posts: (await mapPosts(request, env, visible, viewer?.id ?? null)).map((post) => ({ ...post, source:visible.find((row) => row.id === post.id)?.feed_source ?? undefined })),
