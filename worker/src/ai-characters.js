@@ -1,3 +1,4 @@
+import { brightDataInstagramPage } from './brightdata-instagram.js';
 import { AI_ADMIN_FOLLOW_SCHEMA, adminFollowStatements, aiAdminFollowStatus, getAiFollowAdmin, repairAiAdminFollows } from './ai-admin-follow.js';
 import { AI_COMMENT_SCHEMA, runGroundedAiComments } from './ai-comments.js';
 import { boundGeneratedCaption, captionIssue } from '../../lib/textLimits.js';
@@ -591,6 +592,13 @@ function instagramProviderIssue(provider, error) {
     if (/no profile media|no posts/i.test(detail)) return 'Apify: no profile media returned';
     return 'Apify: unavailable';
   }
+  if (provider === 'Bright Data') {
+    if (/not configured/i.test(detail)) return 'Bright Data: API key not configured';
+    if (/returned 401|unauthorized/i.test(detail)) return 'Bright Data: API key rejected';
+    if (/returned 402|insufficient funds|account is suspended/i.test(detail)) return 'Bright Data: account balance or activation required';
+    if (/still running|timeout/i.test(detail)) return 'Bright Data: collection timed out; retry shortly';
+    return 'Bright Data: unavailable';
+  }
   const label = galleryIssueLabel(detail);
   const reason = instaloaderReason(detail);
   return reason ? `${label} (${reason})` : label;
@@ -793,6 +801,14 @@ async function serpApiPage(env, username, pageToken, HttpError = InstagramImport
   for (const attempt of attempts) {
     const result = await attempt();
     if (result) return result;
+  }
+
+  // Bright Data is the independent managed fallback when SerpApi/Apify and
+  // the self-hosted extractor are unavailable. It discovers posts and Reels
+  // separately from the profile record so direct media URLs reach the R2 importer.
+  if (String(env.BRIGHTDATA_API_KEY ?? '').trim() && !deadline?.aborted) {
+    try { return await brightDataInstagramPage(env, username, deadline); }
+    catch (error) { failures.push(instagramProviderIssue('Bright Data', error)); }
   }
 
   // One bounded SerpApi retry after the alternate providers have been tried.
@@ -1302,7 +1318,7 @@ export async function syncConnectedAiCharacterInstagram(env, character, timestam
     const apifyByShortcode = new Map();
     let apifyFailed = false;
     if (fresh.length) {
-      let items = ['apify', 'gallery-dl', 'instaloader'].includes(first.provider) && Array.isArray(first.mediaItems) && first.mediaItems.length ? first.mediaItems : null;
+      let items = ['apify', 'gallery-dl', 'instaloader', 'brightdata'].includes(first.provider) && Array.isArray(first.mediaItems) && first.mediaItems.length ? first.mediaItems : null;
       if (!items && String(env.APIFY_TOKEN ?? '').trim()) {
         try { items = await apifyPosts(env, username, 30); }
         catch { apifyFailed = true; }
@@ -1311,6 +1327,12 @@ export async function syncConnectedAiCharacterInstagram(env, character, timestam
         try {
           const fallback = await galleryDlPosts(env, username, 30);
           if (Array.isArray(fallback) && fallback.length) items = fallback;
+        } catch { apifyFailed = true; }
+      }
+      if ((!Array.isArray(items) || !items.length) && String(env.BRIGHTDATA_API_KEY ?? '').trim()) {
+        try {
+          const fallback = await brightDataInstagramPage(env, username);
+          if (Array.isArray(fallback.mediaItems) && fallback.mediaItems.length) items = fallback.mediaItems;
         } catch { apifyFailed = true; }
       }
       if (Array.isArray(items)) {
