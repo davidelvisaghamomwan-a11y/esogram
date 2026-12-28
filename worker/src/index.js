@@ -4329,7 +4329,7 @@ async function home(request, env) {
 // reopen is served from one row. Every write runs inside its own request, so
 // nothing outlives the response.
 const HOME_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
-const HOME_INVALIDATING_PATH = /^\/api\/(block\/|mute\/|follow\/|users\/[^/]+\/follow$|followers\/|posts\/[^/]+$)/;
+const HOME_INVALIDATING_PATH = /^\/api\/(block\/|mute\/|follow\/|users\/[^/]+\/follow$|followers\/|posts\/[^/]+$|posts\/[^/]+\/repost$)/;
 
 async function homeFromSnapshot(request, env, url) {
   if (url.searchParams.has('cursor') || (url.searchParams.get('view') ?? 'for_you') !== 'for_you' ||
