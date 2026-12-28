@@ -99,6 +99,7 @@ export type ThemeColors = {
   giftAccent: string;
   giftSurface: string;
   giftText: string;
+  giftSend: string;
   /** Top gifter badges in a live: first, second and third. */
   rankGold: string;
   rankSilver: string;
@@ -208,6 +209,7 @@ const LIGHT: ThemeColors = {
   giftAccent: '#D69A00',
   giftSurface: '#7A4A00',
   giftText: '#FFE7A0',
+  giftSend: '#FF2856',
   rankGold: '#D4A017',
   rankSilver: '#9AA0A6',
   rankBronze: '#A9713A',
@@ -289,6 +291,7 @@ const DARK: ThemeColors = {
   giftAccent: '#FFC107',
   giftSurface: '#5C3900',
   giftText: '#FFE7A0',
+  giftSend: '#FF2856',
   rankGold: '#E0B341',
   rankSilver: '#B9BEC4',
   rankBronze: '#C08552',

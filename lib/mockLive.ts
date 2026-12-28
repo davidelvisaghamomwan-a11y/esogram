@@ -5,6 +5,7 @@
  * is invented for a real host: `SAMPLE_STREAM_URL` is a public test clip, used
  * only by the seeded viewer demo so the player has something to show.
  */
+import { ALL_GIFT_SHEET_ITEMS } from '@/data/mockGifts';
 import type { SettingsIcon } from '@/lib/settingsData';
 
 /* -------------------------------------------------------------------------- */
@@ -145,7 +146,17 @@ export const GIFTS: Gift[] = [
 ];
 
 export function giftById(id: string): Gift | undefined {
-  return GIFTS.find((gift) => gift.id === id);
+  const existing = GIFTS.find((gift) => gift.id === id);
+  if (existing) return existing;
+  const sheet = ALL_GIFT_SHEET_ITEMS.find((item) => item.id === id);
+  if (!sheet) return undefined;
+  return {
+    id: sheet.id,
+    name: sheet.name,
+    emoji: sheet.emoji,
+    price: sheet.priceCoins,
+    big: sheet.priceCoins >= 50,
+  };
 }
 
 /* -------------------------------------------------------------------------- */

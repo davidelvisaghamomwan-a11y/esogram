@@ -87,18 +87,57 @@ export const SEND_GIFT_ITEMS: GiftItem[] = [
   { id: 'gift-cake', name: 'Cake', emoji: '🧁', priceCoins: 200, priceUSD: 2, category: 'food', isPremium: false },
 ];
 
+export type GiftSheetTab = 'gifts' | 'interactive' | 'exclusive';
+
+export const GIFT_SHEET_TABS: { key: GiftSheetTab; label: string }[] = [
+  { key: 'gifts', label: 'Gifts' },
+  { key: 'interactive', label: 'Interactive' },
+  { key: 'exclusive', label: 'Exclusive' },
+];
+
 /**
- * The six gifts the gift sheet offers: Reels, a feed post and a profile all use
- * this one list, in the order the reference shows it. The gift is public: the
- * creator is paid at once and the count under the gift icon goes up.
+ * The 4x2 gift grids per tab shared across Reels, Live, feed posts and
+ * profiles. Coins settle against the single wallet in `store/giftStore.ts`.
  */
-export const GIFT_SHEET_ITEMS: GiftItem[] = [
-  { id: 'gift-reel-rose', name: 'Rose', emoji: '🌹', priceCoins: 50, priceUSD: 0.5, category: 'flowers', isPremium: false },
-  { id: 'gift-reel-heart', name: 'Heart', emoji: '❤️', priceCoins: 100, priceUSD: 1, category: 'hearts', isPremium: false },
-  { id: 'gift-reel-sparkle', name: 'Sparkle', emoji: '✨', priceCoins: 200, priceUSD: 2, category: 'hearts', isPremium: false },
-  { id: 'gift-reel-cake', name: 'Cake', emoji: '🎂', priceCoins: 500, priceUSD: 5, category: 'food', isPremium: false },
-  { id: 'gift-reel-coffee', name: 'Coffee', emoji: '☕', priceCoins: 100, priceUSD: 1, category: 'food', isPremium: false },
-  { id: 'gift-reel-hot', name: 'Hot', emoji: '🔥', priceCoins: 300, priceUSD: 3, category: 'luxury', isPremium: false },
+export const GIFT_SHEET_ITEMS_BY_TAB: Record<GiftSheetTab, GiftItem[]> = {
+  gifts: [
+    { id: 'gift-reel-rose', name: 'Rose', emoji: '🌹', priceCoins: 1, priceUSD: 0.01, category: 'flowers', isPremium: false },
+    { id: 'gift-reel-heart', name: 'Heart', emoji: '💗', priceCoins: 5, priceUSD: 0.05, category: 'hearts', isPremium: false },
+    { id: 'gift-reel-crown', name: 'Crown', emoji: '👑', priceCoins: 10, priceUSD: 0.1, category: 'luxury', isPremium: false },
+    { id: 'gift-reel-diamond', name: 'Diamond', emoji: '💎', priceCoins: 30, priceUSD: 0.3, category: 'luxury', isPremium: false },
+    { id: 'gift-reel-confetti', name: 'Confetti', emoji: '🎉', priceCoins: 99, priceUSD: 0.99, category: 'hearts', isPremium: false },
+    { id: 'gift-reel-car', name: 'Sports Car', emoji: '🏎️', priceCoins: 199, priceUSD: 1.99, category: 'luxury', isPremium: true },
+    { id: 'gift-reel-rocket', name: 'Rocket', emoji: '🚀', priceCoins: 500, priceUSD: 5, category: 'luxury', isPremium: true },
+    { id: 'gift-reel-star', name: 'Star', emoji: '⭐', priceCoins: 1000, priceUSD: 10, category: 'luxury', isPremium: true },
+  ],
+  interactive: [
+    { id: 'gift-int-fire', name: 'Fire', emoji: '🔥', priceCoins: 5, priceUSD: 0.05, category: 'hearts', isPremium: false },
+    { id: 'gift-int-clap', name: 'Applause', emoji: '👏', priceCoins: 10, priceUSD: 0.1, category: 'hearts', isPremium: false },
+    { id: 'gift-int-coffee', name: 'Coffee', emoji: '☕', priceCoins: 20, priceUSD: 0.2, category: 'food', isPremium: false },
+    { id: 'gift-int-sparkle', name: 'Sparkles', emoji: '✨', priceCoins: 50, priceUSD: 0.5, category: 'hearts', isPremium: false },
+    { id: 'gift-int-mic', name: 'Mic', emoji: '🎤', priceCoins: 99, priceUSD: 0.99, category: 'luxury', isPremium: false },
+    { id: 'gift-int-cake', name: 'Cake', emoji: '🎂', priceCoins: 150, priceUSD: 1.5, category: 'food', isPremium: false },
+    { id: 'gift-int-panda', name: 'Panda', emoji: '🐼', priceCoins: 299, priceUSD: 2.99, category: 'animals', isPremium: true },
+    { id: 'gift-int-trophy', name: 'Trophy', emoji: '🏆', priceCoins: 499, priceUSD: 4.99, category: 'luxury', isPremium: true },
+  ],
+  exclusive: [
+    { id: 'gift-exc-ring', name: 'Ring', emoji: '💍', priceCoins: 399, priceUSD: 3.99, category: 'luxury', isPremium: true },
+    { id: 'gift-exc-unicorn', name: 'Unicorn', emoji: '🦄', priceCoins: 599, priceUSD: 5.99, category: 'animals', isPremium: true },
+    { id: 'gift-exc-castle', name: 'Castle', emoji: '🏰', priceCoins: 999, priceUSD: 9.99, category: 'luxury', isPremium: true },
+    { id: 'gift-exc-yacht', name: 'Yacht', emoji: '🛥️', priceCoins: 1500, priceUSD: 15, category: 'luxury', isPremium: true },
+    { id: 'gift-exc-jet', name: 'Jet', emoji: '✈️', priceCoins: 2500, priceUSD: 25, category: 'luxury', isPremium: true },
+    { id: 'gift-exc-planet', name: 'Planet', emoji: '🪐', priceCoins: 3999, priceUSD: 39.99, category: 'luxury', isPremium: true },
+    { id: 'gift-exc-dragon', name: 'Dragon', emoji: '🐉', priceCoins: 5000, priceUSD: 50, category: 'animals', isPremium: true },
+    { id: 'gift-exc-universe', name: 'Universe', emoji: '🌌', priceCoins: 9999, priceUSD: 99.99, category: 'luxury', isPremium: true },
+  ],
+};
+
+export const GIFT_SHEET_ITEMS: GiftItem[] = GIFT_SHEET_ITEMS_BY_TAB.gifts;
+
+export const ALL_GIFT_SHEET_ITEMS: GiftItem[] = [
+  ...GIFT_SHEET_ITEMS_BY_TAB.gifts,
+  ...GIFT_SHEET_ITEMS_BY_TAB.interactive,
+  ...GIFT_SHEET_ITEMS_BY_TAB.exclusive,
 ];
 
 /** The Stripe test packages, in the order the shop shows them. */
@@ -118,7 +157,11 @@ export const RECEIVER_SHARE = 0.7;
 export const GIFT_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function itemById(itemId: string): GiftItem {
-  return GIFT_ITEMS.find((item) => item.id === itemId) ?? GIFT_ITEMS[0];
+  return (
+    GIFT_ITEMS.find((item) => item.id === itemId) ??
+    ALL_GIFT_SHEET_ITEMS.find((item) => item.id === itemId) ??
+    GIFT_ITEMS[0]
+  );
 }
 
 export function giftStatusLabel(status: GiftStatus): string {
