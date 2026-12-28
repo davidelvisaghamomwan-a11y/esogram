@@ -90,6 +90,7 @@ async function run(env, sql, ...args) {
 
 const SCHEMA = [
   ...AI_CHARACTER_SCHEMA,
+  `CREATE TABLE IF NOT EXISTS home_page_cache (viewer_id TEXT PRIMARY KEY, body TEXT NOT NULL, built_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS ads (id TEXT PRIMARY KEY, advertiser_id TEXT NOT NULL, title TEXT NOT NULL, description TEXT, media_url TEXT NOT NULL, media_type TEXT NOT NULL CHECK(media_type IN ('IMAGE','VIDEO')), cta_type TEXT NOT NULL CHECK(cta_type IN ('LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE')), cta_url TEXT NOT NULL, target_audience_json TEXT NOT NULL DEFAULT '{}', budget_cents INTEGER NOT NULL CHECK(budget_cents > 0), spent_cents INTEGER NOT NULL DEFAULT 0, bid_cents INTEGER NOT NULL CHECK(bid_cents > 0), pricing TEXT NOT NULL CHECK(pricing IN ('CPM','CPC')), placement TEXT NOT NULL CHECK(placement IN ('FEED','REELS','STORY','EXPLORE')), status TEXT NOT NULL DEFAULT 'DRAFT' CHECK(status IN ('DRAFT','PENDING_REVIEW','ACTIVE','PAUSED','ENDED','REJECTED')), start_at TEXT, end_at TEXT, impressions INTEGER NOT NULL DEFAULT 0, clicks INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'ADVERTISER', advertiser_label TEXT, advertiser_avatar_key TEXT, media_key TEXT)`,
   `CREATE INDEX IF NOT EXISTS idx_ads_delivery ON ads(status, placement, start_at, end_at)`,
   `CREATE INDEX IF NOT EXISTS idx_ads_owner ON ads(advertiser_id, created_at DESC)`,
@@ -335,19 +336,29 @@ const SCHEMA = [
 ];
 
 let schemaReady = false;
-let schemaInitialization = null;
+// The setup state is plain data, never a promise. A promise made by one request
+// cannot be awaited by another: when the first request ends, Cloudflare rejects
+// it for every request still waiting on it. So the first request runs the setup,
+// and the others check back on this flag with their own short timers.
+let schemaSetup = { running: false, startedAt: 0 };
+const SCHEMA_SETUP_STALE_MS = 15000;
 
-function ensureSchema(env) {
-  if (schemaReady) return Promise.resolve();
-  if (!schemaInitialization) {
-    schemaInitialization = initializeSchema(env).then(() => {
-      schemaReady = true;
-    }, (error) => {
-      schemaInitialization = null;
-      throw error;
-    });
+async function ensureSchema(env) {
+  while (!schemaReady) {
+    const stale = !schemaSetup.running || Date.now() - schemaSetup.startedAt > SCHEMA_SETUP_STALE_MS;
+    if (stale) {
+      schemaSetup = { running: true, startedAt: Date.now() };
+      try {
+        await initializeSchema(env);
+        schemaReady = true;
+      } catch (error) {
+        schemaSetup = { running: false, startedAt: 0 };
+        throw error;
+      }
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  return schemaInitialization;
 }
 
 async function initializeSchema(env) {
@@ -4235,6 +4246,49 @@ async function home(request, env) {
   });
 }
 
+// A signed-in viewer's first For You page is kept for a few minutes so a quick
+// reopen is served from one row. Every write runs inside its own request, so
+// nothing outlives the response.
+const HOME_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
+const HOME_INVALIDATING_PATH = /^\/api\/(block\/|mute\/|follow\/|users\/[^/]+\/follow$|followers\/|posts\/[^/]+$)/;
+
+async function homeFromSnapshot(request, env, url) {
+  if (url.searchParams.has('cursor') || (url.searchParams.get('view') ?? 'for_you') !== 'for_you' ||
+      (url.searchParams.get('limit') ?? '10') !== '10') {
+    return null;
+  }
+  const viewer = await currentUser(request, env);
+  if (!viewer) return null;
+  // A cache problem must never fail the feed: on any error, build it fresh.
+  let row = null;
+  try {
+    row = await one(env, 'SELECT body, built_at FROM home_page_cache WHERE viewer_id = ?', viewer.id);
+  } catch (err) {
+    console.error('home snapshot read failed', String(err?.message ?? err));
+  }
+  if (row && Date.now() - Number(row.built_at) < HOME_SNAPSHOT_TTL_MS) {
+    return new Response(row.body, { headers: { 'content-type': JSON_CT, 'cache-control': 'no-store', ...CORS } });
+  }
+  const fresh = await home(request, env);
+  if (fresh.ok) {
+    try {
+      const body = await fresh.clone().text();
+      await run(env, 'INSERT OR REPLACE INTO home_page_cache (viewer_id, body, built_at) VALUES (?,?,?)', viewer.id, body, Date.now());
+    } catch (err) {
+      console.error('home snapshot save failed', String(err?.message ?? err));
+    }
+  }
+  return fresh;
+}
+
+async function clearHomeSnapshots(env) {
+  try {
+    await run(env, 'DELETE FROM home_page_cache');
+  } catch (err) {
+    console.error('home snapshot clear failed', String(err?.message ?? err));
+  }
+}
+
 /** POST /api/posts/:id/seen — records that this viewer saw the post. */
 async function markPostSeen(request, env, params) {
   const user = await requireUser(request, env);
@@ -7543,7 +7597,21 @@ async function serveMedia(request, env, params) {
           : 'private, no-store'
   );
   // HEAD asks for the headers only: a player probes the size before it streams.
-  const body = request.method === 'HEAD' ? null : object.body;
+  let body = request.method === 'HEAD' ? null : object.body;
+  if (kind === 'ai-character') {
+    console.log('ai-character media', JSON.stringify({
+      method: request.method,
+      range: request.headers.get('range'),
+      size: object.size,
+      pieceLength: object.range?.length ?? null,
+      contentType: object.httpMetadata?.contentType ?? null,
+    }));
+  }
+  // AI character files are small. Read them fully before answering so no
+  // storage stream is left running after the response goes out.
+  if (body && kind === 'ai-character' && object.size <= 15 * 1024 * 1024) {
+    body = await object.arrayBuffer();
+  }
   // `range` also describes a full read, so the 206 answer needs a real request
   // range as well.
   if (range && object.range) {
@@ -17241,11 +17309,19 @@ export default {
           }
         }
       }
+      if (request.method === 'GET' && url.pathname === '/api/home') {
+        const snapshot = await homeFromSnapshot(request, env, url);
+        if (snapshot) return snapshot;
+      }
       for (const [method, pattern, handler] of ROUTES) {
         if (method !== request.method) continue;
         const match = pattern.exec(url.pathname);
         if (!match) continue;
-        return await handler(request, env, match.groups ?? {});
+        const response = await handler(request, env, match.groups ?? {});
+        if (request.method !== 'GET' && response.ok && HOME_INVALIDATING_PATH.test(url.pathname)) {
+          await clearHomeSnapshots(env);
+        }
+        return response;
       }
       return json({ error: { code: 'not_found', message: 'No such endpoint' } }, 404);
     } catch (res) {
