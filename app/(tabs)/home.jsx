@@ -508,6 +508,10 @@ const Home = () => {
       const pageRequest = feedView === 'following'
         ? loadFollowingFeedPage({ cursor: null, limit: PAGE_SIZE, sessionSeed: followingSeedRef.current, excludeIds: seenFeedIdsRef.current })
         : (options?.signal ? null : takeAndroidHomePage(feedView, PAGE_SIZE)) ?? loadHomeFeed(null, PAGE_SIZE, feedView, options?.signal);
+      // The ranked Following feed has no story row, so the bubbles come from the normal Following home page.
+      const followingStoryRequest = feedView === 'following'
+        ? loadHomeFeed(null, PAGE_SIZE, 'following', options?.signal).catch(() => null)
+        : null;
       const storySync = options?.signal ? Promise.resolve() : useStoryStore.getState().syncFromServer().catch(() => {});
       if (!options?.signal) {
         void fetchLiveSessions().catch(() => []).then((liveNow) => {
@@ -518,13 +522,14 @@ const Home = () => {
         });
       }
       const page = await pageRequest;
+      const storyPage = followingStoryRequest ? await followingStoryRequest : page;
       networkDone = !page.error;
       if (!isCurrent()) return;
       const safePosts = Array.isArray(page?.posts) ? page.posts.filter((post) => post && typeof post.id === 'string' && post.author && typeof post.author.username === 'string' && Array.isArray(post.media)) : [];
       const hashtagIds = safePosts.filter((post) => post.source === 'followedHashtag').map((post) => post.id);
       if (feedView === 'forYou' && !page.error && seenHashtagPosts.current) setNewHashtagPosts(hashtagIds.filter((id) => !seenHashtagPosts.current.has(id)).length);
       if (feedView === 'forYou' && !page.error) seenHashtagPosts.current = new Set(hashtagIds);
-      const safeStories = Array.isArray(page?.stories) ? page.stories.filter((story) => story && typeof story.id === 'string' && story.author && typeof story.author.username === 'string') : [];
+      const safeStories = Array.isArray(storyPage?.stories) ? storyPage.stories.filter((story) => story && typeof story.id === 'string' && story.author && typeof story.author.username === 'string') : [];
       const filtered = safePosts.filter((post) => !hiddenPostIds.includes(post.id));
       let nextPosts = filtered;
       const focusId = feedView === 'forYou' ? focusTargetRef.current : null;
@@ -574,8 +579,7 @@ const Home = () => {
       // Keep the story tray in sync before adding the feed's story rows, but
       // do not hold the posts while that separate request is pending.
       void storySync.then(() => {
-        // The Following page has no story list, so keep the tray as it is.
-        if (isCurrent() && (feedView !== 'following' || safeStories.length)) setStories(safeStories);
+        if (isCurrent()) setStories(safeStories);
       });
       setCursor(page.cursor);
       if (me && page.source === 'd1' && !page.error) {
