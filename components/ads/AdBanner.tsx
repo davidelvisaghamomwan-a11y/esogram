@@ -62,8 +62,9 @@ export function AdBanner({ placement }: Props) {
       }>
     | undefined;
 
-  // Android monetization is InMobi-only. Never mount or request an AdMob banner there.
-  if (Platform.OS === 'android' || !allowed) return null;
+  // Android monetization is InMobi-only, and never show a fake placeholder box
+  // when the native BannerAd SDK is not available (e.g. web).
+  if (Platform.OS === 'android' || !allowed || !Banner || !ads?.BannerAdSize?.BANNER) return null;
 
   return (
     <View

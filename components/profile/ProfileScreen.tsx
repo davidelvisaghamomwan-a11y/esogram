@@ -1956,7 +1956,7 @@ export function ProfileScreen() {
       />
 
       {/* Bottom banner: the profile is a banner screen, Live and Reels are not. */}
-      <AdBanner placement="profile" />
+
     </SafeAreaView>
   );
 }

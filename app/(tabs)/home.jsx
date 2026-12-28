@@ -1545,7 +1545,7 @@ const Home = () => {
       </View>
 
       {/* Bottom banner: 320x50, dismissible, above the tab bar. */}
-      <AdBanner placement="feed" />
+
 
       {/* Feed feedback: "Link copied", "Saved to Saved", "Post hidden". */}
       <FeedToast />
