@@ -7529,6 +7529,15 @@ async function serveMedia(request, env, params) {
   );
   // HEAD asks for the headers only: a player probes the size before it streams.
   let body = request.method === 'HEAD' ? null : object.body;
+  if (kind === 'ai-character') {
+    console.log('ai-character media', JSON.stringify({
+      method: request.method,
+      range: request.headers.get('range'),
+      size: object.size,
+      pieceLength: object.range?.length ?? null,
+      contentType: object.httpMetadata?.contentType ?? null,
+    }));
+  }
   // AI character files are small. Read them fully before answering so no
   // storage stream is left running after the response goes out.
   if (body && kind === 'ai-character' && object.size <= 15 * 1024 * 1024) {
