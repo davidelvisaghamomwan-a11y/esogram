@@ -61,7 +61,8 @@ export async function launchedFromDeepLink(): Promise<boolean> {
     if (!url) return false;
     const parsed = Linking.parse(url);
     const parts = [parsed.scheme === 'esogram' ? parsed.hostname : '', parsed.path ?? ''].filter(Boolean).join('/');
-    const path = `/${parts}`.replace(/\\/+/g, '/').replace(/\\/$/, '') || '/';
+    const normalizedParts = parts.split('/').filter(Boolean);
+    const path = normalizedParts.length ? `/${normalizedParts.join('/')}` : '/';
     return path !== '/' && path !== '/index';
   } catch {
     return false;
