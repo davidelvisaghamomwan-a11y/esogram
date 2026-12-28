@@ -216,7 +216,7 @@ export default function App() {
               router.replace('/verify-email');
               return;
             }
-            router.replace((await coldStartDestination()) as never);
+            router.replace((profile ? await coldStartDestination() : '/home') as never);
             return;
           }
         }
