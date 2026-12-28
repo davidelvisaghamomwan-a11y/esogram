@@ -20,7 +20,12 @@ import {
   SmallChips,
 } from '@/components/explore/ui';
 import { useExplorePalette } from '@/lib/exploreTheme';
-import { categoryById, formatViews, type ExploreTile } from '@/lib/exploreData';
+import {
+  categoryById,
+  formatViews,
+  orderTilesByCategory,
+  type ExploreTile,
+} from '@/lib/exploreData';
 import { go } from '@/utils/navigation';
 import { useExploreStore } from '@/store/exploreStore';
 
@@ -40,7 +45,11 @@ export default function CategoryScreen() {
   }, [hydrate]);
 
   const categoryTiles = useMemo(
-    () => pool.filter((tile) => tile.kind !== 'sponsored' && tile.category === category.id),
+    () =>
+      orderTilesByCategory(
+        pool.filter((tile) => tile.kind !== 'sponsored'),
+        category.id
+      ),
     [pool, category.id]
   );
 

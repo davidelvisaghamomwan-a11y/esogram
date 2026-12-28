@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ExploreWall } from '@/components/explore/ExploreWall';
 import { PreferencesSheet, TileActionsSheet } from '@/components/explore/sheets';
 import {
@@ -30,12 +30,14 @@ import { go } from '@/utils/navigation';
 import { useExploreStore, useTileSaved } from '@/store/exploreStore';
 import { useTabStore } from '@/store/tabStore';
 import { useProfileStore } from '@/store/profileStore';
-import type { ExploreTile } from '@/lib/exploreData';
+import { categoryById, type ExploreTile } from '@/lib/exploreData';
 import { sendRankingSignal } from '@/lib/rankingApi';
 
 export default function ExploreScreen() {
   const palette = useExplorePalette();
   const router = useRouter();
+  const params = useLocalSearchParams<{ category?: string | string[] }>();
+  const categoryParam = Array.isArray(params.category) ? params.category[0] : params.category;
   const hydrate = useExploreStore((state) => state.hydrate);
   const status = useExploreStore((state) => state.status);
   const tiles = useExploreStore((state) => state.tiles);
@@ -83,6 +85,25 @@ export default function ExploreScreen() {
   useEffect(() => {
     hydrate();
   }, [hydrate]);
+
+  /** Chip taps and deep links both go through the URL, so back/forward match. */
+  const selectCategory = useCallback(
+    (categoryId: string) => {
+      setCategory(categoryId);
+      // Typed routes do not declare this screen's query, so the URL is written
+      // through one local cast: the chip and the address match.
+      (router.setParams as unknown as (params: Record<string, string>) => void)({
+        category: categoryId,
+      });
+    },
+    [router, setCategory]
+  );
+
+  useEffect(() => {
+    if (!categoryParam) return;
+    const next = categoryById(categoryParam).id;
+    if (useExploreStore.getState().activeCategory !== next) setCategory(next);
+  }, [categoryParam, setCategory]);
 
   /** The reels in this wall, in wall order, so the player swipes through it. */
   const reelOrder = useMemo(
@@ -137,12 +158,7 @@ export default function ExploreScreen() {
           categories={categories}
           onSelect={(category) => {
             Haptics.selectionAsync().catch(() => {});
-            setCategory(category.id);
-            // Typed routes do not declare this screen's query, so the URL is
-            // written through one local cast: the chip and the address match.
-            (router.setParams as unknown as (params: Record<string, string>) => void)({
-              category: category.id,
-            });
+            selectCategory(category.id);
           }}
         />
       </Pressable>
@@ -163,7 +179,7 @@ export default function ExploreScreen() {
             ? 'Follow a few accounts or like a post to fill the wall.'
             : 'Try another category, or go back to everything.'}
         </Text>
-        <PrimaryButton label="Reset filter" onPress={() => setCategory('all')} />
+        <PrimaryButton label="Reset filter" onPress={() => selectCategory('all')} />
       </View>
     );
 

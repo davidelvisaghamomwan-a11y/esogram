@@ -15,6 +15,21 @@ import { ApiError, apiRequest } from './api';
 import { isApiConfigured } from './config';
 import { toImageSource, type FeedPost, type MediaSource } from './feed';
 import type { ProfilePost, ProfileReel } from './profileData';
+import {
+  categoryForTile,
+  categoryPriority,
+  hashtagsFromCaption,
+} from './exploreCategories';
+
+export {
+  EXPLORE_CATEGORIES,
+  categoryById,
+  categoryForTile,
+  categoryPriority,
+  hashtagsFromCaption,
+  orderTilesByCategory,
+  type ExploreCategory,
+} from './exploreCategories';
 
 export type ExploreTileKind = 'post' | 'reel' | 'sponsored';
 
@@ -46,111 +61,6 @@ export type ExploreTile = {
   source: 'post' | 'reel' | 'feed';
   sponsored?: { advertiser: string; label: string };
 };
-
-export type ExploreCategory = {
-  id: string;
-  label: string;
-  icon: string;
-  /** Words in a caption or hashtag that put a tile in this category. */
-  keywords: string[];
-  subcategories: { id: string; label: string }[];
-};
-
-export const EXPLORE_CATEGORIES: ExploreCategory[] = [
-  {
-    id: 'all',
-    label: 'All',
-    icon: 'grid',
-    keywords: [],
-    subcategories: [],
-  },
-  {
-    id: 'travel',
-    label: 'Travel',
-    icon: 'airplane',
-    keywords: ['travel', 'kyoto', 'japan', 'lisbon', 'portugal', 'madeira', 'roadtrip', 'algarve', 'evora', 'osaka', 'sunset', 'slowliving', 'wanderlust'],
-    subcategories: [
-      { id: 'city', label: 'City breaks' },
-      { id: 'coast', label: 'Coast' },
-      { id: 'mountains', label: 'Mountains' },
-    ],
-  },
-  {
-    id: 'food',
-    label: 'Food',
-    icon: 'restaurant',
-    keywords: ['food', 'baking', 'market', 'recipes', 'coffee', 'streetfood'],
-    subcategories: [
-      { id: 'street', label: 'Street food' },
-      { id: 'fine', label: 'Fine dining' },
-      { id: 'baking', label: 'Baking' },
-    ],
-  },
-  {
-    id: 'fashion',
-    label: 'Fashion',
-    icon: 'shirt',
-    keywords: ['fashion', 'style', 'outfit', 'ootd'],
-    subcategories: [
-      { id: 'streetwear', label: 'Streetwear' },
-      { id: 'vintage', label: 'Vintage' },
-    ],
-  },
-  {
-    id: 'fitness',
-    label: 'Fitness',
-    icon: 'barbell',
-    keywords: ['fitness', 'gym', 'run', 'training'],
-    subcategories: [
-      { id: 'gym', label: 'Gym' },
-      { id: 'outdoor', label: 'Outdoor' },
-    ],
-  },
-  {
-    id: 'music',
-    label: 'Music',
-    icon: 'musical-notes',
-    keywords: ['music', 'audio', 'osaka', 'nightmarket'],
-    subcategories: [
-      { id: 'live', label: 'Live' },
-      { id: 'studio', label: 'Studio' },
-    ],
-  },
-  {
-    id: 'art',
-    label: 'Art',
-    icon: 'color-palette',
-    keywords: ['art', 'film', 'portrait', '35mm', 'photography', 'behindthescenes'],
-    subcategories: [
-      { id: 'photo', label: 'Photography' },
-      { id: 'film', label: 'Film' },
-    ],
-  },
-  {
-    id: 'nature',
-    label: 'Nature',
-    icon: 'leaf',
-    keywords: ['nature', 'hiking', 'madeira', 'trail', 'mountain', 'summit', 'coast'],
-    subcategories: [
-      { id: 'hiking', label: 'Hiking' },
-      { id: 'beaches', label: 'Beaches' },
-    ],
-  },
-  {
-    id: 'tech',
-    label: 'Tech',
-    icon: 'hardware-chip',
-    keywords: ['tech', 'camera', 'setup', 'build', 'apk'],
-    subcategories: [
-      { id: 'gear', label: 'Gear' },
-      { id: 'code', label: 'Code' },
-    ],
-  },
-];
-
-export function categoryById(id: string | undefined): ExploreCategory {
-  return EXPLORE_CATEGORIES.find((item) => item.id === id) ?? EXPLORE_CATEGORIES[0];
-}
 
 /* -------------------------------------------------------------------------- */
 /* Places                                                                     */
@@ -202,15 +112,6 @@ export function locationById(id: string | undefined): ExploreLocation {
 /* -------------------------------------------------------------------------- */
 /* Category + tag helpers                                                     */
 /* -------------------------------------------------------------------------- */
-
-export function categoryForTile(text: string, tags: string[]): string {
-  const haystack = `${text} ${tags.join(' ')}`.toLowerCase();
-  for (const category of EXPLORE_CATEGORIES) {
-    if (category.id === 'all') continue;
-    if (category.keywords.some((word) => haystack.includes(word))) return category.id;
-  }
-  return 'all';
-}
 
 /** Real rows with this hashtag, case-insensitive, `#` optional. */
 export function tilesForTag(tiles: ExploreTile[], tag: string): ExploreTile[] {
@@ -315,7 +216,7 @@ function fromProfilePost(post: ProfilePost, users: BuildInput['users']): Explore
 }
 
 function fromProfileReel(reel: ProfileReel, users: BuildInput['users']): ExploreTile {
-  const tags = (reel.caption.match(/#[\w]+/g) ?? []).map((tag) => tag.slice(1));
+  const tags = hashtagsFromCaption(reel.caption);
   const category = categoryForTile(`${reel.caption} ${reel.audioName}`, tags);
   return {
     id: `reel-${reel.id}`,
@@ -326,7 +227,7 @@ function fromProfileReel(reel: ProfileReel, users: BuildInput['users']): Explore
     image: reel.image,
     caption: reel.caption,
     tags,
-    category: category === 'all' ? 'music' : category,
+    category,
     likes: reel.likes,
     comments: reel.comments,
     views: reel.views,
@@ -431,10 +332,7 @@ export function rankTiles(
   options: { likedCategories: string[]; seed: number; category?: string }
 ): ExploreTile[] {
   const category = options.category ?? 'all';
-  const filtered = tiles.filter(
-    (tile) => category === 'all' || tile.category === category
-  );
-  return [...filtered]
+  return [...tiles]
     .map((tile) => {
       const age = Math.max(0, Date.now() - new Date(tile.createdAt).getTime());
       const recency = 1 - Math.min(1, age / (1000 * 60 * 60 * 24 * 30));
@@ -444,7 +342,15 @@ export function rankTiles(
       const jitter = (hash(`${tile.id}-${options.seed}`) % 100) / 260;
       return { tile, score: interest + reach + recency + popularity + jitter };
     })
-    .sort((a, b) => b.score - a.score)
+    .sort((a, b) => {
+      if (category !== 'all') {
+        const priority =
+          categoryPriority(b.tile.category, category) -
+          categoryPriority(a.tile.category, category);
+        if (priority !== 0) return priority;
+      }
+      return b.score - a.score;
+    })
     .map((entry) => entry.tile);
 }
 
