@@ -216,14 +216,19 @@ export default function App() {
               router.replace('/verify-email');
               return;
             }
-            router.replace((profile ? await coldStartDestination() : '/home') as never);
+            const destination = profile ? await coldStartDestination() : '/home';
+            if (!active) return;
+            router.replace(destination as never);
             return;
           }
         }
         const profile = await (Platform.OS === 'android' && !reactivateMode && !cancelDeletionMode
           ? restoreAndroidHome(fetchSessionUser, () => active)
           : fetchSessionUser());
-        if (active && profile) router.replace((await coldStartDestination()) as never);
+        if (active && profile) {
+          const destination = await coldStartDestination();
+          if (active) router.replace(destination as never);
+        }
       } catch (err) {
         // A temporary network/server failure must not erase the saved Firebase session.
         // A 403 disabled/suspended account is not temporary: open the reason page.
