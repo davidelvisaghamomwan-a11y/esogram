@@ -28,6 +28,7 @@ import {
 } from 'firebase/auth';
 import { auth, authPersistenceReady, prepareAuthForSignIn } from './firebase';
 import { openGooglePopup } from './googlePopup';
+import { signOutGoogleNative } from './googleSignIn';
 import { loadSession } from './session';
 import { getAuthSessionToken, setAuthSessionToken, deleteAuthSessionToken, getSecureToken, setSecureToken, deleteSecureToken } from './secureTokens';
 import * as Device from 'expo-device';
@@ -830,7 +831,7 @@ export async function sendPasswordReset(email: string): Promise<void> {
   }
 }
 
-/** Signs out of Firebase. The Worker keeps no session to revoke. */
+/** Revokes the current Worker device session and signs out of Firebase and Google. */
 export async function signOut(): Promise<void> {
   if (!auth) return;
   const uid = auth.currentUser?.uid ?? null;
@@ -846,6 +847,7 @@ export async function signOut(): Promise<void> {
   await deleteAuthSessionToken();
   if (uid) await forgetTwoFactorDevice(uid);
   await firebaseSignOut(auth).catch(() => {});
+  await signOutGoogleNative().catch(() => {});
   if (Platform.OS === 'android' || Platform.OS === 'ios') {
     void import('./androidHomeBackground').then(({ clearAndroidHomeRefreshOnSignOut }) => clearAndroidHomeRefreshOnSignOut()).catch(() => {});
   }
