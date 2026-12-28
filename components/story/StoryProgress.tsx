@@ -14,9 +14,9 @@ type Props = {
  * bar fills as the story plays, the rest stay at 35% white.
  */
 export function StoryProgress({ count, index, progress }: Props) {
-  // Small phone: 3px bars. Normal, large and tablet: 4px bars.
+  // TikTok-style sleek progress bars: 2.5px on small phones, 3px otherwise.
   const { width } = useWindowDimensions();
-  const barHeight = width < 380 ? 3 : 4;
+  const barHeight = width < 380 ? 2.5 : 3;
   return (
     <View style={styles.row}>
       {Array.from({ length: Math.max(count, 1) }).map((_, i) => {
