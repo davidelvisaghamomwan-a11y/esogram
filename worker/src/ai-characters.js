@@ -523,14 +523,15 @@ class InstagramImportError extends Error {
   }
 }
 
-const INSTAGRAM_SYNC_INTERVAL_MINUTES = 15;
+const INSTAGRAM_SYNC_INTERVAL_MINUTES = 60;
 // One sync per character at a time. The lock expires on its own if a Worker
 // stops mid-sync, and the post insert still refuses a duplicate.
 const AI_INSTAGRAM_SYNC_LOCK_MS = 15 * 60 * 1000;
 const AI_CHARACTER_STORY_INTERVAL_MS = 19 * 60 * 60 * 1000;
 const AI_CHARACTER_STORY_LIFETIME_MS = 24 * 60 * 60 * 1000;
-// Paid Instagram providers cool down for 15 minutes after quota or billing errors.
-const PROVIDER_COOLDOWN_MS = 15 * 60 * 1000;
+// Paid Instagram providers cool down for 60 minutes after quota or billing errors
+// so we stop hammering an exhausted provider and fall straight through to gallery-dl.
+const PROVIDER_COOLDOWN_MS = 60 * 60 * 1000;
 let serpApiCooldownUntil = 0;
 let apifyCooldownUntil = 0;
 
