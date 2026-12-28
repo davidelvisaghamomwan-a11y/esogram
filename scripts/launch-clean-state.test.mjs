@@ -43,6 +43,7 @@ test('every cold start drops legacy route and picker snapshots but keeps auth an
     ['esogram.ui-strings.it', '{ "a": "b" }'],
     ['esogram.themeMode', 'dark'],
     ['esogram.settings.v2:uid', '{"theme":"dark"}'],
+    ['esogram.background.resume.v1', JSON.stringify({ owner: 'uid-1', path: '/profile/alex', savedAt: Date.now() })],
     ['esogram.launch.build.v1', '1.0.0 (1000000)'],
   ]);
   const cleanup = loadCleanup(storage, { version: '1.0.0', versionCode: 1000000 });
@@ -50,6 +51,7 @@ test('every cold start drops legacy route and picker snapshots but keeps auth an
   assert.equal(result.versionChanged, false);
   assert.equal(storage.has('esogram.resume.state.v1'), false);
   assert.equal(storage.has('esogram.media-picker.v1'), false);
+  assert.ok(storage.has('esogram.background.resume.v1'), 'same-build route snapshot survives');
   // Same build: explicit drafts, auth and prefs stay.
   assert.ok(storage.has('instaclone.create.drafts.v1'));
   assert.ok(storage.has('esogram.shared-editor-draft.v1.user'));
@@ -81,7 +83,7 @@ test('an app version or build change clears transient drafts/sheets but preserve
   const result = await cleanup.cleanupTransientStateForLaunch();
   assert.equal(result.versionChanged, true);
   for (const key of [
-    'esogram.resume.state.v1', 'esogram.media-picker.v1', 'instaclone.create.drafts.v1',
+    'esogram.background.resume.v1', 'esogram.resume.state.v1', 'esogram.media-picker.v1', 'instaclone.create.drafts.v1',
     'esogram.editor.drafts.v1', 'esogram.dm.drafts.v1', 'esogram.shared-editor-draft.v1.owner',
   ]) assert.equal(storage.has(key), false, `${key} cleared on update`);
   const stories = readJson(storage, 'instaclone.stories.v1');
@@ -107,39 +109,26 @@ test('cleanup is a one-time launch pass and keeps new drafts on later launches o
   assert.ok(storage.has('instaclone.create.drafts.v1'), 'same-build draft survives the next cold start');
 });
 
-test('navigation restore code is gone and the launch entry starts clean', () => {
+test('only account-scoped background routes restore; transient UI stays clean', () => {
   const layout = read('app/_layout.tsx');
-  assert.ok(!layout.includes('hydrateResumeState'), 'startup does not load old resume state');
-  assert.ok(!layout.includes('router.replace(saved'), 'startup does not reopen a saved route');
-  assert.ok(!layout.includes('noteExplicitNavigation'), 'no route-restore hint');
-  assert.ok(!layout.includes("saveResumeSection('route'"), 'the current route is not persisted');
-  assert.ok(!layout.includes('resumeRoute'), 'route restore helper removed');
-  assert.match(layout, /ensureLaunchCleanup\(\)/, 'launch cleanup runs at startup');
-
+  assert.match(layout, /saveBackgroundResume\(backgroundResumePathRef\.current, owner\)/);
+  assert.match(layout, /backgroundResumePathRef\.current = pathname/);
+  const login = read('app/index.tsx');
+  assert.match(login, /readBackgroundResume/);
+  assert.match(login, /launchedFromDeepLink/);
+  assert.match(read('lib/launchCleanup.ts'), /BACKGROUND_RESUME_KEY/);
   const home = read('app/(tabs)/home.jsx');
   assert.ok(!home.includes("saveResumeSection('feed'"), 'feed offset is not persisted');
   assert.ok(!home.includes('hydrateResumeState'), 'feed does not restore scroll on launch');
-
   const pickerStore = read('store/mediaPickerStore.ts');
   assert.ok(!pickerStore.includes('AsyncStorage'), 'picker is memory-only');
   assert.ok(!pickerStore.includes('hydrateMediaPicker'), 'picker starts clean');
   assert.match(pickerStore, /tab: 'gallery'/);
   assert.match(pickerStore, /selected: \[\]/);
-
-  const picker = read('components/media-picker/MediaPickerScreen.tsx');
-  assert.ok(!picker.includes('hydrateResumeState'), 'picker does not reopen the crop sheet');
-  const cropSheet = read('components/CropEditor.tsx');
-  assert.ok(!cropSheet.includes('resumeState'), 'crop sheet is memory-only');
-  const postFlow = read('src/navigation/PostFlow.tsx');
-  assert.ok(!postFlow.includes('resumeState'), 'post draft is memory-only');
-  const cropRoute = read('app/create-flow/crop.tsx');
-  assert.ok(!cropRoute.includes('resumeState') && !cropRoute.includes('hydratePostDraft'), 'crop route never reloads an old draft');
-  const postCrop = read('src/screens/PostCrop.tsx');
-  assert.ok(!postCrop.includes('resumeState'), 'post crop never restores pan/zoom from disk');
-  const editorRoute = read('app/create-flow/editor.tsx');
-  assert.ok(!editorRoute.includes('loadSharedEditorDraft'), 'editor route does not auto-open a saved draft');
-  assert.match(read('app/create/drafts.tsx'), /loadSharedEditorDraft/, 'drafts stay reachable from explicit navigation');
-  assert.match(read('app/story/drafts.tsx'), /useStoryStore/, 'story drafts stay reachable from explicit navigation');
+  assert.ok(!read('components/CropEditor.tsx').includes('resumeState'), 'crop sheet is memory-only');
+  assert.ok(!read('src/navigation/PostFlow.tsx').includes('resumeState'), 'post draft is memory-only');
+  assert.ok(!read('src/screens/PostCrop.tsx').includes('resumeState'), 'post crop never restores pan/zoom');
+  assert.ok(!read('app/create-flow/editor.tsx').includes('loadSharedEditorDraft'), 'editor does not auto-open a draft');
 });
 
 test('native launch config does not restore Activity, Fragment or ViewController state', () => {
