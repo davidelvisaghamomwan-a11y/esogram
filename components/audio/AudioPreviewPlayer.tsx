@@ -4,9 +4,9 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { usePathname } from 'expo-router';
-import { useVideoPlayer } from 'expo-video';
+import { useVideoPlayer, VideoView } from 'expo-video';
 import { useEffect, useRef } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAudioPreviewStore } from '@/store/audioPreviewStore';
 import { configureBackgroundAudio } from '@/lib/backgroundAudio';
@@ -105,27 +105,40 @@ export function AudioPreviewPlayer() {
     }
   }, [player, track?.url, wanted]);
 
-  if (!track || !showBar) return null;
+  // expo-video plays on web only when a VideoView is mounted. This one is
+  // invisible and keeps audio playing on screens that hide the mini-player.
+  const hiddenWebPlayer = Platform.OS === 'web' ? (
+    <View pointerEvents="none" style={styles.hiddenPlayer}>
+      <VideoView player={player} style={styles.hiddenVideo} nativeControls={false} contentFit="contain" />
+    </View>
+  ) : null;
+
+  if (!track || !showBar) return hiddenWebPlayer;
 
   const bottom = Math.max(insets.bottom, 10) + (minimized ? 54 : 10);
 
   if (minimized) {
     return (
-      <View pointerEvents="box-none" style={[styles.miniWrap, { bottom }]}>
-        <Pressable
-          onPress={() => setMinimized(false)}
-          style={[styles.miniCircle, { backgroundColor: theme.accent }]}
-          accessibilityRole="button"
-          accessibilityLabel={`Open music player for ${track.title}`}>
-          <Ionicons name={wanted ? 'musical-notes' : 'musical-note-outline'} size={20} color={theme.onAccent} />
-        </Pressable>
-      </View>
+      <>
+        {hiddenWebPlayer}
+        <View pointerEvents="box-none" style={[styles.miniWrap, { bottom }]}>
+          <Pressable
+            onPress={() => setMinimized(false)}
+            style={[styles.miniCircle, { backgroundColor: theme.accent }]}
+            accessibilityRole="button"
+            accessibilityLabel={`Open music player for ${track.title}`}>
+            <Ionicons name={wanted ? 'musical-notes' : 'musical-note-outline'} size={20} color={theme.onAccent} />
+          </Pressable>
+        </View>
+      </>
     );
   }
 
   return (
-    <View pointerEvents="box-none" style={[styles.wrap, { bottom }]}>
-      <View style={[styles.bar, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+    <>
+      {hiddenWebPlayer}
+      <View pointerEvents="box-none" style={[styles.wrap, { bottom }]}>
+        <View style={[styles.bar, { backgroundColor: theme.surface, borderColor: theme.border }]}>
         <Pressable
           onPress={toggle}
           style={[styles.round, { backgroundColor: theme.accent }]}
@@ -144,19 +157,22 @@ export function AudioPreviewPlayer() {
           accessibilityLabel="Minimize music player">
           <Ionicons name="chevron-down" size={20} color={theme.text} />
         </Pressable>
-        <Pressable
-          onPress={stop}
-          style={styles.icon}
-          accessibilityRole="button"
-          accessibilityLabel="Stop music preview">
-          <Ionicons name="close" size={20} color={theme.text} />
-        </Pressable>
+          <Pressable
+            onPress={stop}
+            style={styles.icon}
+            accessibilityRole="button"
+            accessibilityLabel="Stop music preview">
+            <Ionicons name="close" size={20} color={theme.text} />
+          </Pressable>
+        </View>
       </View>
-    </View>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
+  hiddenPlayer: { position: 'absolute', left: 0, top: 0, width: 1, height: 1, opacity: 0, overflow: 'hidden', pointerEvents: 'none' },
+  hiddenVideo: { width: 1, height: 1 },
   wrap: { position: 'absolute', left: 10, right: 10, zIndex: 40, alignItems: 'center' },
   miniWrap: { position: 'absolute', right: 14, zIndex: 40, alignItems: 'flex-end' },
   miniCircle: {

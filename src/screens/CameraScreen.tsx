@@ -63,6 +63,7 @@ import { EffectArtwork } from '@/components/effects/EffectArtwork';
 import { AREffectCamera, type AREffectCameraHandle, type ArCameraCapture } from '../components/camera/AREffectCamera';
 import { downloadArEffect, loadArEffectPackage, type ArEffect, type ArEffectPackage } from '@/lib/arEffects';
 import { cameraZoom, recordedVideoDuration, remainingCameraSeconds } from './cameraRecording';
+import { startWebCameraRecording, type WebCameraRecording } from './webCameraRecording';
 import { cameraModeName, cameraModes, type CameraMode } from './cameraCaptureModes';
 import { findReelEffect } from '@/lib/reelEffects';
 import { Sheet } from '@/components/ui/Sheet';
@@ -185,6 +186,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const [appActive, setAppActive] = useState(true);
 
   const cameraRef = useRef<CameraView>(null);
+  const cameraPreviewRef = useRef<View>(null);
   const arRef = useRef<AREffectCameraHandle>(null);
   const arPendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const photoReviewRef = useRef<MediaAsset | null>(null);
@@ -215,6 +217,8 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const recordTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const countdownTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const recordingRef = useRef(false);
+  const webRecorderRef = useRef<WebCameraRecording | null>(null);
+  const webStopRequestedRef = useRef(false);
   const arPackageRef = useRef<ArEffectPackage | null>(null);
   arPackageRef.current = arPackage;
   const hadArPackageRef = useRef(false);
@@ -230,6 +234,16 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const pendingPhotoRef = useRef(false);
   const longPressRef = useRef(false);
   const captureGeneration = useRef(0);
+
+  function stopActiveRecording() {
+    if (Platform.OS === 'web' && !arPackageRef.current) {
+      webStopRequestedRef.current = true;
+      webRecorderRef.current?.stop();
+      return;
+    }
+    if (arPackageRef.current) arRef.current?.stopRecording();
+    else cameraRef.current?.stopRecording();
+  }
 
   const isVideo = captureMode === 'video';
   const videoGreenScreen = Platform.OS === 'android' && supportsVideoBackground();
@@ -272,14 +286,13 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
 
   useEffect(() => {
     mountedRef.current = true;
-    const camera = cameraRef.current;
     const arHandle = arRef;
     return () => {
       mountedRef.current = false;
       if (holdTimer.current) clearTimeout(holdTimer.current);
       if (recordTimer.current) clearInterval(recordTimer.current);
       if (countdownTimer.current) clearInterval(countdownTimer.current);
-      if (recordingRef.current) camera?.stopRecording();
+      if (recordingRef.current) stopActiveRecording();
       if (arPendingTimer.current) clearTimeout(arPendingTimer.current);
       try { arHandle.current?.cleanup(); } catch { /* AR view is unmounting. */ }
       const abandoned = photoReviewRef.current;
@@ -340,7 +353,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       holdRef.current = false;
       setCountdown(null);
       if (recordingRef.current) {
-        try { if (arPackageRef.current) arRef.current?.stopRecording(); else cameraRef.current?.stopRecording(); } catch { /* Camera already closing. */ }
+        try { stopActiveRecording(); } catch { /* Camera already closing. */ }
       }
       try { arRef.current?.cleanup(); } catch { /* AR view is closing. */ }
     });
@@ -591,7 +604,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     if (typeof arPackage !== 'undefined' && arPackage && typeof arRef !== 'undefined') {
       if (!arRef.current || recordingRef.current || busyRef.current) return;
       if (typeof arReady !== 'undefined' && !arReady) { setHint('AR camera is getting ready.'); return; }
-      if (!micPermission?.granted) { setHint('Microphone permission is needed to record video.'); return; }
+      if (Platform.OS !== 'web' && !micPermission?.granted) { setHint('Microphone permission is needed to record video.'); return; }
       const isSequence = typeof mode === 'number';
       if (isSequence && clipsRef.current.length >= 20) { setHint('You can record up to 20 clips.'); return; }
       const used = isSequence ? recordLimit - remainingCameraSeconds(clipsRef.current, recordLimit) : 0;
@@ -607,7 +620,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       recordTimer.current = setInterval(() => {
         const elapsed = (Date.now() - startedAt.current) / 1000;
         setRecordSeconds(Math.min(limit, used + elapsed));
-        if (elapsed >= limit) arRef.current?.stopRecording();
+        if (elapsed >= limit) stopActiveRecording();
       }, 100);
       arRef.current.startRecording();
       if (typeof arPendingTimer !== 'undefined') {
@@ -622,8 +635,85 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       return;
     }
     if (!cameraRef.current || recordingRef.current || busyRef.current) return;
-    if (!micPermission?.granted) {
+    if (Platform.OS !== 'web' && !micPermission?.granted) {
       setHint('Microphone permission is needed to record video.');
+      return;
+    }
+    if (Platform.OS === 'web') {
+      const isSequence = typeof mode === 'number';
+      if (isSequence && clipsRef.current.length >= 20) { setHint('You can record up to 20 clips.'); return; }
+      const used = isSequence ? recordLimit - remainingCameraSeconds(clipsRef.current, recordLimit) : 0;
+      const limit = isSequence ? remainingCameraSeconds(clipsRef.current, recordLimit) : recordLimit;
+      if (limit < MIN_RECORD_SECONDS) { setHint('Recording limit reached. Review or remove a clip.'); return; }
+      const generation = captureGeneration.current;
+      recordingRef.current = true;
+      webStopRequestedRef.current = false;
+      setRecording(true);
+      setRecordSeconds(0);
+      setHint(null);
+      startedAt.current = Date.now();
+      if (recordTimer.current) clearInterval(recordTimer.current);
+      recordTimer.current = setInterval(() => {
+        const elapsed = (Date.now() - startedAt.current) / 1000;
+        setRecordSeconds(Math.min(recordLimit, used + elapsed));
+        if (elapsed >= limit) stopActiveRecording();
+      }, 100);
+      try {
+        const previewNode = cameraPreviewRef.current as unknown as { querySelector?: (selector: string) => HTMLVideoElement | null } | null;
+        const previewVideo = previewNode?.querySelector?.('video') ?? null;
+        const webRecorder = await startWebCameraRecording({
+          facing: facing === 'front' ? 'front' : 'back',
+          video: previewVideo,
+          maxDurationMs: Math.max(1000, Math.round(limit * 1000)),
+        });
+        if (!recordingRef.current || generation !== captureGeneration.current) { webRecorder.cancel(); return; }
+        webRecorderRef.current = webRecorder;
+        if (webStopRequestedRef.current) webRecorder.stop();
+        const capture = await webRecorder.promise;
+        webRecorderRef.current = null;
+        if (recordTimer.current) { clearInterval(recordTimer.current); recordTimer.current = null; }
+        if (generation !== captureGeneration.current || !mountedRef.current) return;
+        if (capture?.uri) {
+          const elapsed = (Date.now() - startedAt.current) / 1000;
+          const measured = capture.durationMs > 0 ? capture.durationMs / 1000 : elapsed;
+          if (measured < MIN_RECORD_SECONDS) {
+            Alert.alert('Too short', 'Record at least one second of video.');
+          } else {
+            setGalleryUri(capture.uri);
+            setHint(null);
+            const asset: MediaAsset = {
+              id: `camera-${Date.now()}-${clipsRef.current.length}`,
+              uri: capture.uri,
+              type: 'video',
+              duration: measured,
+              ...(measured > limit ? { trim: { start: 0, end: limit } } : {}),
+              width: 720,
+              height: 1280,
+              creationTime: Date.now(),
+              initialFilter: captureFilter,
+              initialFilterIntensity: filterIntensity,
+              initialOnlineFilter,
+              initialRetouch: retouch || undefined,
+              initialEffectId: activeEffect?.id,
+              initialEffectStrength: activeEffect ? effectStrength : undefined,
+              initialSpeed: isSequence ? speed : undefined,
+            };
+            if (isSequence) {
+              clipsRef.current = [...clipsRef.current, asset];
+              setRecordedClips(clipsRef.current);
+            } else {
+              openEditorWithAsset(asset, speed);
+            }
+          }
+        }
+      } catch (error) {
+        if (mountedRef.current) setHint(error instanceof Error ? error.message : 'Could not record the video. Try again.');
+      } finally {
+        recordingRef.current = false;
+        webRecorderRef.current = null;
+        if (recordTimer.current) { clearInterval(recordTimer.current); recordTimer.current = null; }
+        if (mountedRef.current) { setRecording(false); setRecordSeconds(0); }
+      }
       return;
     }
     const isSequence = typeof mode === 'number';
@@ -641,7 +731,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     recordTimer.current = setInterval(() => {
       const elapsed = (Date.now() - startedAt.current) / 1000;
       setRecordSeconds(Math.min(recordLimit, used + elapsed));
-      if (elapsed >= limit) cameraRef.current?.stopRecording();
+      if (elapsed >= limit) stopActiveRecording();
     }, 100);
 
     try {
@@ -805,10 +895,6 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       setHint('Finish or remove your clips before changing mode.');
       return;
     }
-    if (typeof next === 'number' && Platform.OS === 'web') {
-      setHint('Video recording is available in the mobile app. You can upload a video here.');
-      return;
-    }
     pendingPhotoRef.current = false;
     pendingVideoRef.current = false;
     if (next !== 'photo' && photoBackground) setPhotoBackground(null);
@@ -874,8 +960,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     if (!longPressRef.current) return;
     if (recordingRef.current) {
       lastReleaseRef.current = Date.now();
-      if (arPackage) arRef.current?.stopRecording();
-      else cameraRef.current?.stopRecording();
+      stopActiveRecording();
     } else {
       cancelCountdown();
       if (mode === 'photo') switchCaptureMode('picture');
@@ -893,8 +978,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     if (mode === 'text') { void openTextEditor(); return; }
     if (longPressRef.current || Date.now() - lastReleaseRef.current < 500) return;
     if (typeof mode === 'number' && recordingRef.current) {
-      if (arPackage) arRef.current?.stopRecording();
-      else cameraRef.current?.stopRecording();
+      stopActiveRecording();
       return;
     }
     if (!canChangeSettings()) return;
@@ -1219,7 +1303,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
             ) : arPackage || !arReleased ? (
               <View pointerEvents="none" style={StyleSheet.absoluteFill} />
             ) : (
-              <View pointerEvents="none" style={[StyleSheet.absoluteFill, previewLook as unknown as ViewStyle]}>
+              <View ref={cameraPreviewRef} pointerEvents="none" style={[StyleSheet.absoluteFill, previewLook as unknown as ViewStyle]}>
                 <CameraView ref={cameraRef} active={appActive}
                   style={StyleSheet.absoluteFill} facing={facing}
                   flash={!isVideo && rearLight ? photoFlash : 'off'}
@@ -1344,7 +1428,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
         ) : null}
 
         {!textMode && !capturing ? (
-          <ScrollView style={[styles.toolRail, { bottom: compact ? 110 : 135 }]}
+          <ScrollView style={[styles.toolRail, { bottom: compact ? 134 : 162 }]}
             contentContainerStyle={styles.railContent} showsVerticalScrollIndicator={false}>
             {rearLight ? (typeof mode === 'number' ? (
               <CameraTool icon={videoLight ? 'flashlight' : 'flashlight-outline'}
@@ -1736,13 +1820,13 @@ const styles = StyleSheet.create({
   modeLabel: { color: colors.text, fontWeight: '700', fontSize: 13, textShadowColor: '#333333', textShadowRadius: 3 },
   modeLabelActive: { color: '#181818', textShadowRadius: 0 },
   goldCoastSticker: {
-    position: 'absolute', bottom: 188, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 5,
+    position: 'absolute', bottom: 214, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 5,
     paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: 'rgba(17,94,170,0.82)',
     borderWidth: 1, borderColor: 'rgba(255,224,138,0.9)',
   },
   goldCoastStickerText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800', fontStyle: 'italic' },
-  captureRow: { alignItems: 'center', justifyContent: 'center', height: 92 },
-  captureRowCompact: { height: 72 },
+  captureRow: { alignItems: 'center', justifyContent: 'center', height: 118 },
+  captureRowCompact: { height: 94 },
   capture: { width: 72, height: 72, borderRadius: 36, borderColor: '#FFFFFF', borderWidth: 4, alignItems: 'center', justifyContent: 'center' },
   captureCompact: { width: 62, height: 62, borderRadius: 31 },
   shutterEffect: { width: '88%', height: '88%', borderRadius: 36, backgroundColor: '#3B3544', overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
@@ -1758,7 +1842,7 @@ const styles = StyleSheet.create({
   effectStrengthLabel: { color: colors.text, fontSize: 12, fontWeight: '700' },
   effectStrengthSlider: { flex: 1 },
   effectStrengthClose: { minHeight: TOUCH, minWidth: TOUCH, alignItems: 'center', justifyContent: 'center' },
-  recordedActions: { position: 'absolute', bottom: 170, left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 12, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.7)' },
+  recordedActions: { position: 'absolute', bottom: 196, left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 12, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.7)' },
   arBadge: { position: 'absolute', top: 64, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: 'rgba(0,0,0,0.58)', zIndex: 15, maxWidth: '70%' },
   arBadgeText: { color: colors.text, fontSize: 12, fontWeight: '700' },
   effectInfo: { position: 'absolute', top: 62, left: 12, right: 64, flexDirection: 'row', alignItems: 'center', gap: 9, zIndex: 24 },

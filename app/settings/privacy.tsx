@@ -6,7 +6,7 @@
  * Private account and re-sharing choices. Lists such as Blocked, Close friends
  * and Muted live in their own Settings rows, so they are not repeated here.
  */
-import { Alert, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useProfileStore } from '@/store/profileStore';
 import { usePrivateStore } from '@/store/privateStore';
@@ -20,6 +20,7 @@ import {
 } from '@/components/settings/ui';
 import { Notice, useNotice } from '@/components/profile/ui';
 import { go } from '@/utils/navigation';
+import { confirm } from '@/utils/confirm';
 
 export default function PrivacySettingsScreen() {
   const account = useProfileStore((state) => state.users[state.me]);
@@ -34,39 +35,40 @@ export default function PrivacySettingsScreen() {
   const business = accountType !== 'personal';
   const { notice, show } = useNotice();
 
-  const togglePrivate = (value: boolean) => {
+  const togglePrivate = async (value: boolean) => {
     if (business && value) {
-      Alert.alert('Business accounts must be public', 'Switch to a Personal account first, then turn on Private.', [
-        { text: 'Not now', style: 'cancel' },
-        { text: 'Account type', onPress: () => go('/settings/account-type') },
-      ]);
+      const openAccountType = await confirm({
+        title: 'Business accounts must be public',
+        message: 'Switch to a Personal account first, then turn on Private.',
+        confirmLabel: 'Account type',
+        cancelLabel: 'Not now',
+      });
+      if (openAccountType) go('/settings/account-type');
       return;
     }
-    Alert.alert(
-      value ? 'Make account private?' : 'Make account public?',
-      value
+    const ok = await confirm({
+      title: value ? 'Make account private?' : 'Make account public?',
+      message: value
         ? 'Only people you approve can see your posts and stories. Existing followers stay.'
         : pending
           ? `${pending} waiting request${pending === 1 ? '' : 's'} will be accepted automatically.`
           : 'Anyone can see your posts and stories.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: value ? 'Make Private' : 'Make Public',
-          onPress: () => {
-            void privateStore.togglePrivate(value).then(({ autoAccepted }) => {
-              setPrivate(value);
-              updateSetting('privateAccount', value);
-              show(
-                value
-                  ? 'Your account is now private'
-                  : `Your account is now public${autoAccepted ? ` · ${autoAccepted} request${autoAccepted === 1 ? '' : 's'} accepted` : ''}`
-              );
-            });
-          },
-        },
-      ]
-    );
+      confirmLabel: value ? 'Make Private' : 'Make Public',
+      destructive: false,
+    });
+    if (!ok) return;
+    try {
+      const { autoAccepted } = await privateStore.togglePrivate(value);
+      setPrivate(value);
+      updateSetting('privateAccount', value);
+      show(
+        value
+          ? 'Your account is now private'
+          : `Your account is now public${autoAccepted ? ` · ${autoAccepted} request${autoAccepted === 1 ? '' : 's'} accepted` : ''}`
+      );
+    } catch {
+      show('Could not update your private account setting. Try again.');
+    }
   };
 
   return (

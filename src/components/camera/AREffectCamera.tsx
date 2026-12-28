@@ -32,8 +32,6 @@ type Props = {
   onError?: (message: string) => void;
 };
 
-const MODEL_WARNING = 'AR effects need the Esogram app build. The web preview does not run the camera effect view.';
-
 /**
  * Full-screen WebView that runs the downloaded Jeeliz tracker and canvas
  * effect. It only mounts while an effect is active, so selecting another
@@ -43,6 +41,7 @@ export const AREffectCamera = forwardRef<AREffectCameraHandle, Props>(function A
   pkg, facing, style, onPhoto, onVideo, onRecordingChange, onReady, onTrackingChange, onError,
 }, ref) {
   const webRef = useRef<WebView>(null);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [ready, setReady] = useState(false);
   const callbacks = useRef({ onPhoto, onVideo, onRecordingChange, onReady, onTrackingChange, onError });
   callbacks.current = { onPhoto, onVideo, onRecordingChange, onReady, onTrackingChange, onError };
@@ -55,7 +54,10 @@ export const AREffectCamera = forwardRef<AREffectCameraHandle, Props>(function A
   }), [pkg.manifest, pkg.engineScript, pkg.engineNetwork, facing]);
 
   const send = useCallback((message: Record<string, unknown>) => {
-    if (Platform.OS === 'web') return;
+    if (Platform.OS === 'web') {
+      try { iframeRef.current?.contentWindow?.postMessage(JSON.stringify(message), '*'); } catch { /* view not ready */ }
+      return;
+    }
     try { webRef.current?.postMessage(JSON.stringify(message)); } catch { /* view not ready */ }
     try {
       const command = message.type === 'capturePhoto' ? '__arCapturePhoto'
@@ -74,7 +76,10 @@ export const AREffectCamera = forwardRef<AREffectCameraHandle, Props>(function A
   }), [send]);
 
   useEffect(() => () => {
-    try { webRef.current?.injectJavaScript('try{window.__arCleanup&&window.__arCleanup();}catch(e){}true;'); } catch { /* ignore */ }
+    try {
+      if (Platform.OS === 'web') iframeRef.current?.contentWindow?.postMessage(JSON.stringify({ type: 'cleanup' }), '*');
+      else webRef.current?.injectJavaScript('try{window.__arCleanup&&window.__arCleanup();}catch(e){}true;');
+    } catch { /* ignore */ }
   }, []);
 
   const saveCapture = useCallback(async (message: Record<string, unknown>) => {
@@ -157,10 +162,33 @@ export const AREffectCamera = forwardRef<AREffectCameraHandle, Props>(function A
     }
   }, [saveCapture]);
 
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const onWindowMessage = (event: MessageEvent) => {
+      if (event.source !== iframeRef.current?.contentWindow) return;
+      const data = typeof event.data === 'string' ? event.data : JSON.stringify(event.data);
+      if (!data) return;
+      onMessage({ nativeEvent: { data } } as WebViewMessageEvent);
+    };
+    window.addEventListener('message', onWindowMessage);
+    return () => window.removeEventListener('message', onWindowMessage);
+  }, [onMessage]);
+
   if (Platform.OS === 'web') {
     return (
-      <View style={[styles.fallback, style]}>
-        <Text style={styles.fallbackText}>{MODEL_WARNING}</Text>
+      <View style={[styles.root, style]}>
+        <iframe
+          ref={iframeRef}
+          title="AR effect camera"
+          srcDoc={html}
+          allow="camera; microphone; autoplay"
+          style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', border: 0, background: '#000', pointerEvents: 'none' }}
+        />
+        {!ready ? (
+          <View pointerEvents="none" style={styles.loading}>
+            <ActivityIndicator color="#fff" />
+          </View>
+        ) : null}
       </View>
     );
   }

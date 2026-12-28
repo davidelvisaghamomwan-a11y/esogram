@@ -49,6 +49,10 @@ test('AR runtime draws live camera effects and cleans up camera resources', () =
   assert.match(runtime, /JEELIZFACEFILTER\.init/);
   assert.match(runtime, /JEELIZFACEFILTER\.destroy/);
   assert.match(runtime, /callbackTrack/);
+  assert.match(runtime, /var maxFaces = 4;/);
+  assert.match(runtime, /maxFacesDetected: maxFaces/);
+  assert.match(runtime, /Array\.isArray\(states\)/);
+  assert.match(runtime, /for \(var fj = 0; fj < detectedFaces\.length; fj \+= 1\)/);
   assert.match(runtime, /canvas\.toDataURL\('image\/jpeg'/);
   assert.match(runtime, /MediaRecorder/);
   assert.match(runtime, /canvas\.captureStream\(30\)/);

@@ -728,7 +728,13 @@ export function toImageSource(media: MediaSource | null | undefined) {
   if (ABSOLUTE_URI.test(media)) {
     const mediaPrefixes = [`${API_BASE.replace(/\/+$/, '')}/media/`];
     if (MEDIA_CDN_URL) mediaPrefixes.push(`${MEDIA_CDN_URL}/media/`);
-    const headers = mediaPrefixes.some((prefix) => prefix.length > 1 && media.startsWith(prefix)) ? getMediaAuthHeaders() : undefined;
+    // AI-character media is public (like avatars). Web image fetch with auth
+    // headers goes through a blob round-trip that can leave the first carousel
+    // slide blank, while the other slides load directly. Skip headers there.
+    const isPublicAiCharacterMedia = /\/media\/ai-character\//.test(media);
+    const headers = !isPublicAiCharacterMedia && mediaPrefixes.some((prefix) => prefix.length > 1 && media.startsWith(prefix))
+      ? getMediaAuthHeaders()
+      : undefined;
     return { uri: media, headers };
   }
   const url = mediaUrl(media);

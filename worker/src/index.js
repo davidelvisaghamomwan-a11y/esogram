@@ -2462,13 +2462,23 @@ async function mapPosts(request, env, rows, viewerId) {
     is_verified: Number(row.is_verified ?? 0),
     is_ai: Number(row.is_ai ?? 0),
     image_key: row.image_key,
-    image_url: mediaUrl(request, row.image_key, env),
+    // AI character posts serve slide 1 through the same public character-media
+    // route as the extra carousel slides. The raw /media/ key URL made web
+    // clients take the auth-header fetch path for slide 1 only, leaving the
+    // first slide blank while the other slides loaded normally.
+    image_url: Number(row.is_ai) === 1
+      ? `${originOf(request)}/api/ai/character-media/post/${encodeURIComponent(row.id)}/0`
+      : mediaUrl(request, row.image_key, env),
     poster_key: row.poster_key ?? null,
     poster_url: mediaUrl(request, row.poster_key, env),
     // The 320 px and 1080 px copies. Null on rows made before the engine, so
     // the app keeps using image_url for those.
     thumb_key: row.thumb_key ?? null,
-    thumb_url: mediaUrl(request, row.thumb_key, env),
+    // Keep the first-slide placeholder on the same public character-media
+    // route too, so web clients never use the auth-header image fetch there.
+    thumb_url: Number(row.is_ai) === 1
+      ? `${originOf(request)}/api/ai/character-media/post/${encodeURIComponent(row.id)}/0`
+      : mediaUrl(request, row.thumb_key, env),
     preview_key: row.preview_key ?? null,
     preview_url: mediaUrl(request, row.preview_key, env),
     // The smaller H.264 video copy (Data Saver), when one was stored.
@@ -3090,6 +3100,33 @@ async function aiCharacterMusicTracks(env, limit = 25, query = '') {
   }
 }
 
+/**
+ * Put AI character sounds and Audius tracks in the same list. Each Audius row
+ * is followed by one AI row so both catalogues show on the first page instead
+ * of the AI rows pushing every Audius row past the limit.
+ */
+function mergeMusicCatalog(aiTracks, audiusTracks, limit) {
+  const seen = new Set();
+  const merged = [];
+  const add = (track) => {
+    if (!track?.id || seen.has(track.id) || merged.length >= limit) return false;
+    seen.add(track.id);
+    merged.push(track);
+    return true;
+  };
+  if (!aiTracks.length) {
+    for (const track of audiusTracks) add(track);
+    return merged;
+  }
+  let aiIndex = 0;
+  let audiusIndex = 0;
+  while (merged.length < limit && (aiIndex < aiTracks.length || audiusIndex < audiusTracks.length)) {
+    if (audiusIndex < audiusTracks.length) add(audiusTracks[audiusIndex++]);
+    if (merged.length < limit && aiIndex < aiTracks.length) add(aiTracks[aiIndex++]);
+  }
+  return merged;
+}
+
 async function musicTrending(request, env) {
   const url = new URL(request.url);
   const limit = Math.max(1, Math.min(Number(url.searchParams.get('limit') ?? 25), 30));
@@ -3102,8 +3139,8 @@ async function musicTrending(request, env) {
   }
   const data = await cachedAudiusCatalogue(env, '/tracks/trending', { limit, genre, offset });
   const tracks = (Array.isArray(data) ? data : []).map(mapAudiusTrack);
-  const merged = !genre && offset === 0 ? [...aiTracks, ...tracks].slice(0, limit) : tracks;
-  return json({ tracks: await withMusicPostCounts(env, [...new Map(merged.map((track) => [track.id, track])).values()]), audiusConfigured: true });
+  const merged = !genre && offset === 0 ? mergeMusicCatalog(aiTracks, tracks, limit) : tracks.slice(0, limit);
+  return json({ tracks: await withMusicPostCounts(env, merged), audiusConfigured: true });
 }
 
 async function autoMusicRecommendations(request, env) {
@@ -3151,7 +3188,7 @@ async function musicTrackSearch(request, env) {
   }
   const data = await cachedAudiusCatalogue(env, '/tracks/search', { query, limit, offset });
   const tracks = (Array.isArray(data) ? data : []).map(mapAudiusTrack);
-  const merged = [...new Map([...aiTracks, ...tracks].map((track) => [track.id, track])).values()].slice(0, limit);
+  const merged = offset === 0 ? mergeMusicCatalog(aiTracks, tracks, limit) : tracks.slice(0, limit);
   return json({ tracks: await withMusicPostCounts(env, merged), audiusConfigured: true });
 }
 
@@ -7360,14 +7397,17 @@ async function listThreads(request, env) {
               AND NOT EXISTS (SELECT 1 FROM message_reads mr WHERE mr.message_id = m.id AND mr.user_id = ?)
               AND NOT EXISTS (SELECT 1 FROM private_message_reads mr WHERE mr.message_id = m.id AND mr.user_id = ?)) AS unread_count,
             pf.pinned, pf.muted, pf.muted_until, pf.theme_id, pf.wallpaper_id, pf.quick_emoji,
-            (SELECT r.status FROM message_requests r WHERE r.thread_id = t.id ORDER BY r.created_at DESC LIMIT 1) AS request_status,
-            (SELECT r.id FROM message_requests r WHERE r.thread_id = t.id ORDER BY r.created_at DESC LIMIT 1) AS request_id,
-            (SELECT r.from_id FROM message_requests r WHERE r.thread_id = t.id ORDER BY r.created_at DESC LIMIT 1) AS request_from_id
+            (SELECT r.status FROM message_requests r WHERE r.thread_id = t.id AND r.to_id = ? ORDER BY r.created_at DESC LIMIT 1) AS request_status,
+            (SELECT r.id FROM message_requests r WHERE r.thread_id = t.id AND r.to_id = ? ORDER BY r.created_at DESC LIMIT 1) AS request_id,
+            (SELECT r.from_id FROM message_requests r WHERE r.thread_id = t.id AND r.to_id = ? ORDER BY r.created_at DESC LIMIT 1) AS request_from_id
        FROM threads t
        LEFT JOIN thread_prefs pf ON pf.thread_id = t.id AND pf.user_id = ?
       WHERE t.id IN (SELECT thread_id FROM thread_members WHERE user_id = ?)
         AND COALESCE(pf.archived, 0) = 0
       ORDER BY COALESCE(last_at, t.created_at) DESC LIMIT ?`,
+    user.id,
+    user.id,
+    user.id,
     user.id,
     user.id,
     user.id,

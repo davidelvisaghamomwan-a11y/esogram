@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { captureRef } from 'react-native-view-shot';
+import { captureView } from '@/lib/media/captureView';
 import StickerVisual from './StickerVisual';
 import { reelTextStyle } from '@/lib/reelTextStyles';
 import type { ReelStickerItem, ReelTextItem } from '@/src/navigation/reelDraft';
@@ -49,7 +49,7 @@ const OverlayFrame = forwardRef<
         if (!viewRef.current) throw new Error('Could not render the text or sticker.');
         const pixelW = viewportWidth >= viewportHeight ? 540 : Math.max(2, Math.round(540 * viewportWidth / viewportHeight));
         const pixelH = viewportHeight >= viewportWidth ? 540 : Math.max(2, Math.round(540 * viewportHeight / viewportWidth));
-        return captureRef(viewRef, {
+        return captureView(viewRef, {
           format: 'png',
           quality: 1,
           result: 'tmpfile',

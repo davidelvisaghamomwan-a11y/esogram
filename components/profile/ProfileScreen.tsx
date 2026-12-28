@@ -30,7 +30,7 @@ import { showDeleteError } from '@/utils/deleteError';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { AdBanner } from '@/components/ads/AdBanner';
-import { ApiError, apiRequest, deletePost, fetchPostById, setPostPinned, type ProfileGridPage } from '@/lib/api';
+import { ApiError, apiRequest, deletePost, fetchPostById, fetchSessionUser, setPostPinned, signOut, type ProfileGridPage } from '@/lib/api';
 import { MAX_PROFILE_PINS, orderProfileItems } from '@/lib/profilePins';
 import { loadProfileReels } from '@/lib/media/profileReels';
 import { refreshOwnBio } from '@/lib/profileBio';
@@ -83,6 +83,11 @@ import {
 } from '@/utils/deepLink';
 import { go, goBack, goReplace } from '@/utils/navigation';
 import { confirm } from '@/utils/confirm';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { SESSION_STORAGE_KEY } from '@/lib/session';
+import { clearSecureTokens } from '@/lib/secureTokens';
+import { useAccountStore } from '@/store/accountStore';
+import { useNotificationStore } from '@/store/notificationStore';
 import { removePostEverywhere } from '@/lib/postRemoval';
 import { ProfileHeader } from '@/components/ProfileHeader';
 import { RestrictedBanner } from '@/components/suspended/RestrictedBanner';
@@ -866,12 +871,34 @@ export function ProfileScreen() {
     );
   };
 
-  const confirmLogOut = () => {
+  const confirmLogOut = async () => {
     setAccountSheet(false);
-    Alert.alert('Log out?', 'You will need to log in again to use this account.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Log Out', style: 'destructive', onPress: () => goReplace('/login') },
-    ]);
+    const ok = await confirm({
+      title: 'Log out?',
+      message: 'You will need to log in again to use this account.',
+      confirmLabel: 'Log Out',
+      destructive: true,
+    });
+    if (!ok) return;
+    await signOut().catch(() => {});
+    await useAccountStore.getState().logout();
+    const nextAccount = useAccountStore.getState().active();
+    await AsyncStorage.removeItem(SESSION_STORAGE_KEY).catch(() => {});
+    if (!nextAccount) await clearSecureTokens();
+    useNotificationStore.setState({ toast: null });
+    if (nextAccount) {
+      try {
+        await fetchSessionUser();
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'two_factor_required') {
+          goReplace('/login');
+          return;
+        }
+      }
+      goReplace(`/profile/${nextAccount.username}`);
+      return;
+    }
+    goReplace('/login');
   };
 
   if (!account) {

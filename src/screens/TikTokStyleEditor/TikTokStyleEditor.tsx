@@ -37,7 +37,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Audio, InterruptionModeAndroid, InterruptionModeIOS, ResizeMode, Video, type AVPlaybackStatus } from 'expo-av';
-import { captureRef } from 'react-native-view-shot';
+import { captureView as captureRenderedView } from '@/lib/media/captureView';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Sharing from 'expo-sharing';
@@ -3429,7 +3429,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
         if (!ownsCapture()) throw new Error('Cancelled.');
         if (!captureView.current) throw new Error('Could not draw the video layers. Try again.');
-        const uri = await captureRef(captureView.current, { format: 'png', result: 'tmpfile', width, height });
+        const uri = await captureRenderedView(captureView.current, { format: 'png', result: 'tmpfile', width, height });
         if (!ownsCapture()) {
           await deleteEditorTemp(uri);
           throw new Error('Cancelled.');
@@ -3454,7 +3454,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
         if (!ownsCapture()) throw new Error('Cancelled.');
         if (!photoCaptureView.current) throw new Error('Could not draw the photo. Try again.');
-        const uri = await captureRef(photoCaptureView.current, {
+        const uri = await captureRenderedView(photoCaptureView.current, {
           format: 'png', result: 'tmpfile', width: outWidth, height: outHeight,
         });
         if (!ownsCapture()) {
@@ -3476,7 +3476,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       await delay(250);
       await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
       if (!captureView.current) throw new Error('Could not draw the cover. Try again.');
-      return await captureRef(captureView.current, { format: 'jpg', quality: 0.9, result: 'tmpfile', width: 1080, height: 1920 });
+      return await captureRenderedView(captureView.current, { format: 'jpg', quality: 0.9, result: 'tmpfile', width: 1080, height: 1920 });
     } finally {
       setCapture(null);
     }

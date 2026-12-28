@@ -34,6 +34,7 @@ const requests = [];
 const moduleObject = { exports: {} };
 new Function('module', 'exports', 'require', js)(moduleObject, moduleObject.exports, (name) => {
   if (name === './api') return { apiRequest: async (path) => { requests.push(path); return { tracks: [{ id: 'id' }] }; } };
+  if (name === '@react-native-async-storage/async-storage') return { default: { getItem: async () => null, setItem: async () => {} } };
   if (name === './config') return { API_BASE_URL: 'https://example.test' };
   throw new Error(name);
 });
@@ -102,5 +103,32 @@ new Function('module', 'exports', 'require', js)(moduleObject, moduleObject.expo
   assert.deepEqual(await client.searchAudiusTracks('  '), []);
   assert.equal(requests.length, 2);
   assert.equal(client.getAudiusStreamUrl('id/1'), 'https://example.test/api/music/tracks/id%2F1/stream');
+
+  // AI character sounds and Audius tracks share the first page in one list.
+  const aiRows = Array.from({ length: 20 }, (_, index) => ({
+    id: `ai-${index}`, audio_title: '', audio_artist: '', duration_ms: 5000, username: 'ai_artist',
+  }));
+  const audiusRows = Array.from({ length: 5 }, (_, index) => ({
+    id: `audius-${index}`, title: `Song ${index}`, duration: 100, user: { name: 'Artist' },
+  }));
+  const mergeWorker = new Function('fetch', 'HttpError', 'json', 'CORS', 'all', `${source.slice(start, end)}
+    return { musicTrending, musicTrackSearch };`)(
+    async () => ({ status: 200, ok: true, json: async () => ({ data: audiusRows }) }),
+    class HttpError extends Error {},
+    (data) => data,
+    {},
+    async (env, sql) => (sql.includes('p.audio_title') ? aiRows : [])
+  );
+  const mergeEnv = { AUDIUS_API_KEY: 'synthetic', DB: {} };
+  const mergedTrending = await mergeWorker.musicTrending(new Request('https://example.test/api/music/trending?limit=6'), mergeEnv);
+  assert.deepEqual(mergedTrending.tracks.map((track) => track.id), [
+    'audius-0', 'audio-original-ai-0', 'audius-1', 'audio-original-ai-1', 'audius-2', 'audio-original-ai-2',
+  ]);
+  const mergedSearch = await mergeWorker.musicTrackSearch(new Request('https://example.test/api/music/tracks/search?q=love&limit=4'), mergeEnv);
+  assert.deepEqual(mergedSearch.tracks.map((track) => track.id), [
+    'audius-0', 'audio-original-ai-0', 'audius-1', 'audio-original-ai-1',
+  ]);
+  const laterPage = await mergeWorker.musicTrending(new Request('https://example.test/api/music/trending?limit=4&offset=25'), mergeEnv);
+  assert.equal(laterPage.tracks.every((track) => track.id.startsWith('audius-')), true, 'later pages must not repeat AI tracks');
   console.log('Music catalogue proxy and client checks passed');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

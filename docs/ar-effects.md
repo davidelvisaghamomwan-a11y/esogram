@@ -17,7 +17,7 @@
 
 ## Runtime and capture
 
-`AREffectCamera` renders a self-contained WebView HTML document: inline Jeeliz engine, expression network, manifest and runtime. The runtime opens `getUserMedia`, feeds the `<video>` to Jeeliz, draws the video and projected effect to a 720x1280 canvas, and captures:
+`AREffectCamera` renders a self-contained WebView HTML document: inline Jeeliz engine, expression network, manifest and runtime. The runtime opens `getUserMedia`, feeds the `<video>` to Jeeliz with `maxFacesDetected: 4`, loops over every detected face, draws the video and the same projected effect for each face to a 720x1280 canvas, and captures:
 - Photo: JPEG `canvas.toDataURL`, written to a private cache file by the app, then passed to the existing editor.
 - Video: `canvas.captureStream(30)` + `MediaRecorder` (MP4 when supported, otherwise WebM), base64-bridged to the app, written to a cache file, then passed to the existing editor.
 

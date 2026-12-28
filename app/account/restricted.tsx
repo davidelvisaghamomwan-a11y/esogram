@@ -8,7 +8,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   ACTION_META,
   demoRestrictedInfo,
@@ -17,6 +17,7 @@ import {
 } from '@/data/mockSuspended';
 import { useProfileStore } from '@/store/profileStore';
 import { useSuspendedStore } from '@/store/suspendedStore';
+import { confirm } from '@/utils/confirm';
 import { DownloadDataSheet } from '@/components/suspended/DownloadDataSheet';
 import {
   BodyText,
@@ -63,17 +64,14 @@ export default function RestrictedScreen() {
     allowed: !blocked.includes(key),
   }));
 
-  const confirmLogout = () => {
-    Alert.alert('Log out?', 'You can sign in again to check your account status.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Log Out',
-        style: 'destructive',
-        onPress: () => {
-          void logout().finally(() => router.replace('/login'));
-        },
-      },
-    ]);
+  const confirmLogout = async () => {
+    const ok = await confirm({
+      title: 'Log out?',
+      message: 'You can sign in again to check your account status.',
+      confirmLabel: 'Log Out',
+      destructive: true,
+    });
+    if (ok) void logout().finally(() => router.replace('/login'));
   };
 
   return (

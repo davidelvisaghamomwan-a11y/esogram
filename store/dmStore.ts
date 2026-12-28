@@ -344,6 +344,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
       requestRows: { id: string; threadId: string; status: string; createdAt: string; from?: { username?: string; avatarUrl?: string } }[] | null
     ) {
       const handle = me();
+      const myId = useProfileStore.getState().users[handle]?.id;
       set((state) => {
         const threads = [...state.threads];
         const latestRequest = new Map<string, { id: string; status: string; createdAt: string; username?: string; avatarUrl?: string }>();
@@ -369,10 +370,16 @@ export const useDmStore = create<DmState>()((set, get) => ({
               item.members.includes(handle) && item.members.includes(peer)
             );
           }
-          const listedRequest = row.request?.id
+          // A request belongs in Requests only when another account sent it to
+          // me. The thread list can also carry my own outgoing pending request;
+          // accepting that id would correctly fail with 404.
+          const incomingRequest = row.request && (!row.request.from_id || !myId || row.request.from_id !== myId)
+            ? row.request
+            : null;
+          const listedRequest = incomingRequest?.id
             ? {
-                id: row.request.id,
-                status: row.request.status,
+                id: incomingRequest.id,
+                status: incomingRequest.status,
                 createdAt: row.created_at,
                 username: latestRequest.get(row.id)?.username,
               }
@@ -399,20 +406,18 @@ export const useDmStore = create<DmState>()((set, get) => ({
           const lastPreviewLike = action === 'like';
           if (index >= 0) {
             if (fromCache) continue;
-            const pending = request ? request.status === 'pending' : undefined;
+            const pending = request?.status === 'pending';
             threads[index] = {
               ...threads[index],
               serverId: row.id,
               lastActivity: at,
               unread: state.activeThreadId === threads[index].id ? 0 : row.unread_count ?? threads[index].unread,
               lastPreview, lastPreviewLike,
-              ...(pending !== undefined ? {
-                request: pending,
-                hiddenRequest: pending ? threads[index].hiddenRequest : false,
-                spam: pending ? threads[index].spam : false,
-                spamReason: pending ? threads[index].spamReason : undefined,
-              } : {}),
-              ...(request ? { requestId: pending ? request.id : undefined } : {}),
+              request: pending,
+              requestId: pending ? request?.id : undefined,
+              hiddenRequest: pending ? threads[index].hiddenRequest : false,
+              spam: pending ? threads[index].spam : false,
+              spamReason: pending ? threads[index].spamReason : undefined,
             };
             continue;
           }
@@ -1125,12 +1130,13 @@ export const useDmStore = create<DmState>()((set, get) => ({
     }));
     if (!target || !isApiConfigured) return;
     void (async () => {
-      let requestId = target.requestId;
       const workerId = target.serverId ?? (target.id.startsWith('dm-') ? null : target.id);
-      if (!requestId && workerId) {
-        const listed = await fetchMessageRequests();
-        requestId = listed?.requests.find((item) => item.threadId === workerId && item.status === 'pending')?.id;
-      }
+      const listed = await fetchMessageRequests();
+      const matched = listed?.requests.find((item) =>
+        item.status === 'pending' &&
+        (workerId ? item.threadId === workerId : item.id === target.requestId)
+      );
+      const requestId = matched?.id ?? (listed === null ? target.requestId : undefined);
       if (requestId) await acceptMessageRequest(requestId);
     })().catch(() => {});
   },
@@ -1142,12 +1148,13 @@ export const useDmStore = create<DmState>()((set, get) => ({
     }));
     if (!target || !isApiConfigured) return;
     void (async () => {
-      let requestId = target.requestId;
       const workerId = target.serverId ?? (target.id.startsWith('dm-') ? null : target.id);
-      if (!requestId && workerId) {
-        const listed = await fetchMessageRequests();
-        requestId = listed?.requests.find((item) => item.threadId === workerId && item.status === 'pending')?.id;
-      }
+      const listed = await fetchMessageRequests();
+      const matched = listed?.requests.find((item) =>
+        item.status === 'pending' &&
+        (workerId ? item.threadId === workerId : item.id === target.requestId)
+      );
+      const requestId = matched?.id ?? (listed === null ? target.requestId : undefined);
       if (requestId) await declineMessageRequest(requestId);
     })().catch(() => {});
   },

@@ -10,7 +10,7 @@ const db = new DatabaseSync(':memory:');
 db.exec(`
   CREATE TABLE post_media (post_id TEXT, position INTEGER, image_key TEXT, media_type TEXT, poster_key TEXT, thumb_key TEXT, preview_key TEXT);
   CREATE TABLE post_tags (post_id TEXT, user_id TEXT, x REAL, y REAL, tag_time REAL, tag_track TEXT);
-  CREATE TABLE users (id TEXT, username TEXT);
+  CREATE TABLE users (id TEXT, username TEXT, display_name TEXT, avatar_key TEXT, is_verified INTEGER, is_private INTEGER);
   CREATE TABLE ai_character_posts (id TEXT, media_keys TEXT);
   INSERT INTO ai_character_posts VALUES
     ('multi', '["one","two","three","four","five"]'),
@@ -21,11 +21,12 @@ db.exec(`
   INSERT INTO post_media VALUES ('already', 1, 'post/slide', 'image', NULL, NULL, NULL);
 `);
 const all = async (_env, sql, ...args) => db.prepare(sql).all(...args);
-const mapPosts = new Function('commentsFor', 'all', 'mediaUrl', 'originOf',
+const mapPosts = new Function('commentsFor', 'all', 'mediaUrl', 'originOf', 'hasPublicEditorTemplate',
   `${source.slice(source.indexOf('function parseEditorData('), start)} return (${source.slice(start, end)})`)(
   async () => new Map(), all,
   (request, key) => key ? `${new URL(request.url).origin}/media/${key}` : null,
   request => new URL(request.url).origin,
+  () => false,
 );
 const row = (id, isAi = 1) => ({
   id, is_ai: isAi, user_id: 'character', username: 'nova', image_key: 'one',
@@ -35,6 +36,9 @@ const request = new Request('https://example.test/api/users/nova/posts');
 const results = await mapPosts(request, {}, [
   row('multi'), row('single'), row('invalid'), row('regular', 0), row('already'),
 ], null);
+assert.equal(results[0].image_url, 'https://example.test/api/ai/character-media/post/multi/0');
+assert.equal(results[1].image_url, 'https://example.test/api/ai/character-media/post/single/0');
+assert.equal(results[3].image_url, 'https://example.test/media/one');
 assert.deepEqual(results[0].carousel.map(slide => slide.image_url), [
   'https://example.test/api/ai/character-media/post/multi/1',
   'https://example.test/api/ai/character-media/post/multi/2',

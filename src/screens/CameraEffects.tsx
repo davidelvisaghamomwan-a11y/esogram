@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Animated, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { ArEffectThumbnail } from '@/components/effects/ArEffectThumbnail';
 import { EffectArtwork } from '@/components/effects/EffectArtwork';
@@ -18,31 +18,64 @@ const QUICK_FACE_IDS = [
   'trending-pulse-hearts', 'new-aurora-butterflies', 'new-golden-halo',
   'mask-superhero', 'animal-bunny', 'beauty-glow',
 ];
-const QUICK_BUILTIN_IDS = ['sparkle', 'glow', 'vintage', 'sunset', 'neon', 'prism'];
+const QUICK_BUILTIN_ORDER = [
+  'vintage', 'glow', 'sparkle', 'normal', 'sunset', 'neon', 'prism',
+  'blur', 'dreamy', 'film', 'confetti', 'aurora',
+];
 const GOLD_COAST_ID = 'gold-coast';
 const QUICK_FACE_SIZE = 58;
-const QUICK_FACE_GAP = 10;
-const QUICK_CENTER_INDEX = 2;
+const QUICK_FACE_GAP = 14;
+const QUICK_NAME_HEIGHT = 24;
+const QUICK_STAGE_HEIGHT = 92;
 
 type QuickFace =
   | { key: string; kind: 'ar'; effect: ArEffect }
   | { key: string; kind: 'builtin'; effect: ReelEffectItem }
   | { key: string; kind: 'special'; id: typeof GOLD_COAST_ID; name: string };
 
-const QUICK_ITEMS: QuickFace[] = [
-  ...QUICK_BUILTIN_IDS.slice(0, 4).map((id): QuickFace => ({
-    key: id, kind: 'builtin', effect: REEL_EFFECTS.find((effect) => effect.id === id) ?? REEL_EFFECTS[0],
-  })),
-  { key: GOLD_COAST_ID, kind: 'special', id: GOLD_COAST_ID, name: 'Gold Coast' },
-  ...QUICK_FACE_IDS.map((id): QuickFace => ({
-    key: id, kind: 'ar', effect: QUICK_AR.find((effect) => effect.id === id) ?? QUICK_AR[0],
-  })),
-  ...QUICK_BUILTIN_IDS.slice(4).map((id): QuickFace => ({
-    key: id, kind: 'builtin', effect: REEL_EFFECTS.find((effect) => effect.id === id) ?? REEL_EFFECTS[0],
-  })),
-];
+const QUICK_ITEMS: QuickFace[] = [];
+for (const id of QUICK_BUILTIN_ORDER) {
+  const effect = REEL_EFFECTS.find((item) => item.id === id);
+  if (effect) QUICK_ITEMS.push({ key: id, kind: 'builtin', effect });
+}
+QUICK_ITEMS.push({ key: GOLD_COAST_ID, kind: 'special', id: GOLD_COAST_ID, name: 'Gold Coast' });
+for (const id of QUICK_FACE_IDS) {
+  const effect = QUICK_AR.find((item) => item.id === id);
+  if (effect) QUICK_ITEMS.push({ key: `ar-${id}`, kind: 'ar', effect });
+}
 
-/** Swipeable circular AR and face-filter thumbnails with the Gold Coast location filter. */
+function quickItemLabel(item: QuickFace): string {
+  return item.kind === 'special' ? item.name : item.effect.name;
+}
+
+function findQuickIndex(
+  items: QuickFace[],
+  selected: string,
+  selectedArId?: string | null,
+  selectedSpecialId?: string | null,
+  loadingArId?: string | null,
+): number {
+  if (loadingArId) {
+    const loading = items.findIndex((item) => item.kind === 'ar' && item.effect.id === loadingArId);
+    if (loading >= 0) return loading;
+  }
+  if (selectedSpecialId) {
+    const special = items.findIndex((item) => item.kind === 'special' && item.id === selectedSpecialId);
+    if (special >= 0) return special;
+  }
+  if (selectedArId) {
+    const ar = items.findIndex((item) => item.kind === 'ar' && item.effect.id === selectedArId);
+    if (ar >= 0) return ar;
+  }
+  if (selected && selected !== 'normal') {
+    const builtin = items.findIndex((item) => item.kind === 'builtin' && item.effect.id === selected);
+    if (builtin >= 0) return builtin;
+  }
+  const normal = items.findIndex((item) => item.kind === 'builtin' && item.effect.id === 'normal');
+  return normal >= 0 ? normal : 0;
+}
+
+/** TikTok-style one-row filter circles. One swipe moves one circle to the centre. */
 export function CameraEffectCarousel({ selected, selectedArId, selectedSpecialId, loadingArId, onSelect, onSelectAr, onSelectSpecial, showEffects, children }: {
   selected: string;
   selectedArId?: string | null;
@@ -56,86 +89,181 @@ export function CameraEffectCarousel({ selected, selectedArId, selectedSpecialId
   children: ReactNode;
 }) {
   const { width } = useWindowDimensions();
-  const scrollRef = useRef<ScrollView>(null);
-  const centered = useRef(false);
   const step = QUICK_FACE_SIZE + QUICK_FACE_GAP;
   const sidePadding = Math.max(12, width / 2 - QUICK_FACE_SIZE / 2);
+  const extraArId = loadingArId || selectedArId;
+  const items = useMemo(() => {
+    if (!extraArId || QUICK_ITEMS.some((item) => item.kind === 'ar' && item.effect.id === extraArId)) return QUICK_ITEMS;
+    const effect = QUICK_AR.find((item) => item.id === extraArId);
+    if (!effect) return QUICK_ITEMS;
+    return [...QUICK_ITEMS, { key: `ar-${effect.id}`, kind: 'ar' as const, effect }];
+  }, [extraArId]);
+  const targetIndex = findQuickIndex(items, selected, selectedArId, selectedSpecialId, loadingArId);
+  const [displayIndex, setDisplayIndex] = useState(targetIndex);
+  const indexRef = useRef(targetIndex);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const callbacksRef = useRef({ onSelect, onSelectAr, onSelectSpecial });
+  callbacksRef.current = { onSelect, onSelectAr, onSelectSpecial };
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  const showEffectsRef = useRef(showEffects);
+  showEffectsRef.current = showEffects;
+  const translateX = useRef(new Animated.Value(-targetIndex * step)).current;
+  const currentXRef = useRef(-targetIndex * step);
+  const dragBaseRef = useRef(-targetIndex * step);
 
   useEffect(() => {
-    if (!showEffects || centered.current) return;
-    const timer = setTimeout(() => {
-      scrollRef.current?.scrollTo({ x: step * QUICK_CENTER_INDEX, animated: false });
-      centered.current = true;
-    }, 40);
-    return () => clearTimeout(timer);
-  }, [showEffects, step]);
+    const id = translateX.addListener(({ value }) => { currentXRef.current = value; });
+    return () => translateX.removeListener(id);
+  }, [translateX]);
+
+  const selectItem = useCallback((item: QuickFace) => {
+    if (item.kind === 'special') callbacksRef.current.onSelectSpecial?.(item.id);
+    else if (item.kind === 'ar') callbacksRef.current.onSelectAr?.(item.effect);
+    else callbacksRef.current.onSelect(item.effect.id);
+  }, []);
+
+  const snapTo = useCallback((nextIndex: number, notify: boolean) => {
+    const list = itemsRef.current;
+    const clamped = Math.max(0, Math.min(list.length - 1, nextIndex));
+    const changed = clamped !== indexRef.current;
+    indexRef.current = clamped;
+    setDisplayIndex(clamped);
+    if (notify && changed && list[clamped]) selectItem(list[clamped]);
+    const targetX = -clamped * stepRef.current;
+    translateX.stopAnimation();
+    Animated.spring(translateX, {
+      toValue: targetX,
+      useNativeDriver: Platform.OS !== 'web',
+      tension: 120,
+      friction: 12,
+      overshootClamping: true,
+    }).start(() => { translateX.setValue(targetX); });
+  }, [selectItem, translateX]);
+  const snapToRef = useRef(snapTo);
+  snapToRef.current = snapTo;
+
+  // Lock the circle row to a selection made from the effects sheet or clear button.
+  useEffect(() => {
+    if (targetIndex === indexRef.current) return;
+    indexRef.current = targetIndex;
+    setDisplayIndex(targetIndex);
+    const targetX = -targetIndex * step;
+    translateX.stopAnimation();
+    Animated.spring(translateX, {
+      toValue: targetX,
+      useNativeDriver: Platform.OS !== 'web',
+      tension: 120,
+      friction: 12,
+      overshootClamping: true,
+    }).start();
+  }, [targetIndex, step, translateX]);
+
+  const pan = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponder: (_event, gesture) => showEffectsRef.current
+      && Math.abs(gesture.dx) > 10
+      && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2,
+    onMoveShouldSetPanResponderCapture: (_event, gesture) => showEffectsRef.current
+      && Math.abs(gesture.dx) > 10
+      && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.2,
+    onPanResponderGrant: () => {
+      translateX.stopAnimation();
+      dragBaseRef.current = currentXRef.current;
+    },
+    onPanResponderMove: (_event, gesture) => {
+      const list = itemsRef.current;
+      const currentStep = stepRef.current;
+      const min = -(list.length - 1) * currentStep;
+      let next = dragBaseRef.current + gesture.dx;
+      if (next > 0) next *= 0.25;
+      if (next < min) next = min + (next - min) * 0.25;
+      translateX.setValue(next);
+    },
+    onPanResponderRelease: (_event, gesture) => {
+      const current = indexRef.current;
+      const threshold = stepRef.current * 0.22;
+      const horizontal = Math.abs(gesture.dx) > Math.abs(gesture.dy);
+      let next = current;
+      if (horizontal && (gesture.dx < -threshold || gesture.vx < -0.35)) next = Math.min(itemsRef.current.length - 1, current + 1);
+      else if (horizontal && (gesture.dx > threshold || gesture.vx > 0.35)) next = Math.max(0, current - 1);
+      snapToRef.current(next, true);
+    },
+    onPanResponderTerminate: () => { snapToRef.current(indexRef.current, false); },
+    onPanResponderTerminationRequest: () => false,
+  }), [translateX]);
+
+  const centerItem = items[Math.max(0, Math.min(items.length - 1, displayIndex))];
+  const centerLabel = centerItem ? quickItemLabel(centerItem) : 'Normal';
 
   if (!showEffects) return <View style={styles.carouselPlain}>{children}</View>;
 
   return (
     <View style={styles.carousel} accessibilityLabel="Camera effects">
-      <ScrollView
-        ref={scrollRef}
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        snapToInterval={step}
-        decelerationRate="fast"
-        contentContainerStyle={[styles.quickRow, { paddingHorizontal: sidePadding }]}>
-        {QUICK_ITEMS.map((item) => {
-          if (item.kind === 'special') {
-            const active = selectedSpecialId === item.id;
-            return (
-              <Pressable
-                key={item.key}
-                accessibilityRole="button"
-                accessibilityLabel={item.name}
-                accessibilityState={{ selected: active }}
-                onPress={() => onSelectSpecial?.(item.id)}
-                style={styles.quickCell}>
-                <View style={[styles.quickFace, active && styles.quickFaceSelected]}>
-                  <LinearGradient colors={['#2B8CFF', '#57B8FF', '#F7C948']} start={{ x: 0, y: 0 }} end={{ x: 0.4, y: 1 }} style={StyleSheet.absoluteFill} />
-                  <View style={styles.goldSun} />
-                  <Text style={styles.goldCoastText}>Gold{`\n`}Coast</Text>
-                </View>
-              </Pressable>
-            );
-          }
-          if (item.kind === 'ar') {
-            const active = selectedArId === item.effect.id;
-            const busy = loadingArId === item.effect.id;
+      <View pointerEvents="none" style={styles.quickNameWrap}>
+        <Text style={styles.quickName} numberOfLines={1}>{centerLabel}</Text>
+      </View>
+      <View style={styles.carouselStage} {...pan.panHandlers}>
+        <Animated.View style={[styles.quickTrack, {
+          paddingLeft: sidePadding,
+          paddingRight: sidePadding,
+          transform: [{ translateX }],
+        }]}>
+          {items.map((item, index) => {
+            const active = index === displayIndex;
+            if (item.kind === 'special') {
+              return (
+                <Pressable
+                  key={item.key}
+                  accessibilityRole="button"
+                  accessibilityLabel={item.name}
+                  accessibilityState={{ selected: active }}
+                  onPress={() => { if (!active) snapToRef.current(index, true); }}
+                  style={styles.quickCell}>
+                  <View style={[styles.quickFace, active && styles.quickFaceSelected]}>
+                    <LinearGradient colors={['#2B8CFF', '#57B8FF', '#F7C948']} start={{ x: 0, y: 0 }} end={{ x: 0.4, y: 1 }} style={StyleSheet.absoluteFill} />
+                    <View style={styles.goldSun} />
+                    <Text style={styles.goldCoastText}>Gold{`\n`}Coast</Text>
+                  </View>
+                </Pressable>
+              );
+            }
+            if (item.kind === 'ar') {
+              const busy = loadingArId === item.effect.id;
+              return (
+                <Pressable
+                  key={item.key}
+                  accessibilityRole="button"
+                  accessibilityLabel={item.effect.name}
+                  accessibilityState={{ selected: active }}
+                  onPress={() => { if (!active) snapToRef.current(index, true); }}
+                  style={styles.quickCell}>
+                  <View style={[styles.quickFace, active && styles.quickFaceSelected]}>
+                    <ArEffectThumbnail effect={item.effect} fallbackUri={item.effect.thumbnailUrl} style={StyleSheet.absoluteFill} />
+                    {busy ? <View style={styles.quickBusy}><ActivityIndicator size="small" color="#FFFFFF" /></View> : null}
+                  </View>
+                </Pressable>
+              );
+            }
             return (
               <Pressable
                 key={item.key}
                 accessibilityRole="button"
                 accessibilityLabel={item.effect.name}
                 accessibilityState={{ selected: active }}
-                onPress={() => onSelectAr?.(item.effect)}
+                onPress={() => { if (!active) snapToRef.current(index, true); }}
                 style={styles.quickCell}>
                 <View style={[styles.quickFace, active && styles.quickFaceSelected]}>
-                  <ArEffectThumbnail effect={item.effect} fallbackUri={item.effect.thumbnailUrl} style={StyleSheet.absoluteFill} />
-                  {busy ? <View style={styles.quickBusy}><ActivityIndicator size="small" color="#FFFFFF" /></View> : null}
+                  {item.effect.id === 'normal'
+                    ? <View style={styles.quickNormal}><Ionicons name="ban" size={22} color="#FFFFFF" /></View>
+                    : <EffectArtwork effect={item.effect} style={StyleSheet.absoluteFill} />}
                 </View>
               </Pressable>
             );
-          }
-          const active = !selectedArId && !selectedSpecialId && selected === item.effect.id;
-          return (
-            <Pressable
-              key={item.key}
-              accessibilityRole="button"
-              accessibilityLabel={item.effect.name}
-              accessibilityState={{ selected: active }}
-              onPress={() => onSelect(item.effect.id)}
-              style={styles.quickCell}>
-              <View style={[styles.quickFace, active && styles.quickFaceSelected]}>
-                <EffectArtwork effect={item.effect} style={StyleSheet.absoluteFill} />
-              </View>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-      <View pointerEvents="box-none" style={styles.shutterOverlay}>{children}</View>
+          })}
+        </Animated.View>
+        <View pointerEvents="box-none" style={styles.shutterOverlay}>{children}</View>
+      </View>
     </View>
   );
 }
@@ -236,8 +364,18 @@ const styles = StyleSheet.create({
   effectName: { fontSize: 13, fontWeight: '700' },
   favorite: { minHeight: 48, minWidth: 48, alignItems: 'center', justifyContent: 'center' },
   backgroundCaption: { minHeight: 48, fontSize: 11, textAlign: 'center', paddingTop: 12 },
-  carousel: { width: '100%', height: 92, justifyContent: 'center' },
-  carouselPlain: { alignItems: 'center', justifyContent: 'center' },
+  carousel: { width: '100%', height: QUICK_NAME_HEIGHT + QUICK_STAGE_HEIGHT, justifyContent: 'flex-end' },
+  carouselPlain: {
+    height: QUICK_NAME_HEIGHT + QUICK_STAGE_HEIGHT, paddingTop: QUICK_NAME_HEIGHT,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  quickNameWrap: { height: QUICK_NAME_HEIGHT, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 },
+  quickName: {
+    color: '#FFFFFF', fontSize: 14, fontWeight: '800', textAlign: 'center',
+    textShadowColor: 'rgba(0,0,0,0.85)', textShadowRadius: 4,
+  },
+  carouselStage: { width: '100%', height: QUICK_STAGE_HEIGHT, justifyContent: 'center' },
+  quickTrack: { flexDirection: 'row', alignItems: 'center', gap: QUICK_FACE_GAP, height: QUICK_STAGE_HEIGHT },
   quickRow: { alignItems: 'center', gap: QUICK_FACE_GAP },
   quickCell: { width: QUICK_FACE_SIZE, height: QUICK_FACE_SIZE, alignItems: 'center', justifyContent: 'center' },
   quickFace: {
@@ -245,7 +383,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden', alignItems: 'center', justifyContent: 'center',
     borderWidth: 2, borderColor: 'rgba(255,255,255,0.22)', backgroundColor: '#1C1C1E',
   },
-  quickFaceSelected: { borderWidth: 3, borderColor: '#FFFFFF' },
+  quickFaceSelected: { borderWidth: 3, borderColor: '#FFFFFF', transform: [{ scale: 1.5 }], zIndex: 2 },
+  quickNormal: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: '#2C2C2E' },
   quickBusy: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.45)' },
   shutterOverlay: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
   goldSun: { position: 'absolute', top: 8, right: 10, width: 12, height: 12, borderRadius: 6, backgroundColor: '#FFE28A' },
