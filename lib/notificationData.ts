@@ -30,6 +30,7 @@ export type NotificationKind =
   | 'comment'
   | 'comment_reply'
   | 'comment_like'
+  | 'repost'
   | 'moderation_removed'
   | 'follow'
   | 'follow_request'
@@ -207,6 +208,7 @@ const SERVER_KIND: Record<string, NotificationKind> = {
   comment: 'comment',
   comment_reply: 'comment_reply',
   comment_like: 'comment_like',
+  repost: 'repost',
   moderation_removed: 'moderation_removed',
   follow: 'follow',
   story_like: 'story_like',
@@ -223,6 +225,7 @@ export const ALLOWED_NOTIFICATION_KINDS: NotificationKind[] = [
   'comment',
   'comment_reply',
   'comment_like',
+  'repost',
   'moderation_removed',
   'follow',
   'dm',
@@ -240,6 +243,7 @@ const SERVER_TEXT: Partial<Record<NotificationKind, string>> = {
   comment: 'commented on your post',
   comment_reply: 'replied to your comment',
   comment_like: 'liked your comment',
+  repost: 'reposted your post',
   moderation_removed: 'Your post was removed',
   follow: 'started following you',
   story_like: 'liked your story',

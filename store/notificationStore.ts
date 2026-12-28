@@ -119,7 +119,7 @@ function isVisible(
   return true;
 }
 
-const MANAGED_KINDS: NotificationKind[] = ['like', 'like_reel', 'comment', 'comment_reply', 'comment_like', 'follow'];
+const MANAGED_KINDS: NotificationKind[] = ['like', 'like_reel', 'comment', 'comment_reply', 'comment_like', 'repost', 'follow'];
 
 /** The five allowed activity toggles also hide matching rows in the app at once. */
 function disabledKindsForSettings(settings: NotificationSettingsState): NotificationKind[] {
