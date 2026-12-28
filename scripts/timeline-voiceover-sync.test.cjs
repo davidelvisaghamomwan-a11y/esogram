@@ -118,13 +118,16 @@ function editorPlaybackFixture() {
   const clip = { id: 'one', type: 'video', sourceDuration: 10 };
   const state = { currentClip: 0, clips: [clip], autoCutPlan: null };
   const appActiveRef = { current: true };
+  const webLoopPositionRef = { current: null };
   let videoStatus = null, playhead = 0;
   const status = new Function('useEditorStore', 'currentClip', 'clip', 'clips', 'playbackKey', 'setVideoStatus',
     'appActiveRef', 'timelineSeekInFlight', 'pendingTimelineSeek', 'storySelected', 'trimStart', 'trimEnd', 'playingRef',
-    'mixedPost', 'speed', 'autoCutOpen', 'autoCutForClip', 'timelineAtSource', 'setPlayhead', 'reversePlayback', 'freezePlayback', `${compiled}\nreturn onStatus;`)(
+    'mixedPost', 'speed', 'autoCutOpen', 'autoCutForClip', 'timelineAtSource', 'setPlayhead', 'reversePlayback', 'freezePlayback',
+    'webNativeLoop', 'webLoopPositionRef', 'setPlaybackCycle', 'webVideoElement', `${compiled}\nreturn onStatus;`)(
     { getState: () => state }, 0, clip, state.clips, 'one|video|timeline|edit',
     (change) => { videoStatus = change(videoStatus); }, appActiveRef, { current: false }, { current: null }, false, 0, 10,
     { current: true }, false, 1, false, (plan) => plan, (_clips, _index, position) => position, (position) => { playhead = position; }, false, false,
+    false, webLoopPositionRef, () => {}, () => null,
   );
   const bufferedExpression = editor.match(/const videoWaiting = ([^;]+);/);
   const enabledExpression = editor.match(/enabled: ([^\n]+),\n\s*cycle: playbackCycle/);
