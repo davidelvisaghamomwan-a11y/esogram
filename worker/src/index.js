@@ -4012,7 +4012,20 @@ function profileGridThumbUrl(request, env, row) {
 // An AI profile keeps its posts in the character table. Copy them into the
 // normal posts table so the same grid, counters, viewer and comments work.
 async function mirrorAiCharacterPosts(env, characterId) {
-  const aiPosts = await all(env, 'SELECT id, character_id, body, media_key, media_keys, media_type, poster_key, media_metadata, created_at FROM ai_character_posts WHERE character_id = ?', characterId);
+  // Fast path: only fetch AI posts that are missing from `posts` or still lack
+  // `post_kind`. Previously this looped over every post and ran 2 sequential
+  // D1 writes per post on every profile header and grid load (~7s for 93 posts).
+  const aiPosts = await all(
+    env,
+    `SELECT ai.id, ai.character_id, ai.body, ai.media_key, ai.media_keys, ai.media_type, ai.poster_key, ai.media_metadata, ai.created_at
+       FROM ai_character_posts ai
+       LEFT JOIN posts p ON p.id = ai.id
+      WHERE ai.character_id = ?
+        AND (p.id IS NULL OR COALESCE(p.post_kind, '') = '')`,
+    characterId
+  );
+  if (!aiPosts.length) return;
+  const statements = [];
   for (const post of aiPosts) {
     let keys = [];
     if (post.media_keys) {
@@ -4024,6 +4037,7 @@ async function mirrorAiCharacterPosts(env, characterId) {
     if (!keys.length && post.media_key) keys = [post.media_key];
     if (!keys.length) continue;
     const mediaType = post.media_type === 'video' ? 'video' : 'image';
+    const postKind = mediaType === 'video' ? 'reel' : 'photo';
     let durationMs = null;
     if (post.media_metadata) {
       try {
@@ -4032,11 +4046,15 @@ async function mirrorAiCharacterPosts(env, characterId) {
         if (Number.isFinite(raw) && raw > 0) durationMs = Math.round(raw);
       } catch { /* Older imports have no media metadata. */ }
     }
-    await run(env, `INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, post_kind, duration_ms, caption, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    post.id, post.character_id, keys[0], post.poster_key ?? null, mediaType, mediaType === 'video' ? 'reel' : 'photo', durationMs, post.body || null, post.created_at);
-    await run(env, "UPDATE posts SET post_kind = ? WHERE id = ? AND COALESCE(post_kind, '') = ''", mediaType === 'video' ? 'reel' : 'photo', post.id);
+    statements.push(
+      env.DB.prepare(`INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, post_kind, duration_ms, caption, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+        post.id, post.character_id, keys[0], post.poster_key ?? null, mediaType, postKind, durationMs, post.body || null, post.created_at
+      ),
+      env.DB.prepare("UPDATE posts SET post_kind = ? WHERE id = ? AND COALESCE(post_kind, '') = ''").bind(postKind, post.id)
+    );
   }
+  if (statements.length) await env.DB.batch(statements);
 }
 
 async function getUserPosts(request, env, params) {
