@@ -8,7 +8,7 @@ export const BACKGROUND_RESUME_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 type BackgroundResume = { owner: string; path: string; savedAt: number };
 
 const BLOCKED_PATH =
-  /^(?:\/(?:login|signup|createaccount|forgot-password|reset-password|finish-signup|verify-email|email-verified|auth\/callback|account|create|create-flow|live|call|camera|editor)(?:\/|\?|$)|\/direct\/t\/[^/]+\/call(?:\/|\?|$)|\/settings\/(?:account\/delete|security\/2fa|data\/download)(?:\/|\?|$)|\/story\/create(?:\/|\?|$))/i;
+  /^(?:\/(?:login|signup|createaccount|forgot-password|reset-password|finish-signup|verify-email|email-verified|auth\/callback|account|create|create-flow|live|call|camera|editor)(?:\/|\?|$)|\/direct\/t\/[^/]+\/call(?:\/|\?|$)|\/settings\/(?:account|security|data|help|delete-account)(?:\/|\?|$)|\/story\/create(?:\/|\?|$))/i;
 
 export function isRestorableBackgroundPath(value: unknown): value is string {
   if (typeof value !== 'string') return false;
