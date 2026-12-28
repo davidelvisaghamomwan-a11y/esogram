@@ -162,6 +162,7 @@ test('DM store sends a local dm- chat through its Worker thread, merges sync row
     blocked: [],
     closeFriends: [],
   };
+  const giftStoreState = { gifts: [] };
   const api = {
     fetchThreadMessages: async () => [],
     fetchThreadTyping: async () => [],
@@ -195,6 +196,8 @@ test('DM store sends a local dm- chat through its Worker thread, merges sync row
     '@/lib/dm/notifications': { notifyRequest: () => {} },
     '@/data/mockOrganize': { MAX_PINNED: 3, muteLength: () => 0 },
     '@/store/profileStore': { useProfileStore: { getState: () => profileState } },
+    '@/store/giftStore': { useGiftStore: { getState: () => giftStoreState } },
+    '@/store/pollStore': { usePollStore: { getState: () => ({ polls: [], questions: [], quizzes: [] }) } },
     '@/lib/dmApi': api,
     '@/lib/uploads': { uploadMessageFile: async () => ({ key: 'k', url: 'u' }) },
     '@/lib/config': { isApiConfigured: true },
@@ -224,6 +227,36 @@ test('DM store sends a local dm- chat through its Worker thread, merges sync row
   assert.equal(afterSend.threads[0].serverId, 'server-thread-1');
   assert.equal(afterSend.messages[localId].length, 1);
   assert.equal(afterSend.messages[localId][0].status, 'sent', 'bubble is Sent after Worker accepts it');
+
+  // A gift card whose gift exists in the gift store is delivered as a local card.
+  giftStoreState.gifts = [{ id: 'gift-1', name: 'Rose', emoji: '🌹', priceCoins: 5 }];
+  useDmStore.getState().send(localId, { kind: 'gift', interactionId: 'gift-1' });
+  assert.equal(useDmStore.getState().messages[localId].at(-1)?.status, 'sent', 'gift card is sent when its gift exists');
+  assert.equal(useDmStore.getState().messages[localId].at(-1)?.kind, 'gift', 'gift card keeps its kind');
+  assert.equal(useDmStore.getState().messages[localId].at(-1)?.interactionId, 'gift-1', 'gift card points at the gift id');
+
+  // A rich card without its interaction or data is still failed.
+  useDmStore.getState().send(localId, { kind: 'gift', interactionId: 'missing' });
+  assert.equal(useDmStore.getState().messages[localId].at(-1)?.status, 'failed', 'unknown gift interaction fails');
+
+  // A sticker card is delivered from its glyph.
+  useDmStore.getState().send(localId, { kind: 'sticker', text: '😀' });
+  assert.equal(useDmStore.getState().messages[localId].at(-1)?.status, 'sent', 'sticker card is sent from its glyph');
+
+  // A live location needs a position.
+  useDmStore.getState().send(localId, { kind: 'live_location', liveUntil: '2026-12-26T10:00:00.000Z' });
+  assert.equal(useDmStore.getState().messages[localId].at(-1)?.status, 'failed', 'live location without a position fails');
+
+  // A local rich card survives a message reload when the server has no row for it.
+  await useDmStore.getState().loadMessages(localId);
+  assert.ok(
+    useDmStore.getState().messages[localId].some((row) => row.kind === 'gift'),
+    'local gift card survives a message reload'
+  );
+  assert.ok(
+    useDmStore.getState().messages[localId].some((row) => row.kind === 'sticker'),
+    'local sticker card survives a message reload'
+  );
 
   // A fresh local chat syncs with the server row and keeps its local route id.
   const syncLocal = {

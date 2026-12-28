@@ -7393,6 +7393,25 @@ async function archiveExpiredStories(env) {
     ORDER BY s.expires_at LIMIT 500`, timestamp, timestamp);
 }
 
+// A story that was never archived is ephemeral: it lives until its 24h
+// expires_at, then the row and its R2 media are removed.
+async function pruneExpiredStories(env) {
+  const rows = await all(env, `SELECT user_id, id FROM stories
+    WHERE expires_at<=? AND save_to_archive!=1
+    ORDER BY expires_at LIMIT 500`, now());
+  if (!rows.length) return;
+  const byUser = new Map();
+  for (const row of rows) {
+    if (!byUser.has(row.user_id)) byUser.set(row.user_id, []);
+    byUser.get(row.user_id).push(row.id);
+  }
+  for (const [userId, ids] of byUser) {
+    try {
+      await deleteStoriesRigid(env, userId, ids);
+    } catch { /* Best effort: the next tick retries. */ }
+  }
+}
+
 async function createHighlight(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
@@ -7943,8 +7962,9 @@ async function sendMessage(request, env, params) {
           await run(env, 'INSERT INTO messages (id, thread_id, sender_id, body, created_at, kind, duration_ms) VALUES (?,?,?,?,?,?,?)',
             crypto.randomUUID(), params.id, peer.id, reply, now(), 'text', 0);
           await notify(request, env, user.id, peer.id, 'message', null, { threadId: params.id });
-        } catch {
+        } catch (error) {
           // The chat message is already saved; the AI reply is extra.
+          console.error('AI character reply failed', String(error?.message ?? error));
         }
       })());
     }
@@ -17944,6 +17964,7 @@ export default {
     await purgePreCutoffAiHighlights(env).catch(() => {});
     const results = await Promise.allSettled([
       archiveExpiredStories(env),
+      pruneExpiredStories(env),
       publishDueScheduledPosts(env),
       pruneAutoMusic(env.DB),
       publishDueAiCharacterPosts(env),

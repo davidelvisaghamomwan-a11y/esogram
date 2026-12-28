@@ -156,7 +156,7 @@ try {
   const insertCharacter = db.prepare(`INSERT INTO ai_characters (id, handle, name, bio, active, created_at, instagram_username, instagram_connected_at, instagram_auto_sync)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   insertCharacter.run('linked', 'linked', 'Linked', 'Copies a public Instagram profile.', 1, '2026-12-01T00:00:00.000Z', 'studio_one', '2026-12-11T00:00:00.000Z', 1);
-  insertCharacter.run('storychar', 'storychar', 'Story Char', 'Posts stories every 19 hours.', 1, '2026-12-01T00:00:00.000Z', null, null, 1);
+  insertCharacter.run('storychar', 'storychar', 'Story Char', 'Posts stories every 2 days.', 1, '2026-12-01T00:00:00.000Z', null, null, 1);
   insertCharacter.run('pausedchar', 'pausedchar', 'Paused Char', 'Paused characters stay quiet.', 0, '2026-12-01T00:00:00.000Z', null, null, 1);
   insertCharacter.run('plainchar', 'plainchar', 'Plain Char', 'No media posts yet.', 1, '2026-12-01T00:00:00.000Z', null, null, 1);
   insertCharacter.run('routechar', 'routechar', 'Route Char', 'Connects from the admin screen.', 1, '2026-12-01T00:00:00.000Z', null, null, 1);
@@ -312,7 +312,7 @@ try {
   assert.equal(db.prepare("SELECT instagram_sync_lock FROM ai_characters WHERE id='linked'").get().instagram_sync_lock, null, 'the expired lock is replaced and released');
   serpPosts = [serpPhoto, serpReel, serpMissing];
 
-  // ---- Stories every 19 hours ---------------------------------------------
+  // ---- Stories: one per character in a 2-day window, videos preferred ----
   const insertPost = db.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at)
     VALUES (?, ?, ?, ?, NULL, 'image', ?)`);
   insertPost.run('linked-existing', 'linked', 'Linked existing', 'ai-character/imported/linked/existing.jpg', '2026-12-09T00:00:00.000Z');
@@ -342,30 +342,25 @@ try {
   assert.deepEqual(await refreshAiCharacterStories(env, at(600)), { created: 0, skipped: 4, live: 0, fallback: 0 });
   assert.equal(stories().length, 1);
 
-  // After 19 hours a new story replaces it and rotates to the next recent post.
-  assert.deepEqual(await refreshAiCharacterStories(env, at(19 * 60 + 1)), { created: 2, skipped: 2, live: 0, fallback: 2 });
+  // After 2 days a new story replaces it and rotates to the next recent post.
+  assert.deepEqual(await refreshAiCharacterStories(env, at(2 * 24 * 60 + 1)), { created: 2, skipped: 2, live: 0, fallback: 2 });
   rows = stories();
   assert.equal(rows.length, 2);
   assert.equal(rows[1].media_key, 'ai-character/imported/storychar/old.jpg');
-  assert.equal(rows[1].expires_at, new Date(Date.parse(at(19 * 60 + 1)) + 86_400_000).toISOString());
+  assert.equal(rows[1].expires_at, new Date(Date.parse(at(2 * 24 * 60 + 1)) + 86_400_000).toISOString());
 
-  // The next cycle uses the newest post again, because it is newer than the last story post.
-  assert.deepEqual(await refreshAiCharacterStories(env, at(38 * 60 + 2)), { created: 2, skipped: 2, live: 0, fallback: 2 });
-  rows = stories();
-  assert.equal(rows.length, 3);
-  assert.equal(rows[2].media_key, 'ai-character/imported/storychar/new.jpg');
-
-  // A character's video Story must not copy the source post's caption.
+  // A character's video Story is used when the character has video posts;
+  // a picture is only used when there is no video.
   db.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at)
     VALUES (?, ?, ?, ?, NULL, 'video', ?)`).run(
     'story-video', 'storychar', 'Caption stays on the post',
     'ai-character/imported/storychar/video.mp4', '2026-12-13T00:00:00.000Z');
-  assert.deepEqual(await refreshAiCharacterStories(env, at(57 * 60 + 3)), { created: 2, skipped: 2, live: 0, fallback: 2 });
+  assert.deepEqual(await refreshAiCharacterStories(env, at(2 * 24 * 60 + 1 + 2 * 24 * 60 + 1)), { created: 2, skipped: 2, live: 0, fallback: 2 });
   rows = stories();
-  assert.equal(rows.length, 4);
-  assert.equal(rows[3].media_key, 'ai-character/imported/storychar/video.mp4');
-  assert.equal(rows[3].media_type, 'VIDEO');
-  assert.equal(rows[3].caption, null, 'video Stories do not inherit the post caption');
+  assert.equal(rows.length, 3);
+  assert.equal(rows[2].media_key, 'ai-character/imported/storychar/video.mp4');
+  assert.equal(rows[2].media_type, 'VIDEO');
+  assert.equal(rows[2].caption, null, 'video Stories do not inherit the post caption');
   assert.equal(db.prepare("SELECT body FROM ai_character_posts WHERE id='story-video'").get().body, 'Caption stays on the post');
   assert.equal(rows[0].caption, null, 'photo Stories remain without post captions');
 
@@ -438,7 +433,7 @@ try {
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM post_tags WHERE tagged_by=?').get(author).n, 1);
   console.log('Tags', JSON.stringify(tagged[0]), 'Non-mutual and blocked mentions stripped; previous tag retained.');
 
-  console.log('Instagram auto-sync, connect routes and 19-hour character story checks passed');
+  console.log('Instagram auto-sync, connect routes and 2-day character story checks passed');
 } finally {
   globalThis.fetch = originalFetch;
 }

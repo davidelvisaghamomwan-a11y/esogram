@@ -41,6 +41,8 @@ import { previewOf } from '@/lib/dm/format';
 import { notifyRequest } from '@/lib/dm/notifications';
 import { MAX_PINNED, muteLength, type MuteDuration } from '@/data/mockOrganize';
 import { useProfileStore } from '@/store/profileStore';
+import { useGiftStore } from '@/store/giftStore';
+import { usePollStore } from '@/store/pollStore';
 import { clearThreadMessagesRemote, deleteThreadMessage, deleteThreadRemote, fetchThreadMessages, fetchThreadTyping, fetchThreads, markThreadRead, openThread, postThreadMessage, postThreadMedia } from '@/lib/dmApi';
 import { uploadMessageFile } from '@/lib/uploads';
 import { isApiConfigured } from '@/lib/config';
@@ -130,6 +132,49 @@ export type OutgoingMessage = {
   replyToId?: string;
   noteRef?: DmMessage['noteRef'];
 };
+
+/**
+ * A rich card whose data is already on the message (sticker glyph, gif media,
+ * a place, a live position, a shared profile).
+ */
+function hasRichCardData(message: DmMessage): boolean {
+  switch (message.kind) {
+    case 'sticker':
+      return Boolean(message.text);
+    case 'gif':
+      return Boolean(message.media) || Boolean(message.gifMp4);
+    case 'location':
+      return Boolean(message.locationId) || Boolean(message.locationName);
+    case 'live_location':
+      return Number.isFinite(message.latitude) && Number.isFinite(message.longitude);
+    case 'profile':
+      return Boolean(message.username);
+    default:
+      return false;
+  }
+}
+
+/**
+ * A rich card that references a poll, question, quiz or gift that already
+ * exists in its local store, so the bubble can render it from the
+ * interaction id.
+ */
+function hasLocalInteraction(message: DmMessage): boolean {
+  if (!message.interactionId) return false;
+  if (message.kind === 'gift') {
+    return useGiftStore.getState().gifts.some((item) => item.id === message.interactionId);
+  }
+  if (message.kind === 'poll') {
+    return usePollStore.getState().polls.some((item) => item.id === message.interactionId);
+  }
+  if (message.kind === 'question') {
+    return usePollStore.getState().questions.some((item) => item.id === message.interactionId);
+  }
+  if (message.kind === 'quiz') {
+    return usePollStore.getState().quizzes.some((item) => item.id === message.interactionId);
+  }
+  return false;
+}
 
 export type DmState = {
   threads: DmThread[];
@@ -497,9 +542,14 @@ export const useDmStore = create<DmState>()((set, get) => ({
 
     function applyMessages(rows: NonNullable<Awaited<ReturnType<typeof fetchThreadMessages>>>) {
       set((state) => {
-        // A message that is still on its way here must not be dropped.
-        const pending = (state.messages[threadId] ?? []).filter(
-          (item) => item.status === 'sending' || item.status === 'failed'
+        // A message that is still on its way here must not be dropped, and
+        // local-only rich cards (sticker, gif, location, live location,
+        // profile, gift, poll, question, quiz) stay until the server has them.
+        const remoteIds = new Set(rows.map((row) => row.id));
+        const localOnlyKinds = new Set(['sticker', 'gif', 'location', 'live_location', 'profile', 'gift', 'poll', 'question', 'quiz']);
+        const pending = (state.messages[threadId] ?? []).filter((item) =>
+          item.status === 'sending' || item.status === 'failed' ||
+          (localOnlyKinds.has(item.kind) && !remoteIds.has(item.id))
         );
         const remote: DmMessage[] = rows.map((row) => ({
           id: row.id,
@@ -592,6 +642,18 @@ export const useDmStore = create<DmState>()((set, get) => ({
 
     // Every user-authored text/photo/video/voice message is committed to D1.
     // Local file bytes are uploaded to the private message/ R2 namespace first.
+    // Rich cards that live in the local poll/gift stores or carry their data
+    // on the message are delivered as local cards, with or without the API.
+    if (message.kind === 'gift' || message.kind === 'poll' || message.kind === 'question' || message.kind === 'quiz') {
+      if (!hasLocalInteraction(message)) { settle('failed'); return null; }
+      settle('sent');
+      return id;
+    }
+    if (message.kind === 'sticker' || message.kind === 'gif' || message.kind === 'location' || message.kind === 'live_location' || message.kind === 'profile') {
+      if (!hasRichCardData(message)) { settle('failed'); return null; }
+      settle('sent');
+      return id;
+    }
     if (!isApiConfigured) {
       settle('failed');
     } else if (message.media && ['photo', 'video'].includes(message.kind)) {

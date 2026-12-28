@@ -97,6 +97,12 @@ async function socialOne(env, sql, ...args) {
   return env.DB.prepare(sql).bind(...args).first();
 }
 
+/** The first row of a query, or null when it has none. */
+async function socialFirst(env, sql, ...args) {
+  const rows = await socialAll(env, sql, ...args);
+  return rows[0] ?? null;
+}
+
 async function socialTryRun(env, sql, ...args) {
   try {
     return await env.DB.prepare(sql).bind(...args).run();
@@ -551,10 +557,14 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
     }
   } catch { /* Comment liking is best effort. */ }
 
-  // Repost standout recent public posts occasionally (bounded to 2 per tick).
+  // Repost standout recent public posts occasionally (bounded to 2 per tick),
+  // but never more than one repost per character in a rolling 3-day window.
   try {
     const nowMs = Date.parse(timestamp);
     const repostCutoff = new Date(nowMs - 3 * 24 * 60 * 60 * 1000).toISOString();
+    const recentlyReposted = new Set(
+      (await socialAll(env, `SELECT DISTINCT user_id FROM reposts WHERE created_at>?`, repostCutoff)).map((row) => row.user_id)
+    );
     const repostCandidates = await socialAll(env, `SELECT p.id, p.user_id
       FROM posts p JOIN users u ON u.id = p.user_id
       WHERE p.deleted_at IS NULL
@@ -573,11 +583,13 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
         textSeed(post.id) + Math.floor(nowMs / (30 * 60 * 1000)) + index,
       )[0];
       if (!pick) continue;
+      if (recentlyReposted.has(pick.id)) continue;
       const res = await socialTryRun(env, `INSERT OR IGNORE INTO reposts (post_id, user_id, created_at)
         SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM user_blocks b
           WHERE (b.blocker_id=? AND b.blocked_id=?) OR (b.blocker_id=? AND b.blocked_id=?))`,
       post.id, pick.id, timestamp, pick.id, post.user_id, post.user_id, pick.id);
       if (changes(res) > 0) {
+        recentlyReposted.add(pick.id);
         addChanges(res, 'reposts');
         repostBudget -= 1;
       }
@@ -621,7 +633,9 @@ const INSTAGRAM_SYNC_INTERVAL_MINUTES = 60;
 // One sync per character at a time. The lock expires on its own if a Worker
 // stops mid-sync, and the post insert still refuses a duplicate.
 const AI_INSTAGRAM_SYNC_LOCK_MS = 15 * 60 * 1000;
-const AI_CHARACTER_STORY_INTERVAL_MS = 19 * 60 * 60 * 1000;
+// A character gets at most one story in a rolling 2-day window, and a story
+// lives for its 24h lifetime.
+const AI_CHARACTER_STORY_SPACING_MS = 2 * 24 * 60 * 60 * 1000;
 const AI_CHARACTER_STORY_LIFETIME_MS = 24 * 60 * 60 * 1000;
 // Paid Instagram providers cool down for 60 minutes after quota or billing errors
 // so we stop hammering an exhausted provider and fall straight through to gallery-dl.
@@ -1584,9 +1598,10 @@ export async function syncConnectedAiCharacters(env, timestamp = new Date().toIS
 }
 
 /**
- * Give each active character a fresh story every 19 hours. The story reuses the
- * photo or video of a character post: a newer post wins, otherwise the next
- * recent post in turn. Stories expire after 24 hours, like normal stories.
+ * Give each active character a fresh story at most once in a rolling 2-day
+ * window. The story reuses the character's own reel video, or a picture when
+ * the character has no video. Stories expire after 24 hours, like normal
+ * stories.
  */
 export async function refreshAiCharacterStories(env, timestamp = new Date().toISOString()) {
   const nowMs = Date.parse(timestamp);
@@ -1598,11 +1613,16 @@ export async function refreshAiCharacterStories(env, timestamp = new Date().toIS
   const token = String(env.GALLERY_DL_TOKEN ?? '').trim();
   if (service && token) {
     const dueCutoff = new Date(nowMs - syncMinutes(env) * 60 * 1000).toISOString();
-    const due = await socialAll(env, `SELECT id, instagram_username FROM ai_characters
-      WHERE active=1 AND COALESCE(TRIM(instagram_username), '') != ''
-        AND (instagram_stories_checked_at IS NULL OR instagram_stories_checked_at <= ?)
-      ORDER BY COALESCE(instagram_stories_checked_at, '') ASC, id ASC LIMIT 2`, dueCutoff);
+    // At most one story per character in a rolling 2-day window.
+    const spacingCutoff = new Date(nowMs - AI_CHARACTER_STORY_SPACING_MS).toISOString();
+    const due = await socialAll(env, `SELECT id, instagram_username FROM ai_characters c
+      WHERE c.active=1 AND COALESCE(TRIM(c.instagram_username), '') != ''
+        AND (c.instagram_stories_checked_at IS NULL OR c.instagram_stories_checked_at <= ?)
+        AND NOT EXISTS (SELECT 1 FROM stories s WHERE s.user_id=c.id AND s.created_at > ?)
+      ORDER BY COALESCE(c.instagram_stories_checked_at, '') ASC, c.id ASC LIMIT 2`, dueCutoff, spacingCutoff);
+    const storyClaimed = new Set();
     for (const character of due) {
+      if (storyClaimed.has(character.id)) continue;
       const username = String(character.instagram_username ?? '').trim().replace(/^@+/, '').toLowerCase();
       if (!username) continue;
       try {
@@ -1678,7 +1698,10 @@ export async function refreshAiCharacterStories(env, timestamp = new Date().toIS
             summary.skipped += 1;
           }
         }
-        if (createdHere > 0) liveCharacters.add(character.id);
+        if (createdHere > 0) {
+          storyClaimed.add(character.id);
+          liveCharacters.add(character.id);
+        }
         await socialTryRun(env, `UPDATE ai_characters SET instagram_stories_checked_at=?, instagram_stories_last_error=NULL WHERE id=?`,
           timestamp, character.id);
       } catch (error) {
@@ -1688,8 +1711,9 @@ export async function refreshAiCharacterStories(env, timestamp = new Date().toIS
     }
   }
 
-  // Fallback: give each active character a fresh story every 19 hours from a
-  // recent character post, but only when no live Instagram story was added.
+  // Fallback: give each active character a fresh story from a recent
+  // character post, but only when no live Instagram story was added and the
+  // character has no story in the last 2 days.
   const characters = await socialAll(env, `SELECT c.id, c.story_post_id,
       (SELECT MAX(s.created_at) FROM stories s WHERE s.user_id=c.id) AS last_story_at
     FROM ai_characters c WHERE c.active=1 ORDER BY c.id`);
@@ -1697,14 +1721,18 @@ export async function refreshAiCharacterStories(env, timestamp = new Date().toIS
     if (liveCharacters.has(character.id)) continue;
     try {
       const last = character.last_story_at ? Date.parse(character.last_story_at) : NaN;
-      if (Number.isFinite(last) && nowMs - last < AI_CHARACTER_STORY_INTERVAL_MS) {
+      // At most one story per character in a rolling 2-day window.
+      if (Number.isFinite(last) && nowMs - last < AI_CHARACTER_STORY_SPACING_MS) {
         summary.skipped += 1;
         continue;
       }
       const posts = await socialAll(env, `SELECT id, body, media_key, media_keys, poster_key, media_type, created_at
         FROM ai_character_posts WHERE character_id=? AND COALESCE(media_key, '') != '' AND media_type IN ('image','video')
         ORDER BY created_at DESC, id DESC LIMIT 20`, character.id);
-      const candidates = posts.map((post) => ({ ...post, key: storedKeys(post)[0] ?? '' })).filter((post) => post.key);
+      // A story uses one of the character's own reel videos; a picture only
+      // when the character has no video posts.
+      const videoPosts = posts.filter((post) => post.media_type === 'video');
+      const candidates = (videoPosts.length ? videoPosts : posts).map((post) => ({ ...post, key: storedKeys(post)[0] ?? '' })).filter((post) => post.key);
       if (!candidates.length) {
         summary.skipped += 1;
         continue;

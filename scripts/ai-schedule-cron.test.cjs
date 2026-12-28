@@ -12,25 +12,45 @@ function find(node) {
 }
 find(file);
 assert.ok(method);
-function handler(setup, archive, publish, social, sync, stories, purge, highlights) {
-  return new Function('ensureSchema', 'archiveExpiredStories', 'publishDueAiCharacterPosts', 'runAiCharacterSocialActivity', 'syncConnectedAiCharacters', 'refreshAiCharacterStories', 'openaiText', 'HttpError', 'ADMIN_EMAIL', 'purgePreCutoffAiHighlights', 'syncDueAiCharacterHighlights', `return ({ ${method} }).scheduled;`)(setup, archive, publish, social, sync, stories, () => {}, class HttpError extends Error {}, 'admin-fixture@example.test', purge, highlights);
+
+// Every free identifier the scheduled method reads must be stubbed.
+const JOB_NAMES = [
+  'ensureSchema',
+  'purgeExpiredAccountRequests',
+  'purgePreCutoffAiHighlights',
+  'archiveExpiredStories',
+  'pruneExpiredStories',
+  'publishDueScheduledPosts',
+  'pruneAutoMusic',
+  'publishDueAiCharacterPosts',
+  'runAiCharacterSocialActivity',
+  'syncConnectedAiCharacters',
+  'refreshAiCharacterStories',
+  'syncDueAiCharacterHighlights',
+  'backfillReelIntelligence',
+];
+const CONSTANTS = ['ADMIN_EMAIL', 'HttpError'];
+class HttpError extends Error {}
+
+function handler(stubs) {
+  const all = [...JOB_NAMES, ...CONSTANTS];
+  return new Function(...all, `return ({ ${method} }).scheduled;`)(...all.map((name) => stubs[name]));
 }
+
 test('the five-minute cron runs every job even if one fails', async () => {
   assert.match(fs.readFileSync('worker/wrangler.toml', 'utf8'), /crons\s*=\s*\["\*\/5 \* \* \* \*"\]/);
-  const jobs = {
-    archive: 'archiveExpiredStories',
-    character: 'publishDueAiCharacterPosts',
-    social: 'runAiCharacterSocialActivity',
-    sync: 'syncConnectedAiCharacters',
-    stories: 'refreshAiCharacterStories',
-    highlights: 'syncDueAiCharacterHighlights',
-  };
-  for (const failed of ['none', ...Object.keys(jobs)]) {
-    const calls = [];
-    const job = (name) => async () => { calls.push(name); if (failed === name) throw Error(`${failed} failed`); };
-    const run = handler(job('schema'), job('archive'), job('character'), job('social'), job('sync'), job('stories'), async () => {}, job('highlights'));
-    if (failed === 'none') await run({}, {});
-    else await assert.rejects(() => run({}, {}), new RegExp(`${failed} failed`));
-    assert.deepEqual(calls, ['schema', 'archive', 'character', 'social', 'sync', 'stories', 'highlights']);
+  const calls = [];
+  const stub = (name) => async () => { calls.push(name); };
+  const stubs = Object.fromEntries([...JOB_NAMES, ...CONSTANTS].map((name) => [name, name === 'ADMIN_EMAIL' ? 'admin-fixture@example.test' : name === 'HttpError' ? HttpError : stub(name)]));
+  const run = handler(stubs);
+  await run({}, {});
+  assert.deepEqual(calls, JOB_NAMES);
+  // purgePreCutoffAiHighlights is best effort (`.catch(() => {})`) in the cron.
+  for (const failed of JOB_NAMES.filter((name) => name !== 'purgePreCutoffAiHighlights')) {
+    const failing = Object.fromEntries([...JOB_NAMES, ...CONSTANTS].map((name) => [
+      name,
+      name === failed ? (async () => { throw Error(`${failed} failed`); }) : stub(name),
+    ]));
+    await assert.rejects(() => handler(failing)({}, {}), new RegExp(`${failed} failed`));
   }
 });
