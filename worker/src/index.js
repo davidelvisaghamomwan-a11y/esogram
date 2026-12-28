@@ -7643,9 +7643,9 @@ async function listThreads(request, env) {
               AND NOT EXISTS (SELECT 1 FROM message_reads mr WHERE mr.message_id = m.id AND mr.user_id = ?)
               AND NOT EXISTS (SELECT 1 FROM private_message_reads mr WHERE mr.message_id = m.id AND mr.user_id = ?)) AS unread_count,
             pf.pinned, pf.muted, pf.muted_until, pf.theme_id, pf.wallpaper_id, pf.quick_emoji,
-            (SELECT r.status FROM message_requests r WHERE r.thread_id = t.id AND r.to_id = ? ORDER BY r.created_at DESC LIMIT 1) AS request_status,
-            (SELECT r.id FROM message_requests r WHERE r.thread_id = t.id AND r.to_id = ? ORDER BY r.created_at DESC LIMIT 1) AS request_id,
-            (SELECT r.from_id FROM message_requests r WHERE r.thread_id = t.id AND r.to_id = ? ORDER BY r.created_at DESC LIMIT 1) AS request_from_id
+            (SELECT r.status FROM message_requests r WHERE r.thread_id = t.id AND (r.to_id = ? OR r.from_id = ?) ORDER BY r.created_at DESC LIMIT 1) AS request_status,
+            (SELECT r.id FROM message_requests r WHERE r.thread_id = t.id AND (r.to_id = ? OR r.from_id = ?) ORDER BY r.created_at DESC LIMIT 1) AS request_id,
+            (SELECT r.from_id FROM message_requests r WHERE r.thread_id = t.id AND (r.to_id = ? OR r.from_id = ?) ORDER BY r.created_at DESC LIMIT 1) AS request_from_id
        FROM threads t
        LEFT JOIN thread_prefs pf ON pf.thread_id = t.id AND pf.user_id = ?
       WHERE t.id IN (SELECT thread_id FROM thread_members WHERE user_id = ?)
@@ -7658,7 +7658,7 @@ async function listThreads(request, env) {
       ORDER BY COALESCE(last_at, t.created_at) DESC LIMIT ?`,
     user.id, user.id,
     user.id, user.id, user.id, user.id, user.id,
-    user.id, user.id, user.id,
+    user.id, user.id, user.id, user.id, user.id, user.id,
     user.id, user.id, user.id,
     limit
   );
