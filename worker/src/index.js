@@ -7531,9 +7531,7 @@ async function serveMedia(request, env, params) {
   let body = request.method === 'HEAD' ? null : object.body;
   // AI character files are small. Read them fully before answering so no
   // storage stream is left running after the response goes out.
-  // A byte-range piece is read in full too, so its size is the piece's length.
-  const pieceSize = range && object.range ? Number(object.range.length) || object.size : object.size;
-  if (body && kind === 'ai-character' && pieceSize <= 15 * 1024 * 1024) {
+  if (body && kind === 'ai-character' && object.size <= 15 * 1024 * 1024) {
     body = await object.arrayBuffer();
   }
   // `range` also describes a full read, so the 206 answer needs a real request
