@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { formatDuration } from '@/src/utils/format';
+import { editorChromeColors as chrome } from '@/lib/theme';
 import type { CaptionItem, CaptionStyleSettings } from './editorData';
 import {
   CAPTION_BACKGROUNDS,
@@ -51,8 +52,8 @@ export type CaptionSheetProps = {
 
 type SubPanel = 'list' | 'language' | 'style';
 
-const BLUE = '#3B9CFF';
-const PANEL = '#242424';
+const BLUE = chrome.primary;
+const PANEL = chrome.surfaceRaised;
 
 export function CaptionSheet({
   captions, language, style, status, progress, error, notice, selectedId, editingId, busy,
