@@ -170,7 +170,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const [speed, setSpeed] = useState<CameraSpeed>(1);
   const [speedOpen, setSpeedOpen] = useState(false);
   const [filter, setFilter] = useState<FilterName>('Normal');
-  const [filterIntensity, setFilterIntensity] = useState(100);
+  const filterIntensity = 90;
   const [onlineFilter, setOnlineFilter] = useState<{ filter: OnlineFilter; lutText: string } | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [retouch, setRetouch] = useState(false);
@@ -1146,21 +1146,18 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     if (!canChangeSettings()) return;
     setSpecialEffect(null);
     setFilter(name);
-    setFilterIntensity(100);
     setOnlineFilter(null);
   };
   const chooseOnlineFilter = (next: OnlineFilter, lutText: string) => {
     if (!canChangeSettings()) return;
     setSpecialEffect(null);
     setFilter('Normal');
-    setFilterIntensity(100);
     setOnlineFilter({ filter: next, lutText });
   };
   const clearOnlineFilter = () => {
     if (!canChangeSettings()) return;
     setSpecialEffect(null);
     setFilter('Normal');
-    setFilterIntensity(100);
     setOnlineFilter(null);
   };
   const openEffects = () => { if (canChangeSettings()) setEffectsOpen(true); };
@@ -1232,7 +1229,6 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     setEffectStrengthOpen(false);
     setSpecialEffect('gold-coast');
     setFilter('Los Angeles');
-    setFilterIntensity(100);
     setOnlineFilter(null);
   };
 
@@ -1312,7 +1308,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
               </View>
             )}
             {!arPackage && filterPreset && filterPreset.opacity > 0 ? (
-              <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity * (filterIntensity / 100) }]} />
+              <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity * 0.9 }]} />
             ) : null}
             {!arPackage && onlineLook?.tint ? (
               <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: onlineLook.tint.color, opacity: onlineLook.tint.opacity }]} />
@@ -1607,9 +1603,9 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
             <View style={[StyleSheet.absoluteFill, reviewOnlineLook
               ? lookFilterStyle(reviewOnlineLook.look) as unknown as ViewStyle
               : reviewAsset.initialRetouch
-                ? photoLookStyle(reviewAsset.initialFilter ?? 'Normal', reviewAsset.initialFilterIntensity ?? 100, GLAM_GLOW_RETOUCH) as unknown as ViewStyle
+                ? photoLookStyle(reviewAsset.initialFilter ?? 'Normal', 90, GLAM_GLOW_RETOUCH) as unknown as ViewStyle
                 : reviewAsset.initialFilter
-                  ? lookFilterStyle(filterLook(reviewAsset.initialFilter, reviewAsset.initialFilterIntensity ?? 100)) as unknown as ViewStyle : null]}>
+                  ? lookFilterStyle(filterLook(reviewAsset.initialFilter)) as unknown as ViewStyle : null]}>
               <Video key={reviewAsset.id} source={{ uri: reviewAsset.uri }} style={StyleSheet.absoluteFill}
                 resizeMode={ResizeMode.CONTAIN} rate={reviewAsset.initialSpeed ?? 1} shouldPlay={appActive} isLooping useNativeControls />
               {reviewOnlineLook?.tint ? (
@@ -1639,7 +1635,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
         </View>
       </Modal>
       {filtersOpen ? <CameraFilterPicker selected={onlineFilter ? null : filter} selectedOnlineId={onlineFilter?.filter.id}
-        selectedOnlineName={onlineFilter?.filter.name} intensity={filterIntensity} onIntensityChange={setFilterIntensity}
+        selectedOnlineName={onlineFilter?.filter.name}
         onSelect={chooseFilter} onSelectOnline={chooseOnlineFilter} onClearOnline={clearOnlineFilter}
         floatingAction={shutter} onClose={() => setFiltersOpen(false)} /> : null}
       {effectsOpen ? (

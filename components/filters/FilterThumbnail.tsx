@@ -13,7 +13,7 @@ import { ActivityIndicator, StyleSheet, View, type StyleProp, type ViewStyle } f
 import { FILTER_PRESETS, filterLook } from '@/src/data/editorPresets';
 import type { FilterName } from '@/src/types/create';
 import { lookFilterStyle, type LookParams } from '@/src/utils/filters';
-import { filterStyle, overlayLayers, type FilterParams } from '@/lib/filters';
+import { FILTER_STRENGTH, filterStyle, overlayLayers, type FilterParams } from '@/lib/filters';
 import type { OnlineLook } from '@/lib/onlineFilters';
 import { FilterOverlay } from './FilterOverlay';
 
@@ -22,9 +22,9 @@ export const FILTER_SAMPLE_PHOTO = require('@/assets/images/filter-sample.jpg');
 const BUILT_IN_THUMBS = new Map(FILTER_PRESETS.map((preset) => [
   preset.name,
   {
-    style: lookFilterStyle(filterLook(preset.name, 100)) as unknown as ViewStyle,
+    style: lookFilterStyle(filterLook(preset.name)) as unknown as ViewStyle,
     tint: preset.tint !== 'transparent' && preset.opacity > 0
-      ? { color: preset.tint, opacity: preset.opacity }
+      ? { color: preset.tint, opacity: preset.opacity * FILTER_STRENGTH }
       : null,
   },
 ]));

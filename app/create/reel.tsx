@@ -35,7 +35,6 @@ import { GifSticker, type GifStickerTransform } from '@/components/giphy/GifStic
 import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
 import { FilterOverlay } from '@/components/filters/FilteredLayer';
 import { FilterThumbnail } from '@/components/filters/FilterThumbnail';
-import { IntensitySlider } from '@/components/filters/IntensitySlider';
 import { TikTokPickerSheet, type PickerAction, type PickerGridItem, type PickerTab } from '@/components/camera/TikTokPickerSheet';
 import { FILTER_CATEGORIES, FILTER_SAMPLE_MEDIA } from '@/config/filters';
 import { NEUTRAL_PARAMS, filterStyle, scaleParams } from '@/lib/filters';
@@ -138,13 +137,11 @@ export default function CreateReelScreen() {
   const [reelFilterQuery, setReelFilterQuery] = useState('');
   const reelFilters = useFilterStore((state) => state.storyFilters);
   const reelSelectedId = useFilterStore((state) => state.selectedFilter);
-  const reelIntensity = useFilterStore((state) => state.intensity);
   const reelFilterFavorites = useFilterStore((state) => state.favorites);
   const applyReelFilter = useFilterStore((state) => state.applyFilter);
-  const setReelIntensity = useFilterStore((state) => state.setIntensity);
   const toggleReelFilterFavorite = useFilterStore((state) => state.toggleFavorite);
   const activeReelFilter = reelFilters.find((item) => item.id === reelSelectedId) ?? reelFilters[0];
-  const reelParams = scaleParams(activeReelFilter?.params ?? NEUTRAL_PARAMS, reelIntensity);
+  const reelParams = scaleParams(activeReelFilter?.params ?? NEUTRAL_PARAMS);
   const [selectedGifId, setSelectedGifId] = useState<string | null>(null);
   const [gifStickers, setGifStickers] = useState<
     ({ gif: GiphyGif; id: string } & GifStickerTransform)[]
@@ -587,7 +584,6 @@ export default function CreateReelScreen() {
   const reelFilterTopOverlay = activeReelFilter && activeReelFilter.id !== 'original' ? (
     <View style={styles.reelFilterTop}>
       <Text style={styles.reelFilterTopName} numberOfLines={1}>{activeReelFilter.name}</Text>
-      <IntensitySlider value={reelIntensity} onChange={setReelIntensity} surface="story" />
     </View>
   ) : null;
   const changeReelFilterTab = (key: string) => {

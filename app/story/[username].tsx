@@ -725,7 +725,7 @@ export default function StoryViewerScreen() {
       tintColor: '#FFFFFF',
       tintIntensity: 0,
     },
-    story.filterIntensity ?? 1
+    0.9
   );
 
   return (

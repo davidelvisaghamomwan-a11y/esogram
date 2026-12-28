@@ -95,7 +95,7 @@ export function PickerCamera({
   const [captured, setCaptured] = useState<PickerAsset | null>(null);
   const [effectId, setEffectId] = useState('normal');
   const [filter, setFilter] = useState<FilterName>('Normal');
-  const [filterIntensity, setFilterIntensity] = useState(100);
+  const filterIntensity = 90;
   const [onlineFilter, setOnlineFilter] = useState<{ filter: OnlineFilter; lutText: string } | null>(null);
   const [effectsOpen, setEffectsOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -351,7 +351,7 @@ export function PickerCamera({
               <Image source={{ uri: captured.uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
             </View>
             {filterPreset && filterPreset.opacity > 0 ? (
-              <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity * (filterIntensity / 100) }]} />
+              <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity * 0.9 }]} />
             ) : null}
             {onlineLook?.tint ? (
               <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: onlineLook.tint.color, opacity: onlineLook.tint.opacity }]} />
@@ -412,7 +412,7 @@ export function PickerCamera({
         />
       </View>
       {filterPreset && filterPreset.opacity > 0 ? (
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity * (filterIntensity / 100) }]} />
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity * 0.9 }]} />
       ) : null}
       {onlineLook?.tint ? (
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: onlineLook.tint.color, opacity: onlineLook.tint.opacity }]} />
@@ -621,11 +621,9 @@ export function PickerCamera({
           selected={onlineFilter ? null : filter}
           selectedOnlineId={onlineFilter?.filter.id}
           selectedOnlineName={onlineFilter?.filter.name}
-          intensity={filterIntensity}
-          onSelect={(name) => { setFilter(name); setFilterIntensity(100); setOnlineFilter(null); }}
-          onSelectOnline={(next, lutText) => { setFilter('Normal'); setFilterIntensity(100); setOnlineFilter({ filter: next, lutText }); }}
-          onClearOnline={() => { setFilter('Normal'); setFilterIntensity(100); setOnlineFilter(null); }}
-          onIntensityChange={setFilterIntensity}
+          onSelect={(name) => { setFilter(name); setOnlineFilter(null); }}
+          onSelectOnline={(next, lutText) => { setFilter('Normal'); setOnlineFilter({ filter: next, lutText }); }}
+          onClearOnline={() => { setFilter('Normal'); setOnlineFilter(null); }}
           onClose={() => setFiltersOpen(false)}
           floatingAction={sheetShutter}
         />

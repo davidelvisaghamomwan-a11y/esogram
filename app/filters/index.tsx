@@ -4,7 +4,7 @@
  * Story and Post tabs change the preview shape: a story card is 9:16, a post
  * card is 4:5. Category chips narrow the shelf. Every card shows the filter on
  * the user's own media (or the sample photo), because a generic swatch hides
- * the real look. Tap a card for the full preview and the intensity slider.
+ * the real look. Tap a card for the full preview at the fixed 90% strength.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useState } from 'react';

@@ -317,7 +317,7 @@ const INITIAL = {
   cameraVolume: 100,
   musicVolume: 80,
   filter: 'Normal' as FilterName,
-  filterIntensity: 100,
+  filterIntensity: 90,
   restylePreset: null as RestylePreset | null,
   effect: 'Normal' as EffectName,
   lut: null as LutState | null,
@@ -1129,7 +1129,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   },
 
   setFilter: (filter) => set({ filter }),
-  setFilterIntensity: (value) => set({ filterIntensity: clamp(value, 0, 100) }),
+  setFilterIntensity: () => set({ filterIntensity: 90 }),
   setEffect: (effect) => set({ effect }),
 
   applyRestyle: (preset) => {
@@ -1300,7 +1300,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
       soundEffect: draft.soundEffect,
       beatSync: draft.beatSync,
       filter: draft.filter,
-      filterIntensity: draft.filterIntensity,
+      filterIntensity: 90,
       effect: draft.effect,
       lut: draft.lut,
       logSource: draft.logSource ?? false,

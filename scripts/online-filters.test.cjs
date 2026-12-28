@@ -96,17 +96,22 @@ test('online LUT download caches on device and rejects invalid files', async () 
   global.fetch = originalFetch;
 });
 
-test('cube filter maps to intensity-aware preview look and export matrix', () => {
+test('cube filter maps to a fixed 90% preview look and export matrix', () => {
   const parsed = lut.parseCubeLut(cube(true, 17));
   assert.ok(parsed);
   const full = client.cubeToOnlineLook(parsed, 100);
+  const oldDraft = client.cubeToOnlineLook(parsed, 0);
+  assert.deepEqual(oldDraft, full, 'saved intensity values are ignored');
   assert.equal(full.look.contrast, 1);
   assert.equal(full.look.brightness, 1);
   assert.equal(full.look.saturation, 1);
   assert.ok(full.swatch.length === 3);
-  const zero = client.cubeToColorMatrix(parsed, 0);
-  assert.deepEqual(zero.map((value) => Math.round(value * 1000) / 1000), [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-  assert.equal(client.cubeToOnlineLook(parsed, 0).tint, null);
+  const strong = lut.parseCubeLut(cube(false, 17));
+  assert.ok(strong);
+  const matrix = client.cubeToColorMatrix(strong, 0);
+  assert.deepEqual(matrix, client.cubeToColorMatrix(strong, 90));
+  assert.notDeepEqual(matrix.map((value) => Math.round(value * 1000) / 1000), [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  assert.deepEqual(client.cubeToOnlineLook(strong, 0), client.cubeToOnlineLook(strong, 100));
   assert.equal(client.isValidOnlineLutText(cube(false, 17)), true);
   assert.equal(client.isValidOnlineLutText('<html></html>'), false);
 });

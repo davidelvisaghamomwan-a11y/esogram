@@ -63,6 +63,15 @@ export type Filter = {
 
 export type FilterMode = 'story' | 'post' | 'reel';
 
+/** Every filter in the app uses this fixed strength. The UI has no slider. */
+export const FILTER_STRENGTH_PERCENT = 90;
+export const FILTER_STRENGTH = 0.9;
+
+/** Old drafts and stories may store any value; they all load at the fixed strength. */
+export function normalizeFilterIntensity(_value?: number | null): number {
+  return FILTER_STRENGTH_PERCENT;
+}
+
 export const NEUTRAL_PARAMS: FilterParams = {
   brightness: 1,
   contrast: 1,
@@ -99,9 +108,9 @@ export function normalizeParams(input?: Partial<FilterParams> | null): FilterPar
 
 const round = (value: number) => Math.round(value * 100) / 100;
 
-/** The filter at part strength: 0 is the untouched media, 1 is the full look. */
-export function scaleParams(params: FilterParams, intensity: number): FilterParams {
-  const k = clamp(intensity, 0, 1);
+/** The filter at the app's fixed 90% strength. Any saved intensity value is ignored. */
+export function scaleParams(params: FilterParams, _intensity?: number): FilterParams {
+  const k = FILTER_STRENGTH;
   return {
     brightness: 1 + (params.brightness - 1) * k,
     contrast: 1 + (params.contrast - 1) * k,

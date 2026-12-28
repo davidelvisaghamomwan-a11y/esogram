@@ -126,7 +126,7 @@ function roundPoint([x, y]: [number, number]): [number, number] {
 export function buildEditorData(state: EditorDataSource): Record<string, unknown> {
   return {
     version: 1,
-    filter: { name: state.filter, intensity: state.filterIntensity },
+    filter: { name: state.filter, intensity: 90 },
     speed: state.speed,
     texts: state.texts,
     stickers: state.stickers,

@@ -97,7 +97,7 @@ function Playback({ stories, title, username, highlightId, storyId, archive, own
   }, [duration, index, paused, focused, sharing]);
   useEffect(() => { if (progress >= 1) next(); }, [next, progress]);
   const filter = findBuiltIn(typeof story.filter === 'string' ? story.filter : null);
-  const params = filter ? scaleParams(filter.params, story.filterIntensity ?? 1) : null;
+  const params = filter ? scaleParams(filter.params) : null;
   return (
     <SafeAreaView style={styles.screen}>
       <View style={styles.canvas} onLayout={({ nativeEvent }) => setFrame(nativeEvent.layout)}>

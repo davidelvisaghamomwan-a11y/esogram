@@ -14,7 +14,6 @@ import {
 
 type Props = {
   selectedId?: string;
-  intensity: number;
   busy?: boolean;
   /** 'open' shows the verified open-source LUTs downloaded by the Worker. */
   initialSource?: string;
@@ -94,7 +93,7 @@ const OnlineFilterCard = memo(function OnlineFilterCard({
 });
 
 /** Online Filters tab body inside the existing TikTok-style filter picker. */
-export function OnlineFiltersPanel({ selectedId, intensity, busy, initialSource, compact = false, onSelect, onClear }: Props) {
+export function OnlineFiltersPanel({ selectedId, busy, initialSource, compact = false, onSelect, onClear }: Props) {
   const [mode, setMode] = useState<Mode>('all');
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');

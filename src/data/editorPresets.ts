@@ -121,10 +121,10 @@ export const FILTER_SECTIONS: { tab: FilterTab | 'Trending'; names: FilterName[]
   { tab: 'B&W', names: ['Darkroom', 'Old Movie', 'Moon', 'Mono'] },
 ];
 
-/** The tone curve of a filter at part strength: 0 is untouched, 100 is the full look. */
-export function filterLook(name: FilterName, intensity: number) {
+/** The tone curve of a filter at the fixed 90% strength. Any saved intensity is ignored. */
+export function filterLook(name: FilterName, _intensity?: number) {
   const preset = FILTER_PRESETS.find((item) => item.name === name);
-  const k = Math.max(0, Math.min(1, intensity / 100));
+  const k = 0.9;
   if (!preset) return { brightness: 1, contrast: 1, saturation: 1, warmth: 0, fade: 0 };
   return {
     brightness: 1 + (preset.brightness - 1) * k,
@@ -191,7 +191,7 @@ export const RESTYLE_PRESETS: RestylePresetDef[] = [
   {
     id: 'Cinematic',
     filter: 'Saudade',
-    filterIntensity: 70,
+    filterIntensity: 90,
     effect: '4K',
     textFont: 'Modern',
     textColor: '#FFFFFF',
@@ -201,7 +201,7 @@ export const RESTYLE_PRESETS: RestylePresetDef[] = [
   {
     id: 'Vintage',
     filter: 'Los Angeles',
-    filterIntensity: 80,
+    filterIntensity: 90,
     effect: 'Blur',
     textFont: 'Typewriter',
     textColor: '#FFD600',
@@ -211,7 +211,7 @@ export const RESTYLE_PRESETS: RestylePresetDef[] = [
   {
     id: 'Clean',
     filter: 'Normal',
-    filterIntensity: 100,
+    filterIntensity: 90,
     effect: 'Normal',
     textFont: 'Modern',
     textColor: '#FFFFFF',
@@ -221,7 +221,7 @@ export const RESTYLE_PRESETS: RestylePresetDef[] = [
   {
     id: 'Bold',
     filter: 'Borogodó',
-    filterIntensity: 85,
+    filterIntensity: 90,
     effect: '8K',
     textFont: 'Bold',
     textColor: '#FFD600',
@@ -231,7 +231,7 @@ export const RESTYLE_PRESETS: RestylePresetDef[] = [
   {
     id: 'Soft',
     filter: 'Cafuné',
-    filterIntensity: 65,
+    filterIntensity: 90,
     effect: 'Blur',
     textFont: 'Classic',
     textColor: '#FFFFFF',

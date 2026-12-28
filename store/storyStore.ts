@@ -222,7 +222,7 @@ export function storyFromRow(row: StoryFeedRow): Story {
     viewCount: Number(row.viewer_count ?? 0),
     highlightId: row.highlight_id ?? undefined,
     filter: row.filter_id ?? undefined,
-    filterIntensity: row.filter_intensity,
+    filterIntensity: 0.9,
     photoScale: row.photo_scale ?? undefined,
     photoX: row.photo_x ?? undefined,
     photoY: row.photo_y ?? undefined,
@@ -424,7 +424,7 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
           ? Math.max(1, Math.min(15, story.music.duration))
           : Math.max(1, Math.round((story.durationMs ?? 5000) / 1000)),
     filter_id: story.filter ?? null,
-    filter_intensity: story.filterIntensity ?? 1,
+    filter_intensity: story.filterIntensity ?? 0.9,
     photo_scale: story.photoScale,
     photo_x: story.photoX,
     photo_y: story.photoY,

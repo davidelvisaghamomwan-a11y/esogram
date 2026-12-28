@@ -1,9 +1,10 @@
 /**
  * One filter — /filters/:filterId (esogram://filters/:filterId)
  *
- * A full preview on the user's media (or the sample photo), the intensity
- * slider, Favorite, Share and the two ways to use it: Story (9:16) or Post
- * (4:5). The first paint comes from the store, so a deep link opens at once.
+ * A full preview on the user's media (or the sample photo) at the fixed 90%
+ * filter strength, Favorite, Share and the two ways to use it: Story (9:16)
+ * or Post (4:5). The first paint comes from the store, so a deep link opens at
+ * once.
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -12,11 +13,10 @@ import { ActivityIndicator, Pressable, ScrollView, Share, StyleSheet, Text, View
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams } from 'expo-router';
 import { FilterPreview } from '@/components/filters/FilterPreview';
-import { IntensitySlider } from '@/components/filters/IntensitySlider';
 import { FILTER_SAMPLE_MEDIA, FILTER_SURFACE, filterCategoryLabel } from '@/config/filters';
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
-import { fetchFilter, hasFilterEffect, scaleParams, type Filter } from '@/lib/filters';
+import { FILTER_STRENGTH, fetchFilter, scaleParams, type Filter } from '@/lib/filters';
 import { useFilterStore } from '@/store/filterStore';
 import { openCreateStoryFlow } from '@/src/navigation/createFlow';
 import { go, goBack } from '@/utils/navigation';
@@ -31,9 +31,7 @@ export default function FilterDetailScreen() {
 
   const storeFilter = useFilterStore((state) => state.getFilterById(filterId));
   const favorites = useFilterStore((state) => state.favorites);
-  const storeIntensity = useFilterStore((state) => state.intensity);
   const applyFilter = useFilterStore((state) => state.applyFilter);
-  const setIntensity = useFilterStore((state) => state.setIntensity);
   const toggleFavorite = useFilterStore((state) => state.toggleFavorite);
   const recordUse = useFilterStore((state) => state.recordUse);
 
@@ -51,7 +49,7 @@ export default function FilterDetailScreen() {
       .finally(() => setLoading(false));
   }, [filterId, storeFilter]);
 
-  const intensity = storeIntensity;
+  const intensity = FILTER_STRENGTH;
   const favorite = favorites.includes(filterId) || Boolean(filter?.isFavorite);
   const tokens = FILTER_SURFACE[surface];
 
@@ -59,8 +57,8 @@ export default function FilterDetailScreen() {
   const previewHeight = surface === 'story' ? (previewWidth * 16) / 9 : (previewWidth * 5) / 4;
 
   const liveParams = useMemo(
-    () => scaleParams(filter?.params ?? { brightness: 1, contrast: 1, saturation: 1, warmth: 0, vignette: 0, grain: 0, fade: 0, sepia: 0, grayscale: 0, tintColor: '#FFFFFF', tintIntensity: 0 }, intensity),
-    [filter, intensity]
+    () => scaleParams(filter?.params ?? { brightness: 1, contrast: 1, saturation: 1, warmth: 0, vignette: 0, grain: 0, fade: 0, sepia: 0, grayscale: 0, tintColor: '#FFFFFF', tintIntensity: 0 }),
+    [filter]
   );
 
   if (!filter) {
@@ -85,7 +83,7 @@ export default function FilterDetailScreen() {
   }
 
   const use = (target: 'story' | 'post') => {
-    applyFilter(filter.id, intensity);
+    applyFilter(filter.id);
     recordUse(filter.id);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     const query = `?filter=${encodeURIComponent(filter.id)}&intensity=${intensity.toFixed(2)}&uri=${encodeURIComponent(mediaUri)}`;
@@ -159,16 +157,6 @@ export default function FilterDetailScreen() {
           />
         </View>
 
-        {hasFilterEffect(filter.params) ? (
-          <View style={{ marginTop: 14 }}>
-            <IntensitySlider
-              value={intensity}
-              onChange={setIntensity}
-              surface={surface === 'story' ? 'story' : 'post'}
-            />
-          </View>
-        ) : null}
-
         <View style={[styles.meta, { paddingHorizontal: gutter }]}>
           <Text style={[styles.metaTitle, { color: theme.text }]}>{filter.name}</Text>
           <Text style={[styles.metaSub, { color: theme.textMuted }]}>
@@ -206,8 +194,7 @@ export default function FilterDetailScreen() {
         </View>
 
         <Text style={[styles.hint, { color: theme.textMuted }]}>
-          Intensity keeps the original at 0 and the full look at 100. Long-press a filter in the
-          tray to keep it in Favorites.
+          Long-press a filter in the tray to keep it in Favorites.
         </Text>
       </ScrollView>
     </SafeAreaView>

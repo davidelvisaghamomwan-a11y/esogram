@@ -459,16 +459,16 @@ function touchMidpoint(touches: readonly { pageX: number; pageY: number }[]) {
   return { x: (touches[0].pageX + touches[1].pageX) / 2, y: (touches[0].pageY + touches[1].pageY) / 2 };
 }
 
-/** The colour laid over a picture or video for the chosen filter, or null for Normal. */
-function filterLayer(name: FilterName, intensity: number): Layer {
+/** The colour laid over a picture or video for the chosen filter, or null for Normal. Fixed at 90%. */
+function filterLayer(name: FilterName, _intensity?: number): Layer {
   const preset = FILTER_PRESETS.find((item) => item.name === name);
   if (!preset || preset.tint === 'transparent') return null;
-  return { color: preset.tint, opacity: preset.opacity * (intensity / 100) };
+  return { color: preset.tint, opacity: preset.opacity * 0.9 };
 }
 
-/** The tone curve style for a picture or video, so the filter is bold, not pale. */
-function filterLookStyle(name: FilterName, intensity: number) {
-  return lookFilterStyle(filterLook(name, intensity)) as unknown as ImageStyle;
+/** The tone curve style for a picture or video at the fixed 90% strength. */
+function filterLookStyle(name: FilterName, _intensity?: number) {
+  return lookFilterStyle(filterLook(name)) as unknown as ImageStyle;
 }
 
 /** #RRGGBB with an alpha, as an rgba() string that the capture keeps. */
@@ -482,7 +482,13 @@ function withAlpha(hex: string, alpha: number): string {
 
 const FILTER_PICKER_HIT_SLOP = { top: 8, bottom: 8, left: 6, right: 6 };
 const onlineLutParseCache = new Map<string, ParsedCube | null>();
-type OnlineFilterEntry = { intensity: number; online?: { id: string; name: string; lutText: string; licence: string; attribution: string } } | undefined;
+type SlideFilterEntry = { name: FilterName; intensity: number; online?: { id: string; name: string; lutText: string; licence: string; attribution: string } };
+type OnlineFilterEntry = SlideFilterEntry | undefined;
+
+/** Old drafts and templates can hold any saved intensity; they all load at 90%. */
+function normalizeSlideFilters(filters: Record<string, SlideFilterEntry> | undefined): Record<string, SlideFilterEntry> {
+  return Object.fromEntries(Object.entries(filters ?? {}).map(([id, entry]) => [id, { ...entry, intensity: 90 }]));
+}
 
 /** Parse each downloaded LUT once and keep the cache small. */
 function cachedParsedLut(text: string): ParsedCube | null {
@@ -493,10 +499,10 @@ function cachedParsedLut(text: string): ParsedCube | null {
   return parsed;
 }
 
-function onlineLookForEntry(entry: OnlineFilterEntry, intensity = 100): OnlineLook | null {
+function onlineLookForEntry(entry: OnlineFilterEntry, _intensity?: number): OnlineLook | null {
   if (!entry?.online?.lutText) return null;
   const parsed = cachedParsedLut(entry.online.lutText);
-  return parsed ? cubeToOnlineLook(parsed, entry.intensity ?? intensity) : null;
+  return parsed ? cubeToOnlineLook(parsed) : null;
 }
 
 function onlineStyleForEntry(entry: OnlineFilterEntry): ImageStyle | undefined {
@@ -1527,9 +1533,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         setSlideFilters(Object.fromEntries(initialClips.flatMap((item, index) => {
           const asset = picked[index];
           const online = asset?.initialOnlineFilter;
-          const initialIntensity = Math.max(0, Math.min(100, asset?.initialFilterIntensity ?? 100));
-          if (online) return [[item.id, { name: 'Normal' as FilterName, intensity: initialIntensity, online }]];
-          return asset?.initialFilter ? [[item.id, { name: asset.initialFilter, intensity: initialIntensity }]] : [];
+          if (online) return [[item.id, { name: 'Normal' as FilterName, intensity: 90, online }]];
+          return asset?.initialFilter ? [[item.id, { name: asset.initialFilter, intensity: 90 }]] : [];
         })));
         setSlideRetouch(Object.fromEntries(initialClips.flatMap((item, index) =>
           item.type === 'photo' && picked[index].initialRetouch ? [[item.id, { ...GLAM_GLOW_RETOUCH }]] : [])));
@@ -1594,7 +1599,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       chosenVideoSize.current = true;
       setHasVideoSizePreference(true);
       setPhotoRatios(draft.photoRatios);
-      setSlideFilters(draft.slideFilters);
+      setSlideFilters(normalizeSlideFilters(draft.slideFilters));
       setSlideRetouch(Object.fromEntries(Object.entries(draft.retouches ?? {}).map(([id, value]) => [id, normalizePhotoRetouch(value)])));
       setSlideAdjustments(Object.fromEntries(Object.entries(draft.photoAdjustments ?? {}).map(([id, value]) => [id, normalizeVideoAdjustments(value)])));
       setMusic(draft.music);
@@ -1682,7 +1687,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [videoStatus, setVideoStatus] = useState<{ key: string; playing: boolean } | null>(null);
   const videoWaiting = clip?.type === 'video' && (videoStatus?.key !== playbackKey || !videoStatus.playing);
   const filter = clip ? slideFilters[clip.id]?.name ?? 'Normal' : 'Normal';
-  const filterIntensity = clip ? slideFilters[clip.id]?.intensity ?? 100 : 100;
+  const filterIntensity = 90;
   const onlineSelection = clip ? slideFilters[clip.id]?.online : undefined;
   const onlineLook = useMemo(() => onlineLookForEntry(clip ? slideFilters[clip.id] : undefined, filterIntensity), [clip, slideFilters, filterIntensity]);
   const onlineStyle = useMemo(() => (onlineLook ? lookFilterStyle(onlineLook.look) as unknown as ImageStyle : undefined), [onlineLook]);
@@ -1690,10 +1695,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const selectedClipAdjustments = normalizeVideoAdjustments(clip?.adjustments ?? adjustments);
   const photoRatio = clip ? photoRatios[clip.id] ?? 'original' : 'original';
   const setFilter = (name: FilterName) => {
-    if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { name, intensity: filterIntensity } }));
-  };
-  const setFilterIntensity = (intensity: number) => {
-    if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { ...previous[clip.id], name: filter, intensity: Math.max(0, Math.min(100, Math.round(intensity))) } }));
+    if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { ...previous[clip.id], name, intensity: 90 } }));
   };
   const selectOnlineFilter = useCallback((nextFilter: OnlineFilter, lutText: string) => {
     if (!clip) return;
@@ -1702,7 +1704,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       ...previous,
       [clip.id]: {
         name: 'Normal',
-        intensity: previous[clip.id]?.intensity ?? 100,
+        intensity: 90,
         online: {
           id: nextFilter.id,
           name: nextFilter.name,
@@ -1972,8 +1974,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     : FILTER_SECTIONS.find((section) => section.tab === filterTab) ?? FILTER_SECTIONS[0];
   const selectFilterCard = useCallback((name: FilterName, cellKey: string) => {
     setFilterCell(cellKey);
-    if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { name, intensity: filterIntensity } }));
-  }, [clip, filterIntensity]);
+    if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { ...previous[clip.id], name, intensity: 90 } }));
+  }, [clip]);
   const photoStageHeight = filterPickerVisible ? filterStageHeight : textEditing
     ? textStageHeight
     : Math.max(160, screenHeight - (soundOpen ? 0 : keyboardLift) - (56 + insetTop) - (photoBottomAllowance + (step === 'post' ? insetBottom : 0)));
@@ -5983,7 +5985,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     fitted.forEach((item, index) => {
       const slot = choice?.photoLook ? choice.structure.slots[0] : structure?.slots[index];
       if (!slot || slot.kind !== item.type) return;
-      filters[item.id] = { name: slot.filter, intensity: slot.intensity };
+      filters[item.id] = { name: slot.filter, intensity: 90 };
       if (item.type === 'photo' && !choice?.photoLook) {
         ratios[item.id] = slot.ratio === '16:9' ? 'original' : slot.ratio;
         transforms[item.id] = slot.crop;
@@ -6196,7 +6198,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setMusicMuted(snapshot.musicMuted);
     setMusicVolume(snapshot.musicLevel);
     setVideoVolume(snapshot.videoVolume);
-    setSlideFilters(snapshot.filters);
+    setSlideFilters(normalizeSlideFilters(snapshot.filters));
     setSlideRetouch(snapshot.retouches);
     setSlideAdjustments(snapshot.photoAdjustments);
     setTemplate(snapshot.template);
@@ -6257,7 +6259,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     const structure = parseReusableEditorTemplate({
       version: 1, speed: item.speed, transition: item.transition,
       slots: (clip.type === 'photo' ? [clip] : clips).map((entry) => ({
-        kind: entry.type, filter: item.filter, intensity: 80,
+        kind: entry.type, filter: item.filter, intensity: 90,
       })),
     });
     return structure ? [{ id: item.id, name: item.name, artwork_url: null, structure, effectId: item.effectId, photoLook: clip.type === 'photo' }] : [];
@@ -6494,10 +6496,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       setAdjustmentPreview(null);
     };
     const selectClipFilter = (name: FilterName) => {
-      if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { name, intensity: previous[clip.id]?.intensity ?? 100 } }));
-    };
-    const changeClipFilterIntensity = (intensity: number) => {
-      if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { name: previous[clip.id]?.name ?? 'Normal', intensity: Math.max(0, Math.min(100, Math.round(intensity))) } }));
+      if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { ...previous[clip.id], name, intensity: 90 } }));
     };
     const motionValue = motionEdit?.clipId === clip.id ? motionEdit.value : clip.motionBlur ?? 0;
     return <View style={{ flex: 1 }}><MultiTrackEditor clips={clips} currentClip={currentClip} adjustSheetOpen={timelineAdjustOpen} curveSession={curveSession}
@@ -6705,10 +6704,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         removeCue={(id) => setSoundCues((current) => current.filter((cue) => cue.id !== id))} /> : null}
       {timelineAdjustOpen && appActive && clip ? <TimelineAdjustSheet
         value={selectedClipAdjustments} thumbnailUri={thumbnails[clip.uri]}
-        filter={filter} filterIntensity={filterIntensity} enhance={Boolean(clip.enhance)}
+        filter={filter} enhance={Boolean(clip.enhance)}
         onPreview={setAdjustmentPreview} onCommit={commitClipAdjustments} onApplyAll={applyAdjustmentsToAll}
-        onSelectFilter={selectClipFilter} onChangeFilterIntensity={changeClipFilterIntensity}
-        onFilterInteractionChange={setHistoryGesture} close={closeAdjust} /> : null}
+        onSelectFilter={selectClipFilter} close={closeAdjust} /> : null}
     </View>;
   }
 
@@ -7179,9 +7177,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             onApplyBeat={readyPhotoBeat && readyPhotoBeat !== savedPhotoBeat ? () => setAppliedPhotoBeat(readyPhotoBeat) : undefined}
             onClearBeat={savedPhotoBeat ? () => setAppliedPhotoBeat(null) : undefined}
             onSelect={applyTemplate} onClose={closeTemplates}
-            renderLook={(name, intensity) => {
-              const layer = filterLayer(name, intensity);
-              return { style: filterLookStyle(name, intensity), tint: layer ? withAlpha(layer.color, layer.opacity) : undefined };
+            renderLook={(name) => {
+              const layer = filterLayer(name);
+              return { style: filterLookStyle(name), tint: layer ? withAlpha(layer.color, layer.opacity) : undefined };
             }} />
         </SwipeSheet>
       ) : null}
@@ -7970,7 +7968,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           {filterTab === 'Online' ? (
                           <OnlineFiltersPanel
               selectedId={onlineSelection?.id}
-              intensity={filterIntensity}
               busy={busy}
               initialSource={clip?.type === 'photo' ? 'open' : undefined}
               compact={keyboardOpen}
@@ -8008,27 +8005,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               );
             })}
           </ScrollView>
-          )}
-          {keyboardOpen ? null : (
-            <View style={styles.filterStrengthRow}>
-              <Text style={styles.filterStrengthLabel}>Strength</Text>
-              <View style={styles.filterStrengthSlider}>
-                <CustomSlider
-                  label="Filter strength"
-                  value={filterIntensity}
-                  min={0}
-                  max={100}
-                  disabled={busy || (filter === 'Normal' && !onlineSelection)}
-                  trackColor="#48484A"
-                  fillColor="#FE2C55"
-                  thumbColor="#FFFFFF"
-                  onChange={(value) => setFilterIntensity(value)}
-                  onInteractionChange={setHistoryGesture}
-                  onChangeEnd={(value) => setFilterIntensity(value)}
-                />
-              </View>
-              <Text style={styles.filterStrengthValue}>{filterIntensity}%</Text>
-            </View>
           )}
         </View>
       ) : null}
@@ -8930,10 +8906,6 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     tiktokFilterGrid: { flexGrow: 0, maxHeight: 232 },
     tiktokFilterGridRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', paddingTop: 8, paddingBottom: 4 },
     tiktokFilterGridCell: { width: '25%', alignItems: 'center', justifyContent: 'center', paddingVertical: 4 },
-    filterStrengthRow: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 44, paddingHorizontal: 4 },
-    filterStrengthLabel: { color: 'rgba(255,255,255,0.75)', fontSize: 13, fontWeight: '600' },
-    filterStrengthSlider: { flex: 1, justifyContent: 'center' },
-    filterStrengthValue: { color: '#FFFFFF', fontSize: 13, fontWeight: '600', minWidth: 42, textAlign: 'right', fontVariant: ['tabular-nums'] },
     filterRtl: { transform: [{ scaleX: -1 }] },
     tiktokFilterTabs: { direction: 'ltr', height: 44, alignItems: 'center', gap: 20 },
     filterTabAnchor: { position: 'absolute', left: 0, top: 0, width: 1, height: 1 },

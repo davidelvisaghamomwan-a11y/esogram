@@ -2,7 +2,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { CustomSlider } from '@/components/create/editor/CustomSlider';
 import { FILTER_SAMPLE_PHOTO, FilterThumbnail } from '@/components/filters/FilterThumbnail';
 import { TikTokPickerSheet, type PickerAction, type PickerGridItem, type PickerTab } from '@/components/camera/TikTokPickerSheet';
 import {
@@ -88,22 +87,18 @@ export default function CameraFilterPicker({
   selected,
   selectedOnlineId,
   selectedOnlineName,
-  intensity = 100,
   onSelect,
   onSelectOnline,
   onClearOnline,
-  onIntensityChange,
   onClose,
   floatingAction,
 }: {
   selected: FilterName | null;
   selectedOnlineId?: string;
   selectedOnlineName?: string;
-  intensity?: number;
   onSelect: (name: FilterName) => void;
   onSelectOnline: (filter: OnlineFilter, lutText: string) => void;
   onClearOnline: () => void;
-  onIntensityChange?: (value: number) => void;
   onClose: () => void;
   floatingAction?: ReactNode;
 }) {
@@ -346,23 +341,6 @@ export default function CameraFilterPicker({
   const topOverlay = hasActiveFilter ? (
     <View style={styles.aboveSheet}>
       <Text style={styles.aboveName} numberOfLines={1}>{activeName}</Text>
-      <View style={styles.sliderRow}>
-        <Text style={styles.sliderLabel}>Intensity</Text>
-        <View style={styles.sliderWrap}>
-          <CustomSlider
-            label="Filter intensity"
-            value={intensity}
-            min={0}
-            max={100}
-            onChange={(value) => onIntensityChange?.(value)}
-            onChangeEnd={(value) => onIntensityChange?.(value)}
-            trackColor="rgba(255,255,255,0.35)"
-            fillColor="#FE2C55"
-            thumbColor="#FFFFFF"
-          />
-        </View>
-        <Text style={styles.sliderValue}>{Math.round(intensity)}%</Text>
-      </View>
     </View>
   ) : null;
 
@@ -408,18 +386,12 @@ const styles = StyleSheet.create({
   aboveSheet: {
     alignSelf: 'center',
     maxWidth: 340,
-    minWidth: 240,
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 16,
     backgroundColor: 'rgba(22,22,25,0.86)',
-    gap: 4,
   },
   aboveName: { color: '#FFFFFF', fontSize: 16, fontWeight: '800', textAlign: 'center' },
-  sliderRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  sliderLabel: { color: 'rgba(255,255,255,0.75)', fontSize: 12, fontWeight: '600' },
-  sliderWrap: { flex: 1, minWidth: 120, justifyContent: 'center' },
-  sliderValue: { color: '#FFFFFF', fontSize: 12, fontWeight: '700', minWidth: 36, textAlign: 'right', fontVariant: ['tabular-nums'] },
   loadingPill: {
     position: 'absolute',
     top: '45%',

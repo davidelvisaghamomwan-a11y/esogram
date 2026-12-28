@@ -33,7 +33,7 @@ export function makeEditorTemplate(state: { clips: EditorClip[]; speed: number; 
       from: clip.sourceDuration > 0 ? clip.start / clip.sourceDuration : 0,
       to: clip.sourceDuration > 0 ? clip.end / clip.sourceDuration : 1,
       filter: options.filters[clip.id]?.name,
-      intensity: options.filters[clip.id]?.intensity,
+      intensity: 90,
       ratio: options.photoRatios[clip.id],
       crop: options.photoTransforms[clip.id],
     })),

@@ -48,7 +48,7 @@ type FilterState = {
   recentFilters: string[];
   /** Id of the filter the editors are showing. */
   selectedFilter: string;
-  /** 0 to 1. The tray slider writes here. */
+  /** Fixed at 0.9 (90%). Kept for saved-data compatibility. */
   intensity: number;
   isLoading: boolean;
   isSaving: boolean;
@@ -130,7 +130,7 @@ export const useFilterStore = create<FilterState>((set, get) => ({
   favorites: [],
   recentFilters: [],
   selectedFilter: NORMAL_FILTER.id,
-  intensity: 1,
+  intensity: 0.9,
   isLoading: false,
   isSaving: false,
   error: null,
@@ -190,12 +190,12 @@ export const useFilterStore = create<FilterState>((set, get) => ({
     save(get());
   },
 
-  applyFilter: (filterId, intensity) => {
+  applyFilter: (filterId) => {
     const filter = get().getFilterById(filterId) ?? findBuiltIn(filterId) ?? NORMAL_FILTER;
     const recent = [filter.id, ...get().recentFilters.filter((id) => id !== filter.id)].slice(0, 12);
     set((state) => ({
       selectedFilter: filter.id,
-      intensity: intensity ?? (state.selectedFilter === filter.id ? state.intensity : 1),
+      intensity: 0.9,
       recentFilters: recent,
       storyFilters: trayOrder(state.allFilters, state.favorites, recent),
       postFilters: trayOrder(state.allFilters, state.favorites, recent),
@@ -203,8 +203,8 @@ export const useFilterStore = create<FilterState>((set, get) => ({
     save(get());
   },
 
-  setIntensity: (value) => {
-    set({ intensity: Math.max(0, Math.min(1, Number.isFinite(value) ? value : 1)) });
+  setIntensity: () => {
+    set({ intensity: 0.9 });
   },
 
   saveFavorite: async (filterId) => {

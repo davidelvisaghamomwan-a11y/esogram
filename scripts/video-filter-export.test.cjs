@@ -32,13 +32,16 @@ const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
 
 test('monochrome and partial filters change the intended output clip', async () => {
   const blackWhite = presets.filterLook('Moon', 100);
-  const half = presets.filterLook('Moon', 50);
-  assert.equal(adjustments.videoFilterMatrix(presets.filterLook('Moon', 0)), undefined);
+  const oldDraft = presets.filterLook('Moon', 0);
+  assert.deepEqual(oldDraft, blackWhite, 'saved intensity values load at the fixed 90% strength');
   assert.equal(adjustments.videoFilterMatrix(presets.filterLook('Normal', 100)), undefined);
+  assert.notEqual(adjustments.videoFilterMatrix(oldDraft), undefined);
   const matrix = adjustments.videoFilterMatrix(blackWhite);
-  const gray = pixel(matrix, [0.25, 0.5, 0.75, 1]);
-  close(gray[0], gray[1]); close(gray[1], gray[2]);
-  assert.notDeepEqual(pixel(adjustments.videoFilterMatrix(half), [0.25, 0.5, 0.75, 1]), gray);
+  const sample = [0.25, 0.5, 0.75, 1];
+  const gray = pixel(matrix, sample);
+  const raw = pixel([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], sample);
+  gray.slice(0, 3).forEach((value, index) => assert.ok(Math.abs(value - raw[index]) > 0.01));
+  assert.deepEqual(pixel(adjustments.videoFilterMatrix(oldDraft), sample), gray);
   const filtered = { ...project, filterLooks: { a: blackWhite } };
   await timeline.renderEditorTimeline(filtered, []);
   assert.deepEqual(calls.at(-1).segments[0].colorMatrix, matrix);

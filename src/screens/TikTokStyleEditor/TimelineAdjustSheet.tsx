@@ -21,14 +21,11 @@ type Props = {
   thumbnailUri?: string;
   variant?: 'video' | 'photo';
   filter?: FilterName;
-  filterIntensity?: number;
   enhance?: boolean;
   onPreview: (value: VideoAdjustments | null) => void;
   onCommit: (value: VideoAdjustments, enhance?: boolean) => void;
   onApplyAll?: (value: VideoAdjustments) => void;
   onSelectFilter?: (name: FilterName) => void;
-  onChangeFilterIntensity?: (intensity: number) => void;
-  onFilterInteractionChange?: (active: boolean) => void;
   close: () => void;
 };
 
@@ -144,8 +141,8 @@ function ValueSlider({ value, min, max, disabled, onChange, onCommit, onInteract
 }
 
 export function TimelineAdjustSheet({
-  value, thumbnailUri, variant = 'video', filter = 'Normal', filterIntensity = 100, enhance = false,
-  onPreview, onCommit, onApplyAll, onSelectFilter, onChangeFilterIntensity, onFilterInteractionChange, close,
+  value, thumbnailUri, variant = 'video', filter = 'Normal', enhance = false,
+  onPreview, onCommit, onApplyAll, onSelectFilter, close,
 }: Props) {
   const photoMode = variant === 'photo';
   const { height } = useWindowDimensions();
@@ -354,13 +351,6 @@ export function TimelineAdjustSheet({
               </Pressable>;
             })}
           </ScrollView>
-          <View style={styles.valueHeader}>
-            <Text style={styles.valueName}>Strength</Text>
-            <Text style={styles.valueNumber}>{filterIntensity}%</Text>
-          </View>
-          <ValueSlider value={filterIntensity} min={0} max={100} disabled={filter === 'Normal'}
-            onChange={(next) => onChangeFilterIntensity?.(next)} onCommit={(next) => onChangeFilterIntensity?.(next)}
-            onInteractionChange={onFilterInteractionChange} />
         </> : null}
 
         {tab === 'quality' ? <>

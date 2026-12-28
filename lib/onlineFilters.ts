@@ -298,9 +298,9 @@ function hex(value: number): string {
   return Math.round(clamp(value, 0, 1) * 255).toString(16).padStart(2, '0');
 }
 
-/** Fit a 3x4 affine RGB matrix, then blend it with identity for 0-100% strength. */
-export function cubeToColorMatrix(parsed: ParsedCube, intensity: number): number[] {
-  const k = clamp(intensity, 0, 100) / 100;
+/** Fit a 3x4 affine RGB matrix, then blend it with identity at the fixed 90% strength. */
+export function cubeToColorMatrix(parsed: ParsedCube, _intensity?: number): number[] {
+  const k = 0.9;
   const identity = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]];
   if (k <= 0) return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   const { size, rows } = parsed;
@@ -353,9 +353,9 @@ export function cubeToColorMatrix(parsed: ParsedCube, intensity: number): number
   ];
 }
 
-/** A live-preview look for the existing CSS/RN filter pipeline plus a tint layer. */
-export function cubeToOnlineLook(parsed: ParsedCube, intensity: number): OnlineLook {
-  const k = clamp(intensity, 0, 100) / 100;
+/** A live-preview look for the existing CSS/RN filter pipeline plus a tint layer, fixed at 90%. */
+export function cubeToOnlineLook(parsed: ParsedCube, _intensity?: number): OnlineLook {
+  const k = 0.9;
   const black = sampleCube(parsed, 0, 0, 0);
   const white = sampleCube(parsed, 1, 1, 1);
   const avg = (color: [number, number, number]) => (color[0] + color[1] + color[2]) / 3;
@@ -374,7 +374,7 @@ export function cubeToOnlineLook(parsed: ParsedCube, intensity: number): OnlineL
       fade: 0,
     },
     tint: k > 0 ? { color: preview.tint, opacity: preview.opacity * k } : null,
-    matrix: cubeToColorMatrix(parsed, intensity),
+    matrix: cubeToColorMatrix(parsed),
     swatch: [
       `#${sampleCube(parsed, 0.12, 0.12, 0.12).map(hex).join('')}`,
       `#${sampleCube(parsed, 0.5, 0.5, 0.5).map(hex).join('')}`,
@@ -385,7 +385,7 @@ export function cubeToOnlineLook(parsed: ParsedCube, intensity: number): OnlineL
 
 /** Preview gradient from shadows, midtones and highlights of a downloaded LUT. */
 export function cubeSwatch(parsed: ParsedCube): string[] {
-  return cubeToOnlineLook(parsed, 100).swatch;
+  return cubeToOnlineLook(parsed).swatch;
 }
 
 /** Absolute or relative URL for a cached preview image. */
@@ -398,7 +398,7 @@ export function onlineFilterPreviewUri(filter: Pick<OnlineFilter, 'previewUrl'>)
 /* Cached thumbnail looks                                                     */
 /* -------------------------------------------------------------------------- */
 
-const THUMB_LOOK_PREFIX = 'esogram.onlineFilters.thumbLook.v1:';
+const THUMB_LOOK_PREFIX = 'esogram.onlineFilters.thumbLook.v2:';
 const memoryLooks = new Map<string, OnlineLook>();
 const pendingLooks = new Map<string, Promise<OnlineLook | null>>();
 const THUMB_LOOK_CONCURRENCY = 3;
@@ -461,7 +461,7 @@ export async function loadOnlineFilterLook(filter: Pick<OnlineFilter, 'id' | 'lu
     if (already) return already;
     const lut = (await getCachedOnlineFilterLut(filter.id)) ?? (await downloadOnlineFilterLut(filter));
     if (!lut) return null;
-    const look = cubeToOnlineLook(lut.parsed, 100);
+    const look = cubeToOnlineLook(lut.parsed);
     await cacheOnlineFilterLook(filter.id, look);
     return look;
   }).finally(() => { pendingLooks.delete(filter.id); });

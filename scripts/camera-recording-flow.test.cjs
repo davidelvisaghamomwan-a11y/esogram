@@ -35,7 +35,7 @@ const compiled = ts.transpileModule(`module.exports = ${callback}`, { compilerOp
   let now = 1000, opened = [], staged = [], hint = '';
   const deps = {
     Platform: { OS: 'android' },
-    filterIntensity: 100,
+    filterIntensity: 90,
     cameraRef: { current: { recordAsync: async ({ maxDuration }) => {
       assert.equal(maxDuration, Math.floor(60 - staged.reduce((sum, clip) => sum + clip.duration, 0)));
       now += 2500;
