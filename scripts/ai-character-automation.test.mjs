@@ -190,25 +190,25 @@ try {
   assert.equal(linked().instagram_last_synced_at, NOW);
   assert.equal(linked().instagram_last_error, null);
 
-  // Inside the 15-minute interval the connected profile is not checked again.
-  assert.deepEqual(await syncConnectedAiCharacters(env, at(5), HttpError), { checked: 0, imported: 0, failed: 0 });
+  // Inside the 60-minute interval the connected profile is not checked again.
+  assert.deepEqual(await syncConnectedAiCharacters(env, at(59), HttpError), { checked: 0, imported: 0, failed: 0 });
   assert.equal(providerCalls.serp, 1);
 
   // After the interval the profile is checked, but known shortcodes cause no Apify call and no duplicates.
-  assert.deepEqual(await syncConnectedAiCharacters(env, at(16), HttpError), { checked: 1, imported: 0, failed: 0 });
+  assert.deepEqual(await syncConnectedAiCharacters(env, at(61), HttpError), { checked: 1, imported: 0, failed: 0 });
   assert.equal(providerCalls.serp, 2);
   assert.equal(providerCalls.apify, 1);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_scheduled_posts WHERE character_id='linked'").get().n, 2);
 
   // A new public post on Instagram arrives on the next check.
   serpPosts = [serpNew, ...serpPosts];
-  assert.deepEqual(await syncConnectedAiCharacters(env, at(32), HttpError), { checked: 1, imported: 1, failed: 0 });
+  assert.deepEqual(await syncConnectedAiCharacters(env, at(122), HttpError), { checked: 1, imported: 1, failed: 0 });
   assert.equal(providerCalls.serp, 3);
   assert.equal(providerCalls.apify, 2);
   const newest = db.prepare("SELECT body, scheduled_at, created_at, source_published_at FROM ai_character_scheduled_posts WHERE character_id='linked' AND source_post_id='new-1'").get();
   assert.equal(newest.body, 'Brand new post');
   assert.equal(newest.scheduled_at.slice(0, 10), '2026-12-14', 'extra posts queue on the next open day');
-  assert.equal(newest.created_at, at(32));
+  assert.equal(newest.created_at, at(122));
   assert.equal(newest.source_published_at, '2026-12-11T23:00:00.000Z', 'original source date is kept');
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_instagram_seen WHERE character_id='linked'").get().n, 4);
 
@@ -217,7 +217,7 @@ try {
   const savedApifyToken = env.APIFY_TOKEN;
   delete env.SERPAPI_API_KEY;
   delete env.APIFY_TOKEN;
-  assert.deepEqual(await syncConnectedAiCharacters(env, at(48), HttpError), { checked: 0, imported: 0, failed: 1 });
+  assert.deepEqual(await syncConnectedAiCharacters(env, at(183), HttpError), { checked: 0, imported: 0, failed: 1 });
   assert.match(linked().instagram_last_error, /not configured|no provider|unavailable/i);
   env.SERPAPI_API_KEY = savedKey;
   env.APIFY_TOKEN = savedApifyToken;
@@ -263,13 +263,13 @@ try {
   const beforeRace = { serp: providerCalls.serp, apify: providerCalls.apify };
   let releaseSerp;
   serpHold = new Promise((resolve) => { releaseSerp = resolve; });
-  const slowSync = syncConnectedAiCharacterInstagram(env, linked(), at(60), HttpError);
+  const slowSync = syncConnectedAiCharacterInstagram(env, linked(), at(200), HttpError);
   while (serpHold) await new Promise((resolve) => setTimeout(resolve, 0));
   const held = db.prepare("SELECT instagram_sync_lock, instagram_sync_lock_until FROM ai_characters WHERE id='linked'").get();
   assert.ok(held.instagram_sync_lock, 'the running sync holds the per-character lock');
-  assert.equal(held.instagram_sync_lock_until, new Date(Date.parse(at(60)) + 15 * 60_000).toISOString());
+  assert.equal(held.instagram_sync_lock_until, new Date(Date.parse(at(200)) + 15 * 60_000).toISOString());
   // A second sync for the same character starts while the first one waits on SerpAPI.
-  const overlapping = await syncConnectedAiCharacterInstagram(env, linked(), at(60), HttpError);
+  const overlapping = await syncConnectedAiCharacterInstagram(env, linked(), at(200), HttpError);
   assert.equal(overlapping.alreadyRunning, true, 'the overlapping sync does not run');
   assert.equal(overlapping.imported, 0);
   assert.equal(providerCalls.serp, beforeRace.serp + 1, 'the overlapping sync makes no SerpAPI call');
@@ -278,7 +278,7 @@ try {
   assert.equal(busyRoute.status, 409);
   assert.equal(busyRoute.error, 'instagram_sync_running');
   // The cron tick leaves the locked character alone and counts no failure.
-  assert.deepEqual(await syncConnectedAiCharacters(env, at(60), HttpError, { intervalMinutes: 5 }), { checked: 0, imported: 0, failed: 0 });
+  assert.deepEqual(await syncConnectedAiCharacters(env, at(200), HttpError, { intervalMinutes: 5 }), { checked: 0, imported: 0, failed: 0 });
   assert.equal(providerCalls.serp, beforeRace.serp + 1, 'neither the route nor the cron calls SerpAPI while locked');
   releaseSerp();
   const firstResult = await slowSync;
@@ -295,10 +295,10 @@ try {
   const released = db.prepare("SELECT instagram_sync_lock, instagram_sync_lock_until FROM ai_characters WHERE id='linked'").get();
   assert.equal(released.instagram_sync_lock, null, 'the lock is released after the sync');
   assert.equal(released.instagram_sync_lock_until, null);
-  assert.equal(linked().instagram_checked_at, at(60));
+  assert.equal(linked().instagram_checked_at, at(200));
 
   // After the release the same page runs again and imports nothing new.
-  const again = await syncConnectedAiCharacterInstagram(env, linked(), at(70), HttpError);
+  const again = await syncConnectedAiCharacterInstagram(env, linked(), at(210), HttpError);
   assert.equal(again.imported, 0);
   assert.equal(again.alreadyRunning, undefined);
   assert.equal(providerCalls.serp, beforeRace.serp + 2);
@@ -306,8 +306,8 @@ try {
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_scheduled_posts WHERE character_id='linked'").get().n, 4);
 
   // A lock left behind by a stopped Worker expires and does not block the next sync.
-  db.prepare("UPDATE ai_characters SET instagram_sync_lock='stale', instagram_sync_lock_until=? WHERE id='linked'").run(at(70));
-  const afterExpiry = await syncConnectedAiCharacterInstagram(env, linked(), at(71), HttpError);
+  db.prepare("UPDATE ai_characters SET instagram_sync_lock='stale', instagram_sync_lock_until=? WHERE id='linked'").run(at(210));
+  const afterExpiry = await syncConnectedAiCharacterInstagram(env, linked(), at(211), HttpError);
   assert.equal(afterExpiry.alreadyRunning, undefined, 'an expired lock does not block a new sync');
   assert.equal(db.prepare("SELECT instagram_sync_lock FROM ai_characters WHERE id='linked'").get().instagram_sync_lock, null, 'the expired lock is replaced and released');
   serpPosts = [serpPhoto, serpReel, serpMissing];
