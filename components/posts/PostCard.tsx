@@ -219,7 +219,8 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   const following = (followingMap[me] ?? []).includes(post.author.username);
   const locationSlug =
     post.locationId ?? findLocationByName(post.location)?.id ?? slugify(post.location ?? '');
-  const commentCount = commentsAllowed ? comments.length : 0;
+  // The live count (refreshed every 15 s) wins; the loaded list is the fallback.
+  const commentCount = commentsAllowed ? (post.liveCommentCount ?? comments.length) : 0;
 
   const haptic = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});

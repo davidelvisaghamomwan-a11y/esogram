@@ -125,6 +125,8 @@ export type FeedPost = {
   taggedUsers?: string[];
   createdAt: string;
   likes: number;
+  /** Latest comment count from the live-count check; overrides comments.length when set. */
+  liveCommentCount?: number;
   /** Name shown in “Liked by …”. */
   likedBy?: string;
   likedByMe: boolean;

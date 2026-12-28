@@ -4011,6 +4011,42 @@ async function getUserPosts(request, env, params) {
   });
 }
 
+/**
+ * GET /api/posts/counts?ids=a,b,c — the live numbers for posts on screen.
+ * Same visibility and comment rules as the feed, so a count here matches a
+ * full reload. Light on purpose: it returns numbers only, never post bodies.
+ */
+const LIVE_COUNT_MAX_IDS = 50;
+async function postCounts(request, env) {
+  const viewer = await currentUser(request, env);
+  const viewerId = viewer?.id ?? '';
+  const ids = [...new Set(String(new URL(request.url).searchParams.get('ids') ?? '')
+    .split(',').map((id) => id.trim()).filter(Boolean))].slice(0, LIVE_COUNT_MAX_IDS);
+  if (!ids.length) return json({ counts: {} });
+  const rows = await all(
+    env,
+    `SELECT p.id,
+        (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
+        CASE WHEN COALESCE(p.allow_comments, 1) = 0 THEN 0 ELSE
+          (SELECT COUNT(*) FROM comments c ${COMMENT_AUTHORS} WHERE c.post_id = p.id AND ${VISIBLE_COMMENT}) END AS comment_count,
+        EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me
+      ${VISIBLE_POSTS}
+        AND p.id IN (${ids.map(() => '?').join(',')})`,
+    viewerId,
+    ...visiblePostParams(viewerId),
+    ...ids
+  );
+  const counts = {};
+  for (const row of rows) {
+    counts[row.id] = {
+      likes: Number(row.like_count ?? 0),
+      comments: Number(row.comment_count ?? 0),
+      liked: Boolean(row.liked_by_me),
+    };
+  }
+  return json({ counts });
+}
+
 async function getPost(request, env, params) {
   const viewer = await currentUser(request, env);
   return json({ post: await postPayload(request, env, params.id, viewer?.id ?? null) });
@@ -4250,7 +4286,9 @@ async function home(request, env) {
 // reopen is served from one row. Every write runs inside its own request, so
 // nothing outlives the response.
 const HOME_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
-const HOME_INVALIDATING_PATH = /^\/api\/(block\/|mute\/|follow\/|users\/[^/]+\/follow$|followers\/|posts\/[^/]+$)/;
+// Any write that changes what the home feed shows (likes, comments, saves,
+// reposts, edits) clears the saved copy, so a reopen never shows old numbers.
+const HOME_INVALIDATING_PATH = /^\/api\/(block\/|mute\/|follow\/|users\/[^/]+\/follow$|followers\/|posts\/[^/]+$|posts\/[^/]+\/(like|save|comments|repost)$|comments\/[^/]+(\/(like|report|restore|pin))?$)/;
 
 async function homeFromSnapshot(request, env, url) {
   if (url.searchParams.has('cursor') || (url.searchParams.get('view') ?? 'for_you') !== 'for_you' ||
@@ -16885,6 +16923,7 @@ const ROUTES = [
   ['POST', /^\/api\/hashtags\/(?<tag>[^/]+)\/mute$/, muteHashtag],
   ['DELETE', /^\/api\/hashtags\/(?<tag>[^/]+)\/mute$/, muteHashtag],
   ['GET', /^\/api\/saved$/, listSavedPosts],
+  ['GET', /^\/api\/posts\/counts$/, postCounts],
   ['GET', /^\/api\/posts\/(?<id>[^/]+)$/, getPost],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/like$/, likePost],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/seen$/, markPostSeen],
