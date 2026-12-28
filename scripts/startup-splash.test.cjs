@@ -124,13 +124,17 @@ test('root mounts the navigator for restored sessions without rendering the bran
 // never sufficient to route to Home without the Worker profile response.
 const loginFile = ts.createSourceFile('index.tsx', fs.readFileSync('app/index.tsx', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 let restore;
+let coldStart;
 function find(node) {
   if (ts.isVariableDeclaration(node) && node.name.getText(loginFile) === 'restoreSession') restore = node.initializer.getText(loginFile);
+  if (ts.isVariableDeclaration(node) && node.name.getText(loginFile) === 'coldStartDestination') coldStart = node.initializer.getText(loginFile);
   ts.forEachChild(node, find);
 }
 find(loginFile);
 assert.ok(restore);
-const restoreJs = ts.transpileModule(`module.exports = ${restore};`, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+assert.ok(coldStart);
+// restoreSession calls coldStartDestination, so the harness defines it alongside.
+const restoreJs = ts.transpileModule(`const coldStartDestination = ${coldStart};\nmodule.exports = ${restore};`, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
 
 // Render the real checking-session branch while verification remains pending.
 let loadingBranch;
