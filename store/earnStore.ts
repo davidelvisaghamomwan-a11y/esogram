@@ -30,8 +30,6 @@ const storageKey = () => `esogram.earn.v2:${auth?.currentUser?.uid ?? 'anonymous
 export const ADS_PER_DAY = 10;
 /** Coins one full watched ad pays. */
 export const AD_REWARD_COINS = 10;
-/** The account the "follow" task asks for. */
-export const FOLLOW_TASK_USERNAME = 'nora_shoots';
 export const FOLLOW_TASK_COINS = 5;
 export const LIKE_TASK_COINS = 2;
 
@@ -103,6 +101,8 @@ type EarnState = {
   lastWatchDate: string;
   likeDone: boolean;
   followDone: boolean;
+  /** The real account chosen for the follow task, kept across screens. */
+  followTaskUsername: string;
   /** Days in a row, 1 to 7. */
   streakCount: number;
   /** The day of the last check-in, or an empty string before the first one. */
@@ -120,6 +120,7 @@ type EarnState = {
   finishAd: () => { granted: boolean; amount: number; watched: number };
   completeLike: () => boolean;
   completeFollow: () => boolean;
+  setFollowTaskUsername: (username: string) => void;
   /** The daily check-in. It moves the streak and pays the day's reward. */
   claimCheckIn: () => CheckInResult;
   markPromptShown: () => void;
@@ -192,6 +193,7 @@ function persist(state: EarnState) {
       lastWatchDate: state.lastWatchDate,
       likeDone: state.likeDone,
       followDone: state.followDone,
+      followTaskUsername: state.followTaskUsername,
       streakCount: state.streakCount,
       lastCheckInDay: state.lastCheckInDay,
       lastMystery: state.lastMystery,
@@ -206,6 +208,7 @@ export const useEarnStore = create<EarnState>((set, get) => ({
   lastWatchDate: '',
   likeDone: false,
   followDone: false,
+  followTaskUsername: '',
   streakCount: 0,
   lastCheckInDay: '',
   lastMystery: null,
@@ -241,6 +244,13 @@ export const useEarnStore = create<EarnState>((set, get) => ({
     credit(FOLLOW_TASK_COINS);
     persist(get());
     return true;
+  },
+
+  setFollowTaskUsername: (username) => {
+    const next = username.trim();
+    if (!next || get().followTaskUsername === next) return;
+    set({ followTaskUsername: next });
+    persist(get());
   },
 
   claimCheckIn: () => {
@@ -286,6 +296,7 @@ export const useEarnStore = create<EarnState>((set, get) => ({
       lastWatchDate: '',
       likeDone: false,
       followDone: false,
+      followTaskUsername: '',
       streakCount: 0,
       lastCheckInDay: '',
       lastMystery: null,
@@ -302,7 +313,7 @@ async function hydrateEarnStore(): Promise<void> {
   const uid = auth?.currentUser?.uid ?? null;
   if (!uid) {
     useEarnStore.setState({
-      watchedToday: 0, lastWatchDate: '', likeDone: false, followDone: false,
+      watchedToday: 0, lastWatchDate: '', likeDone: false, followDone: false, followTaskUsername: '',
       streakCount: 0, lastCheckInDay: '', lastMystery: null, promptDay: '', hydrated: true,
     });
     return;
@@ -330,6 +341,7 @@ async function hydrateEarnStore(): Promise<void> {
     lastWatchDate: String(saved.lastWatchDate ?? ''),
     likeDone: Boolean(saved.likeDone),
     followDone: Boolean(saved.followDone),
+    followTaskUsername: String(saved.followTaskUsername ?? ''),
     streakCount: Number(saved.streakCount ?? 0),
     lastCheckInDay: saved.lastCheckInDay
       ? String(saved.lastCheckInDay)
@@ -347,7 +359,7 @@ if (typeof window !== 'undefined') {
   if (auth) {
     onAuthStateChanged(auth, (user) => {
       useEarnStore.setState({
-        watchedToday: 0, lastWatchDate: '', likeDone: false, followDone: false,
+        watchedToday: 0, lastWatchDate: '', likeDone: false, followDone: false, followTaskUsername: '',
         streakCount: 0, lastCheckInDay: '', lastMystery: null, promptDay: '', hydrated: false,
       });
       if (user) void hydrateEarnStore();

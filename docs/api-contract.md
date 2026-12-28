@@ -426,6 +426,9 @@ Worker configuration: `STRIPE_PREMIUM_MONTHLY_PRICE_ID`, `STRIPE_PREMIUM_YEARLY_
 | GET | `/api/threads/:id/messages` | Latest 200 messages, oldest first. `kind='story_reply'` rows carry `story_reply: true`, `story_like`, `story_action`, `story_highlight_id`, `story_owner`, `story_media_type`, `story_video`, `story_thumbnail`, `story_caption` and `story_unavailable`. Expired/deleted stories keep their saved thumbnail and caption with `story_unavailable: true`; the message body stays. `seen` is returned for the sender when a recipient has read receipts enabled. |
 | GET | `/api/threads/:id/typing` | `{ typing: usernames[] }` for AI characters with a pending `story_reply_ai` row from the last 30 seconds. |
 | POST | `/api/threads/:id/read` | Body `{ messageIds: string[] }`; records up to 200 received messages in this thread, subject to the reader's `readReceipts` setting. |
+| DELETE | `/api/threads/:id/messages/:messageId` | Hides one message for the caller. With `?scope=everyone`, the sender unsends it for both people. |
+| DELETE | `/api/threads/:id/messages` | Clears all current messages for the caller only. |
+| DELETE | `/api/threads/:id` | Removes the chat from the caller's inbox; the other person keeps their copy. |
 <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:be78612dbe37b804b0e0b2609bd22abf257b4d317e4b39a35dd6782f7c62121c -->

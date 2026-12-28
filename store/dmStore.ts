@@ -41,7 +41,7 @@ import { previewOf } from '@/lib/dm/format';
 import { notifyRequest } from '@/lib/dm/notifications';
 import { MAX_PINNED, muteLength, type MuteDuration } from '@/data/mockOrganize';
 import { useProfileStore } from '@/store/profileStore';
-import { fetchThreadMessages, fetchThreadTyping, fetchThreads, markThreadRead, openThread, postThreadMessage, postThreadMedia } from '@/lib/dmApi';
+import { clearThreadMessagesRemote, deleteThreadMessage, deleteThreadRemote, fetchThreadMessages, fetchThreadTyping, fetchThreads, markThreadRead, openThread, postThreadMessage, postThreadMedia } from '@/lib/dmApi';
 import { uploadMessageFile } from '@/lib/uploads';
 import { isApiConfigured } from '@/lib/config';
 import { generatePostLink, generateReelLink } from '@/utils/deepLink';
@@ -626,7 +626,9 @@ export const useDmStore = create<DmState>()((set, get) => ({
           if (!target || auth?.currentUser?.uid !== owner || useProfileStore.getState().me !== profile.me) return false;
           return postThreadMessage(target, link, { id: sharedId, kind, messageId: id });
         })().then((saved) => {
-          settle(saved ? 'sent' : 'failed');
+          if (saved && typeof saved === 'object' && saved.id) {
+            settle('sent', { id: saved.id, createdAt: saved.created_at ?? message.createdAt });
+          } else settle(saved ? 'sent' : 'failed');
           if (saved && localThread) void get().syncThreads();
         });
       }
@@ -638,7 +640,9 @@ export const useDmStore = create<DmState>()((set, get) => ({
         const target = await resolveWorkerThreadId(threadId);
         if (!target) { settle('failed'); return; }
         const saved = await postThreadMessage(target, text, undefined, message.id);
-        settle(saved ? 'sent' : 'failed');
+        if (saved && typeof saved === 'object' && saved.id) {
+          settle('sent', { id: saved.id, text: saved.body ?? message.text, createdAt: saved.created_at ?? message.createdAt });
+        } else settle(saved ? 'sent' : 'failed');
       })().catch(() => settle('failed'));
     } else {
       // Rich cards need their own server representation; never report them as
@@ -782,8 +786,18 @@ export const useDmStore = create<DmState>()((set, get) => ({
       void (async () => {
         const workerId = await resolveWorkerThreadId(threadId);
         if (!workerId) { settle('failed'); return; }
-        const ok = await postThreadMessage(workerId, text, undefined, target.id);
-        settle(ok ? 'sent' : 'failed');
+        const saved = await postThreadMessage(workerId, text, undefined, target.id);
+        if (saved && typeof saved === 'object' && saved.id) {
+          settle('sent');
+          set((state) => ({
+            messages: {
+              ...state.messages,
+              [threadId]: (state.messages[threadId] ?? []).map((item) =>
+                item.id === messageId ? { ...item, id: saved.id!, text: saved.body ?? target.text, createdAt: saved.created_at ?? item.createdAt } : item
+              ),
+            },
+          }));
+        } else settle(saved ? 'sent' : 'failed');
       })().catch(() => settle('failed'));
       return;
     }
@@ -893,15 +907,21 @@ export const useDmStore = create<DmState>()((set, get) => ({
       },
     })),
 
-  deleteMessage: (threadId, messageId) =>
+  deleteMessage: (threadId, messageId) => {
+    const stored = (get().messages[threadId] ?? []).find((item) => item.id === messageId);
     set((state) => ({
       messages: {
         ...state.messages,
         [threadId]: (state.messages[threadId] ?? []).filter((item) => item.id !== messageId),
       },
-    })),
+    }));
+    if (!isApiConfigured || !stored || stored.status === 'sending' || stored.status === 'failed') return;
+    const target = workerThreadId(threadId);
+    if (target) void deleteThreadMessage(target, messageId);
+  },
 
-  unsendMessage: (threadId, messageId) =>
+  unsendMessage: (threadId, messageId) => {
+    const stored = (get().messages[threadId] ?? []).find((item) => item.id === messageId);
     set((state) => ({
       messages: {
         ...state.messages,
@@ -911,7 +931,12 @@ export const useDmStore = create<DmState>()((set, get) => ({
             : item
         ),
       },
-    })),
+    }));
+    if (!isApiConfigured || !stored || stored.status === 'sending' || stored.status === 'failed') return;
+    if (stored.senderId !== me()) return;
+    const target = workerThreadId(threadId);
+    if (target) void deleteThreadMessage(target, messageId, true);
+  },
 
   editMessage: (threadId, messageId, text) =>
     set((state) => ({
@@ -1340,15 +1365,21 @@ export const useDmStore = create<DmState>()((set, get) => ({
       },
     })),
 
-  deleteThread: (threadId) =>
+  deleteThread: (threadId) => {
+    const target = workerThreadId(threadId);
     set((state) => {
       const messages = { ...state.messages };
       delete messages[threadId];
       return { threads: state.threads.filter((item) => item.id !== threadId), messages };
-    }),
+    });
+    if (isApiConfigured && target) void deleteThreadRemote(target);
+  },
 
-  clearMessages: (threadId) =>
-    set((state) => ({ messages: { ...state.messages, [threadId]: [] } })),
+  clearMessages: (threadId) => {
+    const target = workerThreadId(threadId);
+    set((state) => ({ messages: { ...state.messages, [threadId]: [] } }));
+    if (isApiConfigured && target) void clearThreadMessagesRemote(target);
+  },
 
   setTheme: (threadId, theme) => {
     set((state) => ({

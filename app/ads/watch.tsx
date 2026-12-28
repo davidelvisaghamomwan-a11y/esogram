@@ -39,14 +39,15 @@ import {
   ADS_PER_DAY,
   AD_REWARD_COINS,
   FOLLOW_TASK_COINS,
-  FOLLOW_TASK_USERNAME,
   LIKE_TASK_COINS,
   hoursUntilTomorrow,
   isClaimedToday,
   useEarnStore,
 } from '@/store/earnStore';
 import { useGiftStore } from '@/store/giftStore';
+import { usePrivateStore } from '@/store/privateStore';
 import { useProfileStore } from '@/store/profileStore';
+import { useSuggestedStore } from '@/store/suggestedStore';
 import { go, goBack } from '@/utils/navigation';
 
 /** The sponsored product, kept in the project so the card always has art. */
@@ -65,11 +66,15 @@ export default function WatchAdsScreen() {
   const layout = useLayout();
   const balance = useGiftStore((state) => state.balance);
   const me = useProfileStore((state) => state.me);
+  const viewerId = useProfileStore((state) => state.users[state.me]?.id);
   const following = useProfileStore((state) => state.following);
+  const requested = usePrivateStore((state) => state.requested);
+  const suggested = useSuggestedStore((state) => state.suggested);
 
   const watchedToday = useEarnStore((state) => state.watchedOn());
   const likeDone = useEarnStore((state) => state.likeDone);
   const followDone = useEarnStore((state) => state.followDone);
+  const followTaskUsername = useEarnStore((state) => state.followTaskUsername);
   const lastCheckInDay = useEarnStore((state) => state.lastCheckInDay);
 
   const [addOpen, setAddOpen] = useState(false);
@@ -82,16 +87,34 @@ export default function WatchAdsScreen() {
   const checkedInToday = isClaimedToday(lastCheckInDay);
   const hoursLeft = hoursUntilTomorrow();
 
+  // Pick a real account from the suggested list, so the task opens a profile
+  // that exists. Keep the chosen handle while the person visits that profile.
+  useEffect(() => {
+    if (!me || !viewerId) return;
+    void useSuggestedStore.getState().hydrate().then(() => {
+      const store = useSuggestedStore.getState();
+      if (store.loadedFor !== me) void store.refreshSuggested(true);
+    }).catch(() => {});
+  }, [me, viewerId]);
+  const suggestedTarget = (suggested.find((user) => !user.isFollowing && !user.isRequested && !user.isPrivate)
+    ?? suggested.find((user) => !user.isFollowing && !user.isRequested))?.username ?? null;
+  useEffect(() => {
+    if (!suggestedTarget || followTaskUsername) return;
+    useEarnStore.getState().setFollowTaskUsername(suggestedTarget);
+  }, [followTaskUsername, suggestedTarget]);
+  const followTarget = followTaskUsername || suggestedTarget;
+
   // The follow task closes when the account comes back from that profile.
   useFocusEffect(
     useCallback(() => {
       const list = following[me] ?? [];
       const store = useEarnStore.getState();
-      if (!store.followDone && list.includes(FOLLOW_TASK_USERNAME)) {
+      const target = store.followTaskUsername;
+      if (!store.followDone && target && (list.includes(target) || requested.includes(target))) {
         store.completeFollow();
         setAdded(FOLLOW_TASK_COINS);
       }
-    }, [following, me])
+    }, [following, me, requested])
   );
 
   // The success line stays until the page closes; the confetti runs once.
@@ -229,15 +252,20 @@ export default function WatchAdsScreen() {
           actionLabel="Go"
           onAction={likeTask}
         />
-        <TaskRow
-          icon="person"
-          iconColor={theme.google}
-          title={`Follow @${FOLLOW_TASK_USERNAME}`}
-          detail={`Earn ${FOLLOW_TASK_COINS} coins`}
-          done={followDone}
-          actionLabel="Go"
-          onAction={() => go(`/profile/${FOLLOW_TASK_USERNAME}`)}
-        />
+        {followTarget ? (
+          <TaskRow
+            icon="person"
+            iconColor={theme.google}
+            title={`Follow @${followTarget}`}
+            detail={`Earn ${FOLLOW_TASK_COINS} coins`}
+            done={followDone}
+            actionLabel="Go"
+            onAction={() => {
+              useEarnStore.getState().setFollowTaskUsername(followTarget);
+              go(`/profile/${encodeURIComponent(followTarget)}`);
+            }}
+          />
+        ) : null}
         <TaskRow
           icon="calendar"
           iconColor={theme.earnCalendar}

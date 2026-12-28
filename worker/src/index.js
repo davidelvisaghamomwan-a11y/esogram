@@ -186,6 +186,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS thread_members (thread_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (thread_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT NOT NULL, body TEXT, media_key TEXT, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS message_deletions (message_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (message_id, user_id))`,
+  `CREATE TABLE IF NOT EXISTS thread_deletions (thread_id TEXT NOT NULL, user_id TEXT NOT NULL, deleted_at TEXT NOT NULL, PRIMARY KEY (thread_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS message_reads (message_id TEXT NOT NULL, user_id TEXT NOT NULL, read_at TEXT NOT NULL, PRIMARY KEY (message_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS private_message_reads (message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, PRIMARY KEY (message_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS push_tokens (user_id TEXT NOT NULL, token TEXT NOT NULL, platform TEXT, created_at TEXT NOT NULL, PRIMARY KEY (user_id, token))`,
@@ -7601,19 +7603,24 @@ async function listThreads(request, env) {
   // An archived chat leaves the inbox for its own screen, so this list skips it.
   const rows = await all(
     env,
-    `SELECT t.id, t.created_at,
-            (SELECT body FROM messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_body,
-            (SELECT kind FROM messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_kind,
-            (SELECT story_id FROM messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_story_id,
-            (SELECT story_action FROM messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_story_action,
-            (SELECT story_highlight_id FROM messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_story_highlight_id,
-            (SELECT u2.username FROM messages m JOIN users u2 ON u2.id = m.sender_id WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_sender,
-            (SELECT created_at FROM messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_at,
+    `WITH visible_messages AS (
+       SELECT m.* FROM messages m
+        WHERE m.thread_id IN (SELECT thread_id FROM thread_members WHERE user_id = ?)
+          AND NOT EXISTS (SELECT 1 FROM message_deletions md WHERE md.message_id = m.id AND md.user_id = ?)
+     )
+     SELECT t.id, t.created_at,
+            (SELECT body FROM visible_messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_body,
+            (SELECT kind FROM visible_messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_kind,
+            (SELECT story_id FROM visible_messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_story_id,
+            (SELECT story_action FROM visible_messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_story_action,
+            (SELECT story_highlight_id FROM visible_messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_story_highlight_id,
+            (SELECT u2.username FROM visible_messages m JOIN users u2 ON u2.id = m.sender_id WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_sender,
+            (SELECT created_at FROM visible_messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_at,
             (SELECT u.username FROM thread_members tm JOIN users u ON u.id = tm.user_id
               WHERE tm.thread_id = t.id AND tm.user_id != ? LIMIT 1) AS peer_username,
             (SELECT u.avatar_key FROM thread_members tm JOIN users u ON u.id = tm.user_id
               WHERE tm.thread_id = t.id AND tm.user_id != ? LIMIT 1) AS peer_avatar,
-            (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id AND m.sender_id != ?
+            (SELECT COUNT(*) FROM visible_messages m WHERE m.thread_id = t.id AND m.sender_id != ?
               AND NOT EXISTS (SELECT 1 FROM message_reads mr WHERE mr.message_id = m.id AND mr.user_id = ?)
               AND NOT EXISTS (SELECT 1 FROM private_message_reads mr WHERE mr.message_id = m.id AND mr.user_id = ?)) AS unread_count,
             pf.pinned, pf.muted, pf.muted_until, pf.theme_id, pf.wallpaper_id, pf.quick_emoji,
@@ -7624,17 +7631,16 @@ async function listThreads(request, env) {
        LEFT JOIN thread_prefs pf ON pf.thread_id = t.id AND pf.user_id = ?
       WHERE t.id IN (SELECT thread_id FROM thread_members WHERE user_id = ?)
         AND COALESCE(pf.archived, 0) = 0
+        AND NOT EXISTS (
+          SELECT 1 FROM thread_deletions td
+           WHERE td.thread_id = t.id AND td.user_id = ?
+             AND COALESCE((SELECT MAX(m.created_at) FROM visible_messages m WHERE m.thread_id = t.id), t.created_at) <= td.deleted_at
+        )
       ORDER BY COALESCE(last_at, t.created_at) DESC LIMIT ?`,
-    user.id,
-    user.id,
-    user.id,
-    user.id,
-    user.id,
-    user.id,
-    user.id,
-    user.id,
-    user.id,
-    user.id,
+    user.id, user.id,
+    user.id, user.id, user.id, user.id, user.id,
+    user.id, user.id, user.id,
+    user.id, user.id, user.id,
     limit
   );
   return json(
@@ -7666,6 +7672,52 @@ async function listThreads(request, env) {
   );
 }
 
+async function deleteThreadMessage(request, env, params) {
+  const user = await requireUser(request, env);
+  await ensureThreadMember(env, params.id, user.id);
+  const row = await one(env, 'SELECT id, sender_id FROM messages WHERE id = ? AND thread_id = ?', params.messageId, params.id);
+  if (!row) throw new HttpError(404, 'not_found', 'No such message');
+  const scope = new URL(request.url).searchParams.get('scope');
+  if (scope === 'everyone') {
+    if (row.sender_id !== user.id) throw new HttpError(403, 'not_owner', 'Only the sender can unsend this message');
+    const timestamp = now();
+    await env.DB.batch([
+      env.DB.prepare('UPDATE voice_messages SET deleted_at = ? WHERE id = ?').bind(timestamp, row.id),
+      env.DB.prepare('DELETE FROM message_reads WHERE message_id = ?').bind(row.id),
+      env.DB.prepare('DELETE FROM private_message_reads WHERE message_id = ?').bind(row.id),
+      env.DB.prepare('DELETE FROM message_deletions WHERE message_id = ?').bind(row.id),
+      env.DB.prepare('DELETE FROM messages WHERE id = ? AND sender_id = ?').bind(row.id, user.id),
+    ]);
+  } else {
+    await run(env, 'INSERT OR IGNORE INTO message_deletions (message_id, user_id, created_at) VALUES (?, ?, ?)', row.id, user.id, now());
+  }
+  return json({ deleted: true, id: row.id });
+}
+
+async function clearThreadMessages(request, env, params) {
+  const user = await requireUser(request, env);
+  await ensureThreadMember(env, params.id, user.id);
+  await run(env,
+    `INSERT OR IGNORE INTO message_deletions (message_id, user_id, created_at)
+     SELECT id, ?, ? FROM messages WHERE thread_id = ?`,
+    user.id, now(), params.id);
+  return json({ cleared: true });
+}
+
+async function deleteThread(request, env, params) {
+  const user = await requireUser(request, env);
+  await ensureThreadMember(env, params.id, user.id);
+  const timestamp = now();
+  await env.DB.batch([
+    env.DB.prepare(`INSERT OR IGNORE INTO message_deletions (message_id, user_id, created_at)
+      SELECT id, ?, ? FROM messages WHERE thread_id = ?`).bind(user.id, timestamp, params.id),
+    env.DB.prepare(`INSERT INTO thread_deletions (thread_id, user_id, deleted_at) VALUES (?, ?, ?)
+      ON CONFLICT(thread_id, user_id) DO UPDATE SET deleted_at = excluded.deleted_at`).bind(params.id, user.id, timestamp),
+    env.DB.prepare('DELETE FROM message_requests WHERE thread_id = ? AND to_id = ?').bind(params.id, user.id),
+  ]);
+  return json({ deleted: true, id: params.id });
+}
+
 async function ensureThreadMember(env, threadId, userId) {
   const member = await one(
     env,
@@ -7693,9 +7745,12 @@ async function threadMessages(request, env, params) {
        m.story_action, m.story_highlight_id, m.story_thumb_key,
        EXISTS(SELECT 1 FROM message_reads mr LEFT JOIN user_settings pref ON pref.user_id=mr.user_id AND pref.key='readReceipts'
          WHERE mr.message_id=m.id AND mr.user_id!=m.sender_id AND COALESCE(pref.value,'true')='true') AS seen
-       FROM (SELECT * FROM messages WHERE thread_id = ? ORDER BY created_at DESC, id DESC LIMIT ?) m
+       FROM (SELECT * FROM messages WHERE thread_id = ?
+             AND NOT EXISTS (SELECT 1 FROM message_deletions md WHERE md.message_id = messages.id AND md.user_id = ?)
+             ORDER BY created_at DESC, id DESC LIMIT ?) m
        JOIN users u ON u.id = m.sender_id ORDER BY m.created_at ASC, m.id ASC`,
     params.id,
+    user.id,
     limit
   );
   return json(
@@ -17697,6 +17752,9 @@ const ROUTES = [
   ['POST', /^\/api\/threads$/, createThread],
   ['GET', /^\/api\/threads\/privacy-capabilities$/, () => json({ photo_blocks_enforced: true })],
   ['GET', /^\/api\/threads\/(?<id>[^/]+)\/messages$/, threadMessages],
+  ['DELETE', /^\/api\/threads\/(?<id>[^/]+)\/messages\/(?<messageId>[^/]+)$/, deleteThreadMessage],
+  ['DELETE', /^\/api\/threads\/(?<id>[^/]+)\/messages$/, clearThreadMessages],
+  ['DELETE', /^\/api\/threads\/(?<id>[^/]+)$/, deleteThread],
   ['GET', /^\/api\/threads\/(?<id>[^/]+)\/typing$/, threadTyping],
   ['POST', /^\/api\/threads\/(?<id>[^/]+)\/read$/, markThreadRead],
   ['POST', /^\/api\/threads\/(?<id>[^/]+)\/messages$/, sendMessage],

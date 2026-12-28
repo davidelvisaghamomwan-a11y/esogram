@@ -25,8 +25,8 @@
  *   monetization     -> /monetization
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useCallback, useState } from 'react';
-import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useTheme } from '@/lib/theme';
 import { formatMutualProof, mutualHandles } from '@/data/mockCloseFriends';
@@ -50,6 +50,9 @@ import { useHighlightDeletionStore } from '@/store/highlightDeletionStore';
 import { GiftButton } from '@/components/gift/GiftButton';
 import { useTopGifterStore } from '@/store/topGifterStore';
 import { fonts2026 } from '@/src/theme/fonts2026';
+
+const BIO_COLLAPSED_LINES = 4;
+const BIO_LINE_HEIGHT = 19;
 
 /** 1 000 -> 1K, 10 600 -> 10.6K, 7 304 -> 7.3K. Below 1 000 the plain number. */
 function compactCount(value: number): string {
@@ -124,6 +127,7 @@ export function ProfileHeader({
   const closeFriendCount = useSettingsStore((state) => state.closeFriends.length);
   // Hooks run before the early return, so the order is the same every render.
   const [bioExpanded, setBioExpanded] = useState(false);
+  const [bioLineCount, setBioLineCount] = useState<number | null>(null);
   const storyCount = useStoryStore((state) => (state.stories[username] ?? []).length);
   // The live crown: a badge for 24 hours after winning a live ranking.
   const topGifter = useTopGifterStore((state) => state.badges[username]);
@@ -133,6 +137,11 @@ export function ProfileHeader({
   const unseen = useStoryStore((state) => hasUnseenStories(state, username));
 
   const account: ProfileUser | undefined = accountOverride ?? users[username];
+  const rawBio = typeof profile?.bio === 'string' ? profile.bio : account?.bio ?? '';
+  useEffect(() => {
+    setBioExpanded(false);
+    setBioLineCount(null);
+  }, [rawBio]);
   if (!account) return null;
 
   const isMe = username === me;
@@ -149,8 +158,9 @@ export function ProfileHeader({
   const displayName = profile?.displayName || account.displayName || account.username;
   const displayNameKnown = Boolean(profile?.displayName || account.displayName);
   const avatar = profile?.avatarUrl || account.avatar;
-  const bio = typeof profile?.bio === 'string' ? profile.bio : account.bio;
+  const bio = rawBio;
   const bioKnown = typeof profile?.bio === 'string' || Boolean(account.bio);
+  const bioTruncated = bioKnown && Boolean(bio) && (bioLineCount ?? 0) > BIO_COLLAPSED_LINES;
   const isPrivate = Boolean(profile?.isPrivate ?? account.isPrivate);
   const visibleLinks = account.links.filter((link) => link.visible);
   const mutual = isMe ? [] : mutualHandles(me, username, following);
@@ -372,9 +382,32 @@ export function ProfileHeader({
       ) : null}
       {bioKnown ? (
         bio ? (
-          <Text style={[styles.bio, { color: theme.text }]} numberOfLines={bioExpanded ? undefined : 4}>
-            {bio}
-          </Text>
+          <View style={styles.bioWrap}>
+            <Text
+              style={[styles.bio, { color: theme.text }]}
+              numberOfLines={bioExpanded ? undefined : BIO_COLLAPSED_LINES}>
+              {bio}
+            </Text>
+            {/* Measure the full bio with the same width and text style. Web
+                has no onTextLayout, so it uses the rendered height instead. */}
+            <Text
+              accessible={false}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              pointerEvents="none"
+              style={[styles.bio, styles.bioMeasure, { color: theme.text }]}
+              onTextLayout={(event) => {
+                const lines = event.nativeEvent.lines.length;
+                if (lines > 0) setBioLineCount(lines);
+              }}
+              onLayout={(event) => {
+                if (Platform.OS !== 'web') return;
+                const height = event.nativeEvent.layout.height;
+                if (height > 0) setBioLineCount(Math.max(1, Math.round(height / BIO_LINE_HEIGHT)));
+              }}>
+              {bio}
+            </Text>
+          </View>
         ) : null
       ) : (
         <View style={styles.bioSkeleton} accessibilityLabel="Loading bio">
@@ -382,8 +415,8 @@ export function ProfileHeader({
           <View style={[styles.bioSkeletonLine, { backgroundColor: theme.skeleton, width: '58%' }]} />
         </View>
       )}
-      {/* Four lines fit above the actions; a longer bio gets one word to open it. */}
-      {bioKnown && !bioExpanded && bio.length > 90 ? (
+      {/* Four lines fit above the actions; only a cut-off bio gets the toggle. */}
+      {bioTruncated && !bioExpanded ? (
         <Pressable
           onPress={() => setBioExpanded(true)}
           style={styles.bioMoreButton}
@@ -392,7 +425,7 @@ export function ProfileHeader({
           <Text style={[styles.bioMore, { color: theme.textMuted }]}>more</Text>
         </Pressable>
       ) : null}
-      {bioExpanded ? (
+      {bioTruncated && bioExpanded ? (
         <Pressable
           onPress={() => setBioExpanded(false)}
           style={styles.bioMoreButton}
@@ -636,7 +669,9 @@ const styles = StyleSheet.create({
   mutualText: { flexShrink: 1, fontSize: 12, lineHeight: 16, fontWeight: '500' },
   verifiedLabel: { fontSize: 12, fontWeight: '700', marginTop: 2 },
   pronouns: { fontSize: 12, marginTop: 1 },
-  bio: { fontSize: 14, lineHeight: 19, marginTop: 3 },
+  bioWrap: { position: 'relative' },
+  bio: { fontSize: 14, lineHeight: BIO_LINE_HEIGHT, marginTop: 3 },
+  bioMeasure: { position: 'absolute', left: 0, right: 0, top: 0, opacity: 0, zIndex: -1 },
   statSkeleton: { width: 34, height: 13, borderRadius: 6, marginVertical: 3 },
   nameSkeleton: { width: 112, height: 13, borderRadius: 6, marginVertical: 2 },
   bioSkeleton: { gap: 6, marginTop: 6 },

@@ -107,9 +107,9 @@ export async function postThreadMessage(
   body: string,
   shared?: { id: string; kind: 'post' | 'reel'; messageId: string },
   clientMessageId?: string
-): Promise<boolean> {
+): Promise<{ id?: string; body?: string | null; created_at?: string } | null> {
   try {
-    await apiRequest(`/api/threads/${encodeURIComponent(threadId)}/messages`, {
+    const saved = await apiRequest<{ id?: string; body?: string | null; created_at?: string }>(`/api/threads/${encodeURIComponent(threadId)}/messages`, {
       method: 'POST',
       body: JSON.stringify({
         body,
@@ -120,6 +120,38 @@ export async function postThreadMessage(
             : {}),
       }),
     });
+    return saved ?? {};
+  } catch {
+    return null;
+  }
+}
+
+/** DELETE /api/threads/:id/messages/:messageId — hide one message for you, or unsend it for everyone. */
+export async function deleteThreadMessage(threadId: string, messageId: string, forEveryone = false): Promise<boolean> {
+  try {
+    await apiRequest(`/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}${forEveryone ? '?scope=everyone' : ''}`, {
+      method: 'DELETE',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** DELETE /api/threads/:id/messages — clear the conversation for you only. */
+export async function clearThreadMessagesRemote(threadId: string): Promise<boolean> {
+  try {
+    await apiRequest(`/api/threads/${encodeURIComponent(threadId)}/messages`, { method: 'DELETE' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** DELETE /api/threads/:id — remove a chat from your inbox; the other person keeps their copy. */
+export async function deleteThreadRemote(threadId: string): Promise<boolean> {
+  try {
+    await apiRequest(`/api/threads/${encodeURIComponent(threadId)}`, { method: 'DELETE' });
     return true;
   } catch {
     return false;

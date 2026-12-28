@@ -1003,6 +1003,37 @@ function delay(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
+/** The HTML video element behind expo-av's Video component on web. */
+function webVideoElement(player: Video | null): HTMLVideoElement | null {
+  if (Platform.OS !== 'web' || !player) return null;
+  const native = (player as unknown as {
+    _nativeRef?: { current?: { getVideoElement?: () => HTMLVideoElement | null } };
+  })._nativeRef?.current;
+  return native?.getVideoElement?.() ?? null;
+}
+
+/** Build an expo-av status from the element, so web does not wait for slow timeupdate events. */
+function webVideoStatus(media: HTMLVideoElement): AVPlaybackStatus | null {
+  if (media.readyState < 1 || !Number.isFinite(media.duration)) return null;
+  return {
+    isLoaded: true,
+    uri: media.src,
+    progressUpdateIntervalMillis: 40,
+    durationMillis: media.duration * 1000,
+    positionMillis: media.currentTime * 1000,
+    shouldPlay: !media.paused,
+    isPlaying: media.currentTime > 0 && !media.paused && !media.ended && media.readyState > 2,
+    isBuffering: media.readyState < 3,
+    rate: media.playbackRate,
+    shouldCorrectPitch: false,
+    volume: media.volume,
+    audioPan: 0,
+    isMuted: media.muted,
+    isLooping: media.loop,
+    didJustFinish: media.ended,
+  };
+}
+
 export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, storyMode = false, postMode = false, initialAudience = 'EVERYONE', initialAudio = null, onClose, onPosted: exitAfterPost, backHandler }: TikTokStyleEditorProps) {
   const colors = useTheme();
   const { t, language } = useLanguage();
@@ -1177,6 +1208,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [playing, setPlaying] = useState(!resumeTimeline);
   const playingRef = useRef(playing);
   useEffect(() => { playingRef.current = playing; }, [playing]);
+  const webLoopPositionRef = useRef<number | null>(null);
   const [appActive, setAppActive] = useState(() => !shouldReleaseEditorMedia(AppState.currentState));
   const appActiveRef = useRef(appActive);
   const focused = useIsFocused();
@@ -1765,6 +1797,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     : clipSpeed;
   const freezePlayback = Boolean(clip?.type === 'video' && isFreezeFrameClip(clip));
   const reversePlayback = Boolean(clip?.type === 'video' && clip.reverse && !clip.speedCurve && !freezePlayback);
+  // A full, untrimmed clip can use the browser's own loop on web. A manual seek
+  // after 'ended' makes Chrome reload the decoder and hides frames at the loop point.
+  const webNativeLoop = Platform.OS === 'web' && Boolean(clip && clip.type === 'video') && clips.length === 1 &&
+    trimStart <= 0.02 && !clip?.speedCurve && !multiTrackOpen && !mixedPost && !reversePlayback && !freezePlayback &&
+    !(currentAutoCut && currentAutoCut.presetId !== 'original') &&
+    Boolean(clip?.sourceDuration && trimEnd >= clip.sourceDuration - 0.05);
   const reversePreviewActive = Boolean(reversePlayback && appActive && playing && (step === 'edit' || postPreview) &&
     !(currentAutoCut && currentAutoCut.presetId !== 'original'));
   const freezePreviewActive = Boolean(freezePlayback && appActive && playing && (step === 'edit' || postPreview) &&
@@ -1772,19 +1810,24 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const manualPreviewActive = reversePreviewActive || freezePreviewActive;
   const syncWebVideoSettings = useCallback(() => {
     if (Platform.OS === 'web') {
+      const media = webVideoElement(videoRef.current);
+      if (media) media.loop = webNativeLoop;
       // Expo AV's web view does not apply the rate or volume props to the HTML video.
       // While the sound sheet is open the video stays silent so only the song is heard.
       // The Curve controller owns the rate; volume changes must not overwrite it.
       void videoRef.current?.setStatusAsync({ ...(clip?.speedCurve ? {} : { rate: activeClipSpeed }),
         volume: clip?.reverse || clip?.freezeFrameUri || soundOpen || (multiTrackOpen && voiceUri && !keepOriginalSound) ? 0 : duckedOriginalLevel }).catch(() => {});
     }
-  }, [activeClipSpeed, clip?.freezeFrameUri, clip?.reverse, clip?.speedCurve, duckedOriginalLevel, keepOriginalSound, multiTrackOpen, soundOpen, voiceUri]);
+  }, [activeClipSpeed, clip?.freezeFrameUri, clip?.reverse, clip?.speedCurve, duckedOriginalLevel, keepOriginalSound, multiTrackOpen, soundOpen, voiceUri, webNativeLoop]);
   useEffect(syncWebVideoSettings, [syncWebVideoSettings]);
   useEffect(() => {
     if (Platform.OS !== 'web' || !multiTrackOpen || !appActive) return;
     // HTML autoplay does not pause a video that is already playing.
     void videoRef.current?.setStatusAsync({ shouldPlay: playing && !reversePlayback && !freezePlayback }).catch(() => {});
   }, [appActive, freezePlayback, multiTrackOpen, playing, reversePlayback]);
+  useEffect(() => {
+    webLoopPositionRef.current = null;
+  }, [appActive, clip?.id, playing, webNativeLoop]);
   const addedSoundMuted = musicMuted || musicVolume <= 0;
   const effectiveMusicVolume = addedSoundMuted ? 0 : musicVolume;
   const previewDuck = musicDuckingWindow(duckingEnabled, voiceUri ? {
@@ -2312,7 +2355,28 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         }
       }
       const endsBeforeSource = !status.durationMillis || previewEnd * 1000 < status.durationMillis - 50;
-      if (playingRef.current && (status.didJustFinish || (endsBeforeSource && status.isPlaying && position >= previewEnd - 0.05))) {
+      const nativeLoopActive = webNativeLoop && !endsBeforeSource;
+      if (nativeLoopActive && playingRef.current) {
+        const previous = webLoopPositionRef.current;
+        if (previous !== null && previous > previewEnd - 0.75 && position < previewStart + 0.75 && position < previous - 0.5) {
+          setPlaybackCycle((value) => value + 1);
+        }
+        webLoopPositionRef.current = position;
+      }
+      const loopAtEnd = playingRef.current && (status.didJustFinish ||
+        (status.isPlaying && position >= previewEnd - 0.05 && (endsBeforeSource || previewStart > 0.05)));
+      if (loopAtEnd) {
+        if (nativeLoopActive) {
+          if (status.didJustFinish) {
+            const media = webVideoElement(videoRef.current);
+            if (media) {
+              media.loop = true;
+              media.currentTime = previewStart;
+              void media.play().catch(() => {});
+            }
+          }
+          return;
+        }
         if (mixedPost && beatPostPreview.current) {
           const next = clips[state.currentClip + 1];
           if (!next) {
@@ -2365,8 +2429,22 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       // Loading, buffering and loop seeks can report isPlaying=false without a pause request.
       setPlayhead(timelineAtSource(clips, state.currentClip, Math.max(trimStart, position), speed));
     },
-    [autoCutOpen, autoCutPreviewPlan, clip, clips, currentClip, freezePlayback, mixedPost, multiTrackOpen, playbackKey, reversePlayback, setPlayhead, speed, storySelected, trimEnd, trimStart]
+    [autoCutOpen, autoCutPreviewPlan, clip, clips, currentClip, freezePlayback, mixedPost, multiTrackOpen, playbackKey, reversePlayback, setPlayhead, speed, storySelected, trimEnd, trimStart, webNativeLoop]
   );
+
+  useEffect(() => {
+    // Chrome fires timeupdate about every 250 ms. Poll the element while playing
+    // so trim ends restart on time and full clips drive the playhead smoothly.
+    if (Platform.OS !== 'web' || !appActive || !playing || !clip || clip.type !== 'video' ||
+      clip.speedCurve || manualPreviewActive) return;
+    const timer = setInterval(() => {
+      const media = webVideoElement(videoRef.current);
+      if (!media) return;
+      const status = webVideoStatus(media);
+      if (status) onPlaybackStatus(status);
+    }, 40);
+    return () => clearInterval(timer);
+  }, [appActive, clip?.id, clip?.speedCurve, clip?.type, manualPreviewActive, onPlaybackStatus, playing]);
 
   useEffect(() => {
     const player = videoRef.current;
@@ -6624,6 +6702,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           ] }, previewLook]}
           videoStyle={Platform.OS === 'web' ? styles.webVideoFill : undefined}
           resizeMode={ResizeMode.COVER} shouldPlay={playing && !reversePlayback && !freezePlayback} rate={activeClipSpeed}
+          isLooping={webNativeLoop}
           {...(clip.speedCurve ? { progressUpdateIntervalMillis: 50 } : {})}
           volume={clip.reverse || clip.freezeFrameUri || (voiceUri && !keepOriginalSound) ? 0 : duckedOriginalLevel}
           onLoad={() => {
@@ -6759,6 +6838,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     resizeMode={originalPortrait ? ResizeMode.CONTAIN : ResizeMode.COVER}
                     shouldPlay={playing && (step === 'edit' || postPreview) && !reversePlayback && !freezePlayback}
                     rate={activeClipSpeed}
+                    isLooping={webNativeLoop}
                     {...(clip.speedCurve ? { progressUpdateIntervalMillis: 50 } : {})}
                     volume={clip.reverse || clip.freezeFrameUri || soundOpen ? 0 : duckedOriginalLevel}
                     onLoad={() => {

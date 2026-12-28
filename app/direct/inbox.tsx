@@ -33,7 +33,6 @@ import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { type DmThread } from '@/lib/dmData';
 import { MAX_PINNED, MUTE_OPTIONS, inboxOrder, type MuteDuration } from '@/data/mockOrganize';
 import { ThreadRow } from '@/components/dm/ThreadRow';
-import { NotesRow } from '@/components/dm/NotesRow';
 import { ActiveCallBar } from '@/components/dm/ActiveCallBar';
 import { DmSidebar } from '@/components/dm/DmSidebar';
 import { EmptyDm, SearchPill } from '@/components/dm/ui';
@@ -258,7 +257,6 @@ export default function DmInboxScreen() {
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: safeBottom + 32 }}>
         <SearchPill placeholder="Search messages" onPress={() => go('/direct/search')} />
         <ActiveCallBar />
-        <NotesRow />
 
         {/* The built-in assistant has its own thread, always at the top. */}
         <Pressable

@@ -418,6 +418,20 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS message_deletions (
+  message_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (message_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS thread_deletions (
+  thread_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  deleted_at TEXT NOT NULL,
+  PRIMARY KEY (thread_id, user_id)
+);
+
 CREATE TABLE IF NOT EXISTS message_reads (
   message_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
