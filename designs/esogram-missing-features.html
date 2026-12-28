@@ -1,0 +1,605 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Esogram — Missing feature mockups</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #0b0b0d; color: #fff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; }
+  body { width: 1438px; }
+  #board { padding: 38px 38px 52px; }
+  .head { margin-bottom: 30px; display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
+  .eyebrow { font-size: 11px; font-weight: 800; letter-spacing: 1.7px; color: #FE2C55; margin-bottom: 8px; }
+  h1 { margin: 0; font-size: 34px; line-height: 40px; letter-spacing: -0.8px; }
+  .head p { margin: 9px 0 0; color: #9b9ba5; font-size: 14px; line-height: 20px; max-width: 760px; }
+  .count { flex: none; border: 1px solid rgba(255,255,255,.12); background: #151517; border-radius: 16px; padding: 12px 16px; text-align: right; }
+  .count b { display: block; font-size: 24px; line-height: 26px; color: #fff; }
+  .count span { font-size: 11px; color: #8e8e98; font-weight: 600; }
+  .grid { display: grid; grid-template-columns: 430px 430px 430px; gap: 38px 32px; align-items: start; }
+  .cell { display: flex; flex-direction: column; gap: 11px; }
+  .cellLabel { display: flex; align-items: center; gap: 9px; font-size: 15px; font-weight: 750; color: #f5f5f7; }
+  .num { width: 23px; height: 23px; border-radius: 7px; background: rgba(254,44,85,.16); color: #FE2C55; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; flex: none; }
+  .tag { margin-left: auto; font-size: 9px; font-weight: 800; letter-spacing: .7px; color: #FE2C55; background: rgba(254,44,85,.14); border: 1px solid rgba(254,44,85,.26); padding: 4px 7px; border-radius: 6px; }
+  .caption { font-size: 12px; line-height: 17px; color: #8e8e98; margin-top: -2px; }
+  .phone { width: 430px; height: 932px; position: relative; overflow: hidden; background: #000; flex: none; border-radius: 22px; border: 1px solid rgba(255,255,255,.13); color: #fff; }
+  .phone * { -webkit-font-smoothing: antialiased; }
+  .status { height: 24px; padding: 0 19px; display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; font-weight: 700; position: relative; z-index: 40; }
+  .status .icons { display: flex; align-items: center; gap: 5px; }
+  .homebar { position: absolute; left: 50%; bottom: 8px; width: 136px; height: 4px; border-radius: 2px; background: #e5e5ea; transform: translateX(-50%); z-index: 50; }
+  .art { position: absolute; inset: 0; overflow: hidden; }
+  .art svg { display: block; width: 100%; height: 100%; }
+  .scrim { position: absolute; inset: 0; background: rgba(0,0,0,.52); z-index: 5; }
+  .screen { position: absolute; inset: 0; background: #0c0c0e; overflow: hidden; }
+  .top { position: absolute; left: 0; right: 0; top: 24px; height: 56px; padding: 0 8px; display: flex; align-items: center; justify-content: space-between; z-index: 20; }
+  .top .title { font-size: 17px; font-weight: 750; letter-spacing: -.2px; }
+  .icbtn { width: 44px; height: 44px; border-radius: 22px; display: flex; align-items: center; justify-content: center; color: #fff; flex: none; }
+  .icbtn.dim { background: rgba(255,255,255,.11); width: 36px; height: 36px; margin: 0 4px; }
+  .txtbtn { min-width: 56px; height: 40px; padding: 0 8px; display: flex; align-items: center; justify-content: flex-end; font-size: 15px; font-weight: 750; color: #fff; flex: none; }
+  .txtbtn.pink { color: #FE2C55; }
+  .txtbtn.muted { color: #6f6f76; }
+  svg.ic { display: block; }
+  .avatar { border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; color: #fff; flex: none; overflow: hidden; }
+  .a1 { background: linear-gradient(140deg, #ffd36e, #e8534d 55%, #7a2d8c); }
+  .a2 { background: linear-gradient(140deg, #67e8c4, #2587d8 60%, #34348c); }
+  .a3 { background: linear-gradient(140deg, #ffb199, #ff4e78 62%, #7b1f4d); }
+  .a4 { background: linear-gradient(140deg, #c4b5fd, #6d5bd0 60%, #30216b); }
+  .a5 { background: linear-gradient(140deg, #fdba74, #ea580c 62%, #7c2d12); }
+  .pill { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; font-weight: 700; white-space: nowrap; }
+  .primary { height: 50px; border-radius: 14px; background: #FE2C55; color: #fff; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 15px; font-weight: 750; }
+  .secondary { height: 48px; border-radius: 14px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.12); color: #fff; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; font-weight: 700; }
+  .sheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 30; background: #151517; border-radius: 26px 26px 0 0; border-top: 1px solid rgba(255,255,255,.09); padding: 9px 16px 30px; box-shadow: 0 -18px 48px rgba(0,0,0,.48); }
+  .handle { width: 38px; height: 4px; border-radius: 2px; background: #55555c; margin: 0 auto 7px; }
+  .row { display: flex; align-items: center; gap: 12px; }
+  .th { position: relative; overflow: hidden; flex: none; border-radius: 10px; background: #222; }
+  .th .art { position: absolute; inset: 0; }
+  .muted { color: #8e8e98; }
+  .divider { height: 1px; background: rgba(255,255,255,.08); }
+
+  /* 1 playlist */
+  .postShade { position: absolute; left: 0; right: 0; bottom: 0; top: 0; background: linear-gradient(to top, rgba(0,0,0,.88) 0%, rgba(0,0,0,.48) 33%, transparent 58%); z-index: 3; pointer-events: none; }
+  .rail { position: absolute; right: 8px; top: 545px; width: 54px; display: flex; flex-direction: column; align-items: center; gap: 17px; z-index: 6; }
+  .railItem { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; font-weight: 650; text-shadow: 0 1px 4px rgba(0,0,0,.8); }
+  .railItem .avatar { width: 42px; height: 42px; border: 2px solid #fff; font-size: 14px; }
+  .postMeta { position: absolute; left: 16px; right: 70px; bottom: 572px; z-index: 6; }
+  .postUser { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 750; margin-bottom: 7px; }
+  .postUser .avatar { width: 32px; height: 32px; border: 2px solid #fff; font-size: 11px; }
+  .postText { font-size: 13.5px; line-height: 19px; color: #fff; margin-bottom: 8px; }
+  .postText b { color: #fff; }
+  .soundRow { display: flex; align-items: center; gap: 6px; color: #eee; font-size: 12px; font-weight: 600; }
+  .sheetTitleRow { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 4px; }
+  .sheetTitleRow h3 { margin: 0; font-size: 19px; letter-spacing: -.3px; }
+  .sub { margin: 3px 0 12px; color: #8e8e98; font-size: 12.5px; line-height: 18px; }
+  .plRow { display: flex; align-items: center; gap: 12px; padding: 9px 2px; }
+  .plRow .th { width: 56px; height: 56px; border-radius: 12px; }
+  .plInfo { flex: 1; min-width: 0; }
+  .plInfo b { display: block; font-size: 14.5px; font-weight: 700; margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .plInfo span { font-size: 11.5px; color: #8e8e98; }
+  .check { width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid #55555c; display: flex; align-items: center; justify-content: center; flex: none; }
+  .check.on { background: #FE2C55; border-color: #FE2C55; }
+  .createRow { display: flex; align-items: center; gap: 10px; padding: 13px 2px 12px; font-size: 14px; font-weight: 700; color: #FE2C55; }
+  .createRow .plus { width: 28px; height: 28px; border-radius: 9px; background: rgba(254,44,85,.15); display: flex; align-items: center; justify-content: center; }
+  .sheet .primary { margin-top: 9px; }
+
+  /* 2 link a video */
+  .search { margin: 0 16px; height: 44px; border-radius: 12px; background: #1b1b1e; border: 1px solid rgba(255,255,255,.07); display: flex; align-items: center; gap: 9px; padding: 0 12px; color: #84848d; font-size: 13.5px; }
+  .tabs { display: flex; gap: 18px; padding: 15px 18px 10px; font-size: 13px; font-weight: 700; color: #7f7f88; }
+  .tabs .on { color: #fff; position: relative; }
+  .tabs .on:after { content: ''; position: absolute; left: 0; right: 0; bottom: -9px; height: 2px; border-radius: 2px; background: #FE2C55; }
+  .linkList { position: absolute; left: 16px; right: 16px; top: 176px; display: flex; flex-direction: column; gap: 9px; }
+  .linkRow { display: flex; align-items: center; gap: 12px; padding: 9px; border-radius: 15px; background: #151517; border: 1.5px solid transparent; }
+  .linkRow.on { border-color: #FE2C55; background: rgba(254,44,85,.075); }
+  .linkRow .th { width: 78px; height: 96px; border-radius: 11px; }
+  .dur { position: absolute; right: 5px; bottom: 5px; background: rgba(0,0,0,.72); border-radius: 5px; padding: 2px 5px; font-size: 9.5px; font-weight: 700; z-index: 3; }
+  .linkInfo { flex: 1; min-width: 0; }
+  .linkInfo b { display: block; font-size: 14.5px; line-height: 19px; margin-bottom: 4px; }
+  .linkInfo .handle { margin: 0 0 6px; font-size: 12px; color: #b5b5bc; }
+  .linkInfo .meta { font-size: 11.5px; color: #7f7f88; display: flex; align-items: center; gap: 6px; }
+  .radio { width: 25px; height: 25px; border-radius: 50%; border: 1.6px solid #55555c; display: flex; align-items: center; justify-content: center; flex: none; margin-right: 3px; }
+  .radio.on { background: #FE2C55; border-color: #FE2C55; }
+  .linkFooter { position: absolute; left: 0; right: 0; bottom: 0; padding: 12px 16px 30px; background: linear-gradient(to top, #0c0c0e 72%, rgba(12,12,14,.75) 90%, transparent); z-index: 10; }
+  .linkFooter .note { color: #8e8e98; font-size: 11.5px; line-height: 16px; margin: 0 4px 10px; }
+  .selChip { display: inline-flex; align-items: center; gap: 6px; background: #1b1b1e; border-radius: 8px; padding: 5px 8px; font-size: 11px; color: #ddd; font-weight: 600; margin-bottom: 9px; }
+
+  /* 3 schedule */
+  .content { position: absolute; left: 16px; right: 16px; top: 86px; }
+  .previewCard { display: flex; align-items: center; gap: 11px; background: #151517; border: 1px solid rgba(255,255,255,.07); border-radius: 15px; padding: 9px; }
+  .previewCard .th { width: 46px; height: 58px; border-radius: 9px; }
+  .previewCard b { display: block; font-size: 13.5px; margin-bottom: 3px; }
+  .previewCard span { display: block; font-size: 11.5px; color: #8e8e98; }
+  .seg { display: flex; background: #19191c; border: 1px solid rgba(255,255,255,.06); border-radius: 12px; padding: 4px; margin-top: 13px; }
+  .seg > div { flex: 1; height: 36px; border-radius: 9px; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 13px; font-weight: 700; color: #8e8e98; }
+  .seg > div.on { background: #fff; color: #111; }
+  .calCard { margin-top: 12px; background: #151517; border: 1px solid rgba(255,255,255,.07); border-radius: 18px; padding: 12px 10px 10px; }
+  .calHead { display: flex; align-items: center; justify-content: space-between; padding: 0 7px 10px; }
+  .calHead b { font-size: 14.5px; }
+  .calHead .navs { display: flex; gap: 5px; }
+  .calHead .nav { width: 30px; height: 30px; border-radius: 50%; background: #222226; display: flex; align-items: center; justify-content: center; color: #ddd; }
+  .wd { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; font-size: 10.5px; font-weight: 700; color: #6f6f77; padding-bottom: 5px; }
+  .days { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 2px; }
+  .day { height: 38px; display: flex; align-items: center; justify-content: center; position: relative; font-size: 12.5px; font-weight: 600; color: #d9d9de; }
+  .day.out { color: #4e4e55; }
+  .day.today { color: #FE2C55; font-weight: 800; }
+  .day.sel { color: #fff; font-weight: 800; }
+  .day.sel:before { content: ''; position: absolute; width: 33px; height: 33px; border-radius: 50%; background: #FE2C55; z-index: -1; }
+  .day .dot { position: absolute; bottom: 1px; width: 4px; height: 4px; border-radius: 50%; background: #FE2C55; }
+  .timeRow { display: flex; gap: 7px; margin-top: 11px; }
+  .timeChip { flex: 1; height: 36px; border-radius: 10px; background: #1b1b1e; border: 1px solid rgba(255,255,255,.07); display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; color: #b7b7be; }
+  .timeChip.on { background: #FE2C55; border-color: #FE2C55; color: #fff; }
+  .infoLine { display: flex; align-items: flex-start; gap: 7px; margin: 12px 3px 0; color: #8e8e98; font-size: 11.5px; line-height: 16px; }
+  .bottomBar { position: absolute; left: 16px; right: 16px; bottom: 31px; z-index: 20; }
+  .bottomBar .hint { text-align: center; color: #777780; font-size: 11px; margin-bottom: 8px; }
+
+  /* 4 calendar */
+  .calTop { position: absolute; left: 16px; right: 16px; top: 88px; }
+  .monthBar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
+  .monthBar b { font-size: 15px; }
+  .legend { display: flex; align-items: center; gap: 12px; font-size: 10.5px; color: #8e8e98; font-weight: 600; }
+  .legend i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 4px; }
+  .monthGrid { background: #151517; border: 1px solid rgba(255,255,255,.07); border-radius: 18px; padding: 7px 6px 9px; }
+  .mday { height: 54px; border-radius: 10px; padding: 4px 3px; position: relative; font-size: 11px; font-weight: 700; color: #d5d5db; text-align: center; overflow: hidden; }
+  .mday span { position: relative; z-index: 2; display: block; line-height: 14px; }
+  .mday.out { color: #505057; }
+  .mday.today span { color: #FE2C55; }
+  .mday .ev { position: absolute; left: 3px; right: 3px; bottom: 3px; height: 24px; border-radius: 6px; overflow: hidden; border: 1.5px solid #FE2C55; }
+  .mday .ev.draft { border-color: #777780; }
+  .mday .ev .art { position: absolute; inset: 0; }
+  .mday .ev em { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,.65); font-style: normal; font-size: 7px; font-weight: 800; color: #fff; padding: 1px 0; letter-spacing: .2px; }
+  .upHead { display: flex; align-items: center; justify-content: space-between; margin: 15px 2px 8px; }
+  .upHead b { font-size: 14.5px; }
+  .upHead span { font-size: 11.5px; color: #8e8e98; }
+  .upList { display: flex; flex-direction: column; gap: 8px; }
+  .upCard { display: flex; align-items: center; gap: 10px; background: #151517; border: 1px solid rgba(255,255,255,.07); border-radius: 15px; padding: 8px; }
+  .dateBlock { width: 42px; flex: none; text-align: center; }
+  .dateBlock small { display: block; font-size: 8.5px; font-weight: 800; color: #FE2C55; letter-spacing: .7px; margin-bottom: 2px; }
+  .dateBlock b { display: block; font-size: 21px; line-height: 23px; letter-spacing: -.5px; }
+  .dateBlock span { font-size: 8.5px; color: #7f7f88; font-weight: 700; }
+  .upCard .th { width: 43px; height: 52px; border-radius: 8px; }
+  .upInfo { flex: 1; min-width: 0; }
+  .upInfo b { display: block; font-size: 13px; line-height: 17px; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .upInfo .metaRow { display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: #8e8e98; }
+  .statusPill { font-size: 9px; font-weight: 800; padding: 2px 5px; border-radius: 5px; }
+  .statusPill.sched { color: #FE2C55; background: rgba(254,44,85,.13); }
+  .statusPill.draft { color: #b8b8c0; background: rgba(255,255,255,.09); }
+  .dots { width: 26px; height: 34px; display: flex; align-items: center; justify-content: center; color: #8e8e98; flex: none; }
+
+  /* 5 tag people */
+  .tagPhoto { position: absolute; left: 14px; right: 14px; top: 88px; height: 414px; border-radius: 18px; overflow: hidden; background: #222; }
+  .tagPhoto:after { content: ''; position: absolute; inset: 0; background: linear-gradient(to top, rgba(0,0,0,.25), transparent 45%); }
+  .faceTag { position: absolute; z-index: 4; display: flex; align-items: center; gap: 6px; }
+  .faceTag .pin { width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 4px rgba(255,255,255,.26); flex: none; }
+  .faceTag .label { background: #fff; color: #111; border-radius: 7px; padding: 5px 8px; font-size: 11.5px; font-weight: 800; box-shadow: 0 4px 12px rgba(0,0,0,.28); white-space: nowrap; }
+  .faceTag .label span { color: #777; font-weight: 650; font-size: 10px; margin-left: 4px; }
+  .tagBody { position: absolute; left: 16px; right: 16px; top: 516px; }
+  .tagHint { color: #8e8e98; font-size: 11.5px; line-height: 16px; margin: 0 2px 10px; }
+  .tagSearch { height: 44px; border-radius: 12px; background: #19191c; border: 1px solid rgba(255,255,255,.08); display: flex; align-items: center; gap: 9px; padding: 0 12px; color: #85858e; font-size: 13px; margin-bottom: 7px; }
+  .personRow { display: flex; align-items: center; gap: 10px; padding: 7px 2px; }
+  .personRow .avatar { width: 38px; height: 38px; font-size: 12px; }
+  .pInfo { flex: 1; min-width: 0; }
+  .pInfo b { display: block; font-size: 13.5px; margin-bottom: 2px; }
+  .pInfo span { font-size: 11.5px; color: #8e8e98; }
+  .tagBtn { height: 31px; padding: 0 12px; border-radius: 9px; display: flex; align-items: center; font-size: 11.5px; font-weight: 750; background: #FE2C55; color: #fff; }
+  .tagBtn.on { background: rgba(255,255,255,.09); color: #c8c8ce; }
+
+  /* 6 duet */
+  .duetTop { position: absolute; left: 10px; right: 10px; top: 28px; height: 52px; display: flex; align-items: center; justify-content: space-between; z-index: 20; }
+  .soundPill { height: 38px; max-width: 250px; border-radius: 20px; background: rgba(22,22,24,.82); border: 1px solid rgba(255,255,255,.1); display: flex; align-items: center; gap: 7px; padding: 0 13px; overflow: hidden; backdrop-filter: blur(8px); }
+  .soundPill span { font-size: 12.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .duetPreview { position: absolute; left: 12px; right: 12px; top: 90px; height: 534px; border-radius: 22px; overflow: hidden; background: #111; display: flex; }
+  .duetHalf { position: relative; flex: 1; overflow: hidden; }
+  .duetHalf .art { position: absolute; inset: 0; }
+  .duetHalf:first-child { border-right: 2px solid #000; }
+  .duetHalf .art.you { filter: saturate(.86) hue-rotate(16deg) brightness(.92); transform: scaleX(-1); }
+  .duetLabel { position: absolute; left: 9px; top: 10px; z-index: 4; background: rgba(0,0,0,.62); color: #fff; font-size: 9.5px; font-weight: 800; letter-spacing: .3px; padding: 4px 7px; border-radius: 7px; backdrop-filter: blur(4px); }
+  .duetLabel.pink { background: #FE2C55; }
+  .source { position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 5; background: rgba(12,12,14,.7); border: 1px solid rgba(255,255,255,.12); border-radius: 12px; padding: 8px 10px; display: flex; align-items: center; gap: 8px; backdrop-filter: blur(8px); }
+  .source .avatar { width: 26px; height: 26px; font-size: 9px; }
+  .source b { display: block; font-size: 11px; line-height: 14px; }
+  .source span { font-size: 9.5px; color: #b7b7be; }
+  .modes { position: absolute; left: 12px; right: 12px; top: 640px; display: flex; gap: 7px; }
+  .mode { flex: 1; height: 37px; border-radius: 11px; background: #171719; border: 1px solid rgba(255,255,255,.07); display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 750; color: #9a9aa3; }
+  .mode.on { background: #fff; border-color: #fff; color: #111; }
+  .duetHint { position: absolute; left: 18px; right: 18px; top: 688px; text-align: center; font-size: 11.5px; color: #9b9ba4; line-height: 16px; }
+  .swapRow { position: absolute; left: 50%; top: 734px; transform: translateX(-50%); display: flex; background: #171719; border: 1px solid rgba(255,255,255,.08); border-radius: 10px; padding: 3px; }
+  .swapRow b { font-size: 10.5px; font-weight: 750; color: #8f8f98; padding: 5px 12px; border-radius: 7px; }
+  .swapRow b.on { background: #2a2a2e; color: #fff; }
+  .duetDock { position: absolute; left: 0; right: 0; bottom: 48px; height: 82px; display: flex; align-items: center; justify-content: space-around; padding: 0 42px; z-index: 16; }
+  .dockSide { width: 48px; height: 48px; border-radius: 15px; background: #1c1c1f; border: 1px solid rgba(255,255,255,.09); display: flex; align-items: center; justify-content: center; color: #fff; }
+  .record { width: 78px; height: 78px; border-radius: 50%; border: 3.5px solid #fff; display: flex; align-items: center; justify-content: center; }
+  .record i { width: 60px; height: 60px; border-radius: 50%; background: #FE2C55; display: block; }
+  .duetDock .label { position: absolute; bottom: -14px; left: 0; right: 0; text-align: center; font-size: 10px; color: #b9b9c0; font-weight: 650; }
+
+  /* 7 external editor */
+  .editorGhost { position: absolute; inset: 0; }
+  .ghostTop { position: absolute; left: 12px; right: 12px; top: 54px; display: flex; align-items: center; justify-content: space-between; z-index: 8; }
+  .savedBadge { display: inline-flex; align-items: center; gap: 5px; background: rgba(0,0,0,.55); border: 1px solid rgba(255,255,255,.16); border-radius: 999px; padding: 6px 10px; font-size: 10.5px; font-weight: 700; backdrop-filter: blur(6px); }
+  .exportSheet { padding: 9px 16px 30px; }
+  .exportSheet .sheetHead { padding: 2px 2px 6px; }
+  .exportSheet h3 { margin: 0; font-size: 20px; letter-spacing: -.3px; }
+  .steps { display: flex; align-items: center; gap: 5px; margin: 10px 0 13px; }
+  .step { display: flex; align-items: center; gap: 6px; font-size: 10.5px; font-weight: 700; color: #777780; }
+  .step i { width: 20px; height: 20px; border-radius: 50%; background: #242428; color: #9999a2; font-style: normal; display: flex; align-items: center; justify-content: center; font-size: 9.5px; font-weight: 800; }
+  .step.on { color: #fff; }
+  .step.on i { background: #FE2C55; color: #fff; }
+  .stepLine { height: 1px; background: #303034; flex: 1; }
+  .quality { display: flex; border-radius: 15px; background: #1c1c1f; border: 1px solid rgba(255,255,255,.07); overflow: hidden; margin-bottom: 13px; }
+  .quality div { flex: 1; padding: 10px 12px; border-right: 1px solid rgba(255,255,255,.07); }
+  .quality div:last-child { border-right: 0; }
+  .quality small { display: block; font-size: 9.5px; color: #85858e; font-weight: 650; margin-bottom: 3px; }
+  .quality b { font-size: 13px; }
+  .appSection { display: flex; align-items: center; justify-content: space-between; margin: 0 2px 8px; }
+  .appSection b { font-size: 13px; }
+  .appSection span { font-size: 10.5px; color: #85858e; }
+  .appRow { display: flex; gap: 8px; margin-bottom: 12px; }
+  .appTile { flex: 1; height: 82px; border-radius: 15px; background: #1b1b1e; border: 1.5px solid rgba(255,255,255,.07); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font-size: 10.5px; font-weight: 700; color: #c9c9cf; position: relative; }
+  .appTile.on { border-color: #FE2C55; background: rgba(254,44,85,.08); color: #fff; }
+  .appTile.on:after { content: '✓'; position: absolute; right: -4px; top: -5px; width: 18px; height: 18px; border-radius: 50%; background: #FE2C55; color: #fff; font-size: 10px; font-weight: 800; display: flex; align-items: center; justify-content: center; border: 2px solid #151517; }
+  .appIcon { width: 38px; height: 38px; border-radius: 11px; display: flex; align-items: center; justify-content: center; font-weight: 900; color: #fff; font-size: 15px; }
+  .capcut { background: #050505; border: 1px solid #2d2d2d; }
+  .inshot { background: linear-gradient(135deg, #ff5b75, #a92af2); }
+  .vn { background: linear-gradient(135deg, #ff7043, #d81b60); font-size: 12px; }
+  .more { background: #2a2a2e; letter-spacing: 1px; }
+  .importNote { display: flex; align-items: flex-start; gap: 8px; color: #8e8e98; font-size: 11.5px; line-height: 16px; margin: 0 3px 13px; }
+  .exportSheet .primary { margin-bottom: 9px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7b06b"/><stop offset=".45" stop-color="#f58e86"/><stop offset=".72" stop-color="#b676a8"/><stop offset="1" stop-color="#4d5a95"/></linearGradient>
+  <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd6a3"/><stop offset=".25" stop-color="#e99f8f"/><stop offset=".7" stop-color="#6d7db1"/><stop offset="1" stop-color="#343f6c"/></linearGradient>
+  <linearGradient id="shirt" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f7f1e6"/><stop offset="1" stop-color="#d8cdbd"/></linearGradient>
+  <radialGradient id="sun" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff8df"/><stop offset=".55" stop-color="#ffe0a1"/><stop offset="1" stop-color="#ffb357" stop-opacity="0"/></radialGradient>
+  <linearGradient id="foodSky" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f59e0b"/><stop offset=".55" stop-color="#dc5235"/><stop offset="1" stop-color="#7c1d2a"/></linearGradient>
+  <linearGradient id="citySky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#251b5e"/><stop offset=".55" stop-color="#8e3d8f"/><stop offset="1" stop-color="#f28b67"/></linearGradient>
+  <linearGradient id="userSky" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#172f45"/><stop offset=".55" stop-color="#376b8c"/><stop offset="1" stop-color="#e3a56f"/></linearGradient>
+  <symbol id="beach" viewBox="0 0 400 500">
+    <rect width="400" height="500" fill="url(#sky)"/>
+    <circle cx="286" cy="158" r="104" fill="url(#sun)"/><circle cx="286" cy="158" r="42" fill="#fff7de"/>
+    <path d="M0 236 C62 218 112 226 162 236 C212 246 260 240 306 230 C348 221 378 226 400 232 L400 300 L0 300 Z" fill="#6e5b93" opacity=".55"/>
+    <path d="M0 262 L400 250 L400 380 L0 398 Z" fill="url(#sea)"/>
+    <path d="M0 300 C48 292 82 302 128 298 C180 293 222 304 272 298 C330 291 365 297 400 292" fill="none" stroke="#ffe1b5" stroke-width="2" opacity=".55"/>
+    <path d="M0 354 C64 346 112 358 170 350 C236 341 286 355 346 347 C368 344 384 346 400 344" fill="none" stroke="#f8e6d6" stroke-width="1.3" opacity=".28"/>
+    <path d="M0 424 L400 408 L400 500 L0 500 Z" fill="#4f4039"/><path d="M0 438 L400 420 L400 444 L0 464 Z" fill="#695347"/><path d="M0 474 L400 452 L400 500 L0 500 Z" fill="#3b302b"/>
+    <g>
+      <path d="M50 252 C40 232 54 214 74 216 C78 198 104 192 118 208 C140 198 162 214 156 236 C176 244 176 270 160 282 C166 308 150 328 132 330 C128 350 102 360 86 346 C64 350 46 324 50 300 C36 290 38 264 50 252 Z" fill="#382522"/>
+      <path d="M82 300 C82 264 104 244 132 244 C160 244 182 264 182 300 C182 336 160 358 132 358 C104 358 82 336 82 300 Z" fill="#b97a5d"/>
+      <path d="M84 298 C82 264 104 242 132 242 C160 242 182 264 180 298 C160 286 132 282 108 288 C98 291 90 294 84 298 Z" fill="#2f1d1b"/>
+      <ellipse cx="106" cy="302" rx="19" ry="14" fill="#201615"/><ellipse cx="158" cy="302" rx="19" ry="14" fill="#201615"/><path d="M122 302 L142 302" stroke="#201615" stroke-width="5"/>
+      <ellipse cx="104" cy="300" rx="11" ry="8" fill="#3e2a27"/><ellipse cx="160" cy="300" rx="11" ry="8" fill="#3e2a27"/>
+      <path d="M116 333 C124 343 142 343 152 333" stroke="#8e4d43" stroke-width="4" stroke-linecap="round" fill="none"/>
+      <path d="M124 358 L140 358 L138 392 L126 392 Z" fill="#a9674e"/>
+      <path d="M78 394 C86 376 108 370 132 370 C156 370 178 376 186 394 L204 500 L60 500 Z" fill="url(#shirt)"/>
+      <path d="M106 384 C116 398 148 398 158 384" stroke="#c9b8a6" stroke-width="3" fill="none"/>
+      <path d="M72 402 C54 424 48 460 44 500 L78 500 C78 464 84 438 96 420 Z" fill="#b97a5d"/>
+      <path d="M192 402 C210 424 216 460 220 500 L186 500 C186 464 180 438 168 420 Z" fill="#b97a5d"/>
+      <path d="M300 72 C306 64 316 66 318 74 C326 68 338 74 334 84" fill="none" stroke="#5b3c5f" stroke-width="2.4" stroke-linecap="round" opacity=".75"/>
+    </g>
+  </symbol>
+  <symbol id="food" viewBox="0 0 400 500">
+    <rect width="400" height="500" fill="url(#foodSky)"/>
+    <circle cx="200" cy="265" r="150" fill="#2a1510" opacity=".55"/>
+    <circle cx="200" cy="255" r="132" fill="#f6e9d7"/>
+    <circle cx="200" cy="255" r="108" fill="#fff9ef"/>
+    <circle cx="152" cy="220" r="58" fill="#d94b2e"/><circle cx="252" cy="268" r="62" fill="#e8632a"/><circle cx="174" cy="310" r="48" fill="#f2a13b"/>
+    <circle cx="145" cy="213" r="8" fill="#ffd9a0"/><circle cx="260" cy="260" r="9" fill="#ffe0ae"/><circle cx="166" cy="302" r="7" fill="#ffe6bd"/>
+    <path d="M95 340 C160 400 270 410 322 318" stroke="#4f7a3a" stroke-width="16" fill="none" stroke-linecap="round"/>
+    <circle cx="303" cy="158" r="26" fill="#8fbf4b"/><circle cx="325" cy="184" r="18" fill="#6ea23a"/>
+    <path d="M40 58 L360 58" stroke="#fff" stroke-opacity=".15" stroke-width="2"/>
+  </symbol>
+  <symbol id="city" viewBox="0 0 400 500">
+    <rect width="400" height="500" fill="url(#citySky)"/>
+    <circle cx="292" cy="150" r="58" fill="#ffd59b" opacity=".9"/>
+    <path d="M0 360 L52 360 L52 290 L92 290 L92 332 L130 332 L130 252 L176 252 L176 318 L222 318 L222 272 L272 272 L272 352 L320 352 L320 304 L366 304 L366 366 L400 366 L400 500 L0 500 Z" fill="#16162c"/>
+    <g fill="#ffd58e" opacity=".85"><rect x="66" y="308" width="8" height="8"/><rect x="82" y="328" width="8" height="8"/><rect x="145" y="274" width="8" height="8"/><rect x="162" y="296" width="8" height="8"/><rect x="238" y="292" width="8" height="8"/><rect x="256" y="316" width="8" height="8"/><rect x="334" y="328" width="8" height="8"/><rect x="350" y="346" width="8" height="8"/></g>
+    <path d="M0 412 C80 398 140 424 214 410 C286 396 344 414 400 404 L400 500 L0 500 Z" fill="#0d0d1e"/>
+  </symbol>
+  <symbol id="userScene" viewBox="0 0 400 500">
+    <rect width="400" height="500" fill="url(#userSky)"/>
+    <circle cx="312" cy="112" r="78" fill="#ffd99d" opacity=".75"/>
+    <path d="M0 390 L110 330 L190 382 L280 322 L400 390 L400 500 L0 500 Z" fill="#1a3044" opacity=".72"/>
+    <path d="M132 196 C126 146 162 112 206 112 C252 112 280 148 274 198 C268 246 242 278 206 278 C168 278 138 244 132 196 Z" fill="#3a251d"/>
+    <path d="M142 222 C142 170 168 144 206 144 C244 144 268 170 268 222 C268 270 240 304 206 304 C170 304 142 270 142 222 Z" fill="#b97a5d"/>
+    <path d="M142 224 C140 168 166 138 206 138 C246 138 270 168 268 224 C244 204 212 200 176 214 C162 218 150 222 142 224 Z" fill="#2a1a17"/>
+    <ellipse cx="180" cy="228" rx="12" ry="7" fill="#1c1312"/><ellipse cx="232" cy="228" rx="12" ry="7" fill="#1c1312"/>
+    <path d="M194 266 C204 274 218 274 228 264" stroke="#8c4c40" stroke-width="4" stroke-linecap="round" fill="none"/>
+    <path d="M168 304 L242 304 L258 340 L154 340 Z" fill="#a9674e"/>
+    <path d="M120 356 C140 334 174 326 206 326 C240 326 272 336 292 356 L322 500 L90 500 Z" fill="#e8e1d4"/>
+    <path d="M90 410 C86 476 98 500 98 500 L132 500 C122 452 124 416 136 388 Z" fill="#b97a5d"/>
+    <path d="M322 410 C326 476 314 500 314 500 L280 500 C290 452 288 416 276 388 Z" fill="#b97a5d"/>
+  </symbol>
+</defs></svg>
+
+<div id="board">
+  <div class="head">
+    <div>
+      <div class="eyebrow">ESOGRAM · PRODUCT MOCKUPS</div>
+      <h1>Missing feature mockups</h1>
+      <p>Seven ideas from the TikTok video study. The screens match the current dark editor and app style. None of these features is built yet.</p>
+    </div>
+    <div class="count"><b>7</b><span>NOT BUILT YET</span></div>
+  </div>
+  <div class="grid" id="grid"></div>
+</div>
+
+<script>
+const ic = {
+  back: '<path d="M15 4 L7 12 L15 20"/>',
+  close: '<path d="M6 6 L18 18 M18 6 L6 18"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20 L16.5 16.5"/>',
+  more: '<circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/>',
+  heart: '<path d="M12 20 C5 15.4 3 11.8 3 8.8 C3 6 5.2 4 7.8 4 C9.6 4 11 5 12 6.4 C13 5 14.4 4 16.2 4 C18.8 4 21 6 21 8.8 C21 11.8 19 15.4 12 20 Z"/>',
+  comment: '<path d="M20 11.5 C20 16 16.2 19.5 11.5 19.5 C10.3 19.5 9.1 19.2 8 18.7 L4 20 L5 16.3 C4.2 15 3.7 13.3 3.7 11.5 C3.7 7 8.3 3.5 12.2 3.5 C16.5 3.5 20 7 20 11.5 Z"/>',
+  bookmark: '<path d="M6 4 H18 V21 L12 17 L6 21 Z"/>',
+  share: '<path d="M4 12 H20 M14 6 L20 12 L14 18"/>',
+  check: '<path d="M5 12.5 L10 17 L19 7"/>',
+  plus: '<path d="M12 5 V19 M5 12 H19"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="16" rx="3"/><path d="M3.5 10 H20.5 M8 3 V7 M16 3 V7"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7 V12 L15.5 14"/>',
+  link: '<path d="M10 14 C11.6 15.6 14.2 15.6 15.8 14 L19 10.8 C20.6 9.2 20.6 6.6 19 5 C17.4 3.4 14.8 3.4 13.2 5 L11.5 6.7"/><path d="M14 10 C12.4 8.4 9.8 8.4 8.2 10 L5 13.2 C3.4 14.8 3.4 17.4 5 19 C6.6 20.6 9.2 20.6 10.8 19 L12.5 17.3"/>',
+  tag: '<path d="M20 13 L13 20 L4 11 V4 H11 Z"/><circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none"/>',
+  location: '<path d="M19 10 C19 15 12 21 12 21 C12 21 5 15 5 10 C5 6.7 7.7 4 12 4 C16.3 4 19 6.7 19 10 Z"/><circle cx="12" cy="10" r="2.4"/>',
+  chevR: '<path d="M9 5 L16 12 L9 19"/>',
+  chevD: '<path d="M5 9 L12 16 L19 9"/>',
+  arrowL: '<path d="M14 5 L7 12 L14 19"/>',
+  arrowR: '<path d="M10 5 L17 12 L10 19"/>',
+  sound: '<path d="M9 18.2 C9 19.7 7.6 21 6 21 C4.4 21 3 19.8 3 18.4 C3 17 4.4 16 6 16 C6.5 16 7 16.1 7.4 16.3 L7.4 5.2 L19 3 L19 15.8 C19 17.3 17.6 18.6 16 18.6 C14.4 18.6 13 17.4 13 16 C13 14.6 14.4 13.6 16 13.6 C16.5 13.6 17 13.7 17.4 13.9 L17.4 7.1 L9 8.7 Z" fill="currentColor" stroke="none"/>',
+  flip: '<path d="M4 8 C5.6 5.4 8.4 4 12 4 C15.6 4 18.4 5.6 20 8"/><path d="M20 4 V8 H16"/><path d="M20 16 C18.4 18.6 15.6 20 12 20 C8.4 20 5.6 18.4 4 16"/><path d="M4 20 V16 H8"/>',
+  gallery: '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M4 16 L8.5 11.5 L12 15 L14.5 12.5 L20 18"/><circle cx="9" cy="9" r="1.4" fill="currentColor" stroke="none"/>',
+  effect: '<circle cx="12" cy="12" r="8.5"/><path d="M8 10 C8.8 8.7 9.8 8 10.8 8"/><circle cx="9" cy="12" r=".8" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r=".8" fill="currentColor" stroke="none"/><path d="M8.5 15 C9.8 16.4 11 17 12 17 C13 17 14.2 16.4 15.5 15"/>',
+  export: '<path d="M12 15 V4 M8 8 L12 4 L16 8"/><path d="M5 13 V19 H19 V13"/>',
+  import: '<path d="M12 4 V15 M8 11 L12 15 L16 11"/><path d="M5 13 V19 H19 V13"/>',
+  image: '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M4 16 L8.5 11.5 L12 15 L14.5 12.5 L20 18"/><circle cx="9" cy="9" r="1.4" fill="currentColor" stroke="none"/>',
+  video: '<rect x="3.5" y="6" width="12" height="12" rx="2.5"/><path d="M15.5 10.5 L20.5 7.5 V16.5 L15.5 13.5 Z"/>',
+  dot: '<circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11 V16"/><circle cx="12" cy="8" r=".9" fill="currentColor" stroke="none"/>',
+};
+const icon = (name, size=22, sw=1.9) => `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${ic[name]}</svg>`;
+const art = (name='beach', cls='') => `<div class="art ${cls}"><svg viewBox="0 0 400 500" preserveAspectRatio="xMidYMid slice"><use href="#${name}"/></svg></div>`;
+const status = `<div class="status"><span>9:41</span><span class="icons">
+  <svg width="17" height="12" viewBox="0 0 17 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="#fff"/><rect x="4.5" y="6" width="3" height="6" rx="1" fill="#fff"/><rect x="9" y="3" width="3" height="9" rx="1" fill="#fff"/><rect x="13.5" y="0" width="3" height="12" rx="1" fill="#fff"/></svg>
+  <svg width="16" height="12" viewBox="0 0 16 12"><path d="M8 11.2 L10.2 8.6 C9.5 8 8.8 7.7 8 7.7 C7.2 7.7 6.5 8 5.8 8.6 Z" fill="#fff"/><path d="M3.8 6.6 C5.1 5.4 6.5 4.8 8 4.8 C9.5 4.8 10.9 5.4 12.2 6.6" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/><path d="M1.5 4.2 C3.4 2.4 5.6 1.5 8 1.5 C10.4 1.5 12.6 2.4 14.5 4.2" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
+  <svg width="25" height="12" viewBox="0 0 25 12"><rect x=".6" y=".6" width="21" height="10.8" rx="3" fill="none" stroke="#fff" stroke-opacity=".7"/><rect x="2.2" y="2.2" width="16" height="7.6" rx="1.7" fill="#fff"/><path d="M23.4 4.2 L23.4 7.8" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg>
+</span></div>`;
+const home = `<div class="homebar"></div>`;
+const av = (n, cls, size=38) => {
+  const letters = ['AO','TB','AN','KS','ZM'];
+  return `<span class="avatar ${cls}" style="width:${size}px;height:${size}px;font-size:${Math.round(size*.31)}px">${letters[n-1]||'AO'}</span>`;
+};
+
+/* 1. PLAYLISTS */
+const playlist = `<div class="phone" id="s-playlists" data-name="playlists">
+  ${art('beach')}
+  ${status}
+  ${'<div class="postShade"></div>'}
+  <div class="top" style="position:absolute;top:30px;z-index:8">
+    <div class="icbtn">${icon('back',24)}</div>
+    <div class="txtbtn" style="color:#fff;font-size:14px;font-weight:700">Following &nbsp;|&nbsp; <span style="color:#aaa">For You</span></div>
+    <div class="icbtn">${icon('search',22)}</div>
+  </div>
+  <div class="rail">
+    ${av(1,'a1',42)}
+    <div class="railItem">${icon('heart',29)}<span>12.4K</span></div>
+    <div class="railItem">${icon('comment',27)}<span>318</span></div>
+    <div class="railItem">${icon('bookmark',26)}<span>1,204</span></div>
+    <div class="railItem">${icon('share',27)}<span>Share</span></div>
+  </div>
+  <div class="postMeta">
+    <div class="postUser">${av(1,'a1',32)}<span>@seaside.studio</span></div>
+    <div class="postText">Golden hour at the beach <b>#lagos #sunset</b></div>
+    <div class="soundRow">${icon('sound',14)}<span>Original sound · seaside.studio</span></div>
+  </div>
+  <div class="sheet" style="padding-bottom:26px">
+    <div class="handle"></div>
+    <div class="sheetTitleRow"><h3>Save to playlist</h3><div class="icbtn dim">${icon('close',17)}</div></div>
+    <div class="sub">Keep this video in a list you can play later.</div>
+    <div class="divider"></div>
+    <div class="plRow"><div class="th">${art('beach')}</div><div class="plInfo"><b>Summer in Lagos</b><span>3 videos · Private</span></div><div class="check on">${icon('check',15,2.6)}</div></div>
+    <div class="plRow"><div class="th">${art('food')}</div><div class="plInfo"><b>Food spots</b><span>8 videos · Public</span></div><div class="check"></div></div>
+    <div class="plRow"><div class="th">${art('city')}</div><div class="plInfo"><b>Beach days</b><span>5 videos · Private</span></div><div class="check"></div></div>
+    <div class="createRow"><span class="plus">${icon('plus',17,2.3)}</span>Create new playlist</div>
+    <div class="primary">Save</div>
+  </div>
+  ${home}
+</div>`;
+
+/* 2. LINK A VIDEO */
+const linkRow = (n, artName, title, handle, views, dur, on) => `<div class="linkRow ${on?'on':''}">
+  <div class="th">${art(artName)}<span class="dur">${dur}</span></div>
+  <div class="linkInfo"><b>${title}</b><div class="handle">${handle}</div><div class="meta">${icon('video',12,1.8)} ${views} views</div></div>
+  <div class="radio ${on?'on':''}">${on?icon('check',14,2.8):''}</div>
+</div>`;
+const linkVideo = `<div class="phone" id="s-link" data-name="internal video link">
+  <div class="screen">${status}${home}</div>
+  <div class="top"><div class="icbtn">${icon('back',25)}</div><div class="title">Link a video</div><div class="txtbtn muted">Link</div></div>
+  <div class="search">${icon('search',17)}<span>Search your videos and Esogram</span></div>
+  <div class="tabs"><span class="on">Your videos</span><span>Liked</span><span>Suggested</span><span>Recent</span></div>
+  <div class="linkList">
+    ${linkRow(1,'beach','Golden hour at the beach','@seaside.studio','12.4K','0:14',true)}
+    ${linkRow(2,'food','Best jollof rice in Lekki','@amara.eats','48.2K','0:22',false)}
+    ${linkRow(3,'city','Lagos at night','@tolu.films','21.9K','0:18',false)}
+    ${linkRow(4,'userScene','3 poses for sunset photos','@seaside.studio','8.7K','0:11',false)}
+  </div>
+  <div class="linkFooter">
+    <div class="selChip">${icon('check',13,2.8)} 1 video selected</div>
+    <div class="note">The linked video opens when someone taps the link in your post.</div>
+    <div class="primary">Link selected video</div>
+  </div>
+</div>`;
+
+/* 3. SCHEDULE */
+const dayCells = (() => {
+  let out = [];
+  // December 2026 starts on Tuesday. Week starts on Monday.
+  out.push('<div class="day out">30</div>');
+  for (let d=1; d<=31; d++) {
+    let cls = 'day';
+    if (d === 29) cls += ' sel';
+    else if (d === 24) cls += ' today';
+    let dot = [18, 24, 29].includes(d) ? '<span class="dot"></span>' : '';
+    out.push(`<div class="${cls}">${d}${dot}</div>`);
+  }
+  out.push('<div class="day out">1</div><div class="day out">2</div><div class="day out">3</div>');
+  return out.join('');
+})();
+const schedule = `<div class="phone" id="s-schedule" data-name="schedule posts">
+  <div class="screen">${status}${home}</div>
+  <div class="top"><div class="icbtn">${icon('back',25)}</div><div class="title">Schedule post</div><div class="txtbtn pink">Save</div></div>
+  <div class="content">
+    <div class="previewCard"><div class="th">${art('beach')}</div><div><b>Golden hour at the beach</b><span>Reel · 0:14 · @seaside.studio</span></div></div>
+    <div class="seg"><div>${icon('clock',16)} Post now</div><div class="on">${icon('calendar',16)} Schedule</div></div>
+    <div class="calCard">
+      <div class="calHead"><b>December 2026</b><div class="navs"><div class="nav">${icon('arrowL',16)}</div><div class="nav">${icon('arrowR',16)}</div></div></div>
+      <div class="wd"><span>MON</span><span>TUE</span><span>WED</span><span>THU</span><span>FRI</span><span>SAT</span><span>SUN</span></div>
+      <div class="days">${dayCells}</div>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin:13px 3px 0">
+      <b style="font-size:13px">Post time</b><span style="font-size:11px;color:#8e8e98">Lagos · GMT+1</span>
+    </div>
+    <div class="timeRow"><div class="timeChip">09:00</div><div class="timeChip on">10:00</div><div class="timeChip">12:00</div><div class="timeChip">18:00</div></div>
+    <div class="infoLine">${icon('info',15,1.8)}<span>Esogram will publish this post on Tuesday, 29 December at 10:00 AM. You can change or cancel it before then.</span></div>
+    <div class="infoLine" style="color:#6f6f78">${icon('clock',15,1.8)}<span>Your audience is most active between 9:00 AM and 11:00 AM.</span></div>
+  </div>
+  <div class="bottomBar"><div class="hint">The post stays private until it goes live.</div><div class="primary">${icon('calendar',18)} Schedule post</div></div>
+</div>`;
+
+/* 4. CONTENT CALENDAR */
+const monthDays = (() => {
+  let out = ['<div class="mday out"><span>30</span></div>'];
+  const events = {
+    17: ['city','10:00','sched'], 22: ['food','18:30','sched'], 24: ['beach','09:00','sched'],
+    29: ['beach','10:00','sched'], 31: ['userScene','18:30','sched']
+  };
+  for (let d=1; d<=31; d++) {
+    let ev = events[d] ? `<div class="ev ${events[d][2]==='draft'?'draft':''}">${art(events[d][0])}<em>${events[d][1]}</em></div>` : '';
+    out.push(`<div class="mday ${d===29?'today':''}"><span>${d}</span>${ev}</div>`);
+  }
+  out.push('<div class="mday out"><span>1</span></div><div class="mday out"><span>2</span></div><div class="mday out"><span>3</span></div>');
+  return out.join('');
+})();
+const upCard = (mon, day, wd, artName, title, meta, statusText, cls) => `<div class="upCard">
+  <div class="dateBlock"><small>${mon}</small><b>${day}</b><span>${wd}</span></div>
+  <div class="th">${art(artName)}</div>
+  <div class="upInfo"><b>${title}</b><div class="metaRow"><span class="statusPill ${cls}">${statusText}</span><span>${meta}</span></div></div>
+  <div class="dots">${icon('more',20)}</div>
+</div>`;
+const calendar = `<div class="phone" id="s-calendar" data-name="content calendar">
+  <div class="screen">${status}${home}</div>
+  <div class="top"><div class="icbtn">${icon('back',25)}</div><div class="title">Content calendar</div><div class="icbtn">${icon('plus',24)}</div></div>
+  <div class="calTop">
+    <div class="monthBar"><b>December 2026</b><div class="navs" style="display:flex;gap:6px"><div class="icbtn dim" style="width:32px;height:32px">${icon('arrowL',15)}</div><div class="icbtn dim" style="width:32px;height:32px">${icon('arrowR',15)}</div></div></div>
+    <div class="legend" style="margin-bottom:8px"><span><i style="background:#FE2C55"></i>Scheduled</span><span><i style="background:#777780"></i>Draft</span><span style="margin-left:auto">5 posts this month</span></div>
+    <div class="monthGrid">
+      <div class="wd"><span>MON</span><span>TUE</span><span>WED</span><span>THU</span><span>FRI</span><span>SAT</span><span>SUN</span></div>
+      <div class="days" style="row-gap:3px">${monthDays}</div>
+    </div>
+    <div class="upHead"><b>Upcoming</b><span>Next 7 days</span></div>
+    <div class="upList">
+      ${upCard('DEC',29,'TUE','beach','Golden hour at the beach','10:00 AM · Reel','Scheduled','sched')}
+      ${upCard('DEC',31,'THU','userScene','New year countdown','6:30 PM · Story','Scheduled','sched')}
+      ${upCard('JAN',2,'SAT','food','Best food spots in Lekki','9:00 AM · Post','Draft','draft')}
+    </div>
+  </div>
+  <div class="bottomBar" style="bottom:27px"><div class="primary">${icon('plus',18,2.2)} Schedule a post</div></div>
+</div>`;
+
+/* 5. TAG PEOPLE */
+const personRow = (n, cls, name, handle, tagged) => `<div class="personRow">${av(n,cls,38)}<div class="pInfo"><b>${name}</b><span>${handle}</span></div><div class="tagBtn ${tagged?'on':''}">${tagged?'✓ Tagged':'Tag'}</div></div>`;
+const tagPeople = `<div class="phone" id="s-tag" data-name="tag people">
+  <div class="screen">${status}${home}</div>
+  <div class="top"><div class="icbtn">${icon('close',23)}</div><div class="title">Tag people</div><div class="txtbtn pink">Done</div></div>
+  <div class="tagPhoto">
+    ${art('beach')}
+    <div class="faceTag" style="left:76px;top:182px"><span class="pin"></span><span class="label">Amara <span>@amara.o</span></span></div>
+    <div class="faceTag" style="left:216px;top:296px"><span class="pin"></span><span class="label">Tolu <span>@tolu.films</span></span></div>
+  </div>
+  <div class="tagBody">
+    <div class="tagHint">Tap a face in the photo to tag someone, or pick from the list.</div>
+    <div class="tagSearch">${icon('search',16)}<span>Search people</span></div>
+    ${personRow(1,'a1','Amara Okoye','@amara.o',true)}
+    ${personRow(2,'a2','Tolu Bello','@tolu.films',true)}
+    ${personRow(3,'a3','Ada Nwosu','@ada.eats',false)}
+    ${personRow(4,'a4','Kunle Sanni','@kunle.creates',false)}
+  </div>
+  <div class="bottomBar" style="bottom:29px"><div class="primary">Done · 2 people</div></div>
+</div>`;
+
+/* 6. DUET / STITCH */
+const duet = `<div class="phone" id="s-duet" data-name="duet and stitch">
+  <div class="screen">${status}${home}</div>
+  <div class="duetTop">
+    <div class="icbtn" style="background:rgba(0,0,0,.35)">${icon('close',24)}</div>
+    <div class="soundPill">${icon('sound',16)}<span>Original sound · @seaside.studio</span></div>
+    <div class="icbtn" style="background:rgba(0,0,0,.35)">${icon('flip',23)}</div>
+  </div>
+  <div class="duetPreview">
+    <div class="duetHalf">${art('beach')}<div class="duetLabel">ORIGINAL</div></div>
+    <div class="duetHalf">${art('userScene','you')}<div class="duetLabel pink">YOU</div>
+      <div class="source">${av(1,'a1',26)}<div><b>Duet with @seaside.studio</b><span>Both videos play together</span></div></div>
+    </div>
+  </div>
+  <div class="modes"><div class="mode">Video</div><div class="mode on">Duet</div><div class="mode">Stitch</div><div class="mode">Live</div></div>
+  <div class="duetHint">You and @seaside.studio play side by side. The result posts as one video.</div>
+  <div class="swapRow"><b class="on">Duet · side by side</b><b>Stitch · record after the clip</b></div>
+  <div class="duetDock">
+    <div class="dockSide">${icon('gallery',23)}</div>
+    <div class="record"><i></i></div>
+    <div class="dockSide">${icon('effect',23)}</div>
+    <div class="label">Tap to record your part</div>
+  </div>
+</div>`;
+
+/* 7. EXTERNAL EDITOR HANDOFF */
+const appTile = (cls, label, glyph, on) => `<div class="appTile ${on?'on':''}"><div class="appIcon ${cls}">${glyph}</div><span>${label}</span></div>`;
+const external = `<div class="phone" id="s-export" data-name="external editor handoff">
+  <div class="editorGhost">${art('beach')}</div>
+  <div class="scrim" style="background:rgba(0,0,0,.58)"></div>
+  ${status}
+  <div class="ghostTop">
+    <div class="icbtn" style="background:rgba(0,0,0,.35)">${icon('close',24)}</div>
+    <div class="savedBadge">${icon('check',13,2.6)} Draft saved</div>
+    <div class="icbtn" style="background:rgba(0,0,0,.35)">${icon('more',22)}</div>
+  </div>
+  <div class="sheet exportSheet">
+    <div class="handle"></div>
+    <div class="sheetHead"><h3>Open in another app</h3><div class="icbtn dim">${icon('close',17)}</div></div>
+    <div class="sub" style="margin-bottom:0">Export this video, edit it in an app you already use, then import it back to Esogram.</div>
+    <div class="steps">
+      <div class="step on"><i>1</i>Export</div><div class="stepLine"></div>
+      <div class="step"><i>2</i>Edit</div><div class="stepLine"></div>
+      <div class="step"><i>3</i>Import</div>
+    </div>
+    <div class="quality">
+      <div><small>QUALITY</small><b>1080p</b></div>
+      <div><small>FORMAT</small><b>MP4</b></div>
+      <div><small>EST. SIZE</small><b>24 MB</b></div>
+    </div>
+    <div class="appSection"><b>Choose an app</b><span>Installed on this phone</span></div>
+    <div class="appRow">
+      ${appTile('capcut','CapCut','C',true)}
+      ${appTile('inshot','InShot','I',false)}
+      ${appTile('vn','VN','VN',false)}
+      ${appTile('more','More','•••',false)}
+    </div>
+    <div class="importNote">${icon('info',16,1.8)}<span>Your current edits stay safe in Esogram. Import the new video to replace this draft. You can also edit a copy.</span></div>
+    <div class="primary">${icon('export',18)} Export and open CapCut</div>
+    <div class="secondary">${icon('import',18)} Import edited video</div>
+  </div>
+  ${home}
+</div>`;
+
+const items = [
+  ['playlists','Playlists','Save posts to playlists. Keep each list private or public. Open a playlist from your profile.',playlist],
+  ['link','Internal video link','Link one Esogram video inside a post. Other people tap the link to open that video.',linkVideo],
+  ['schedule','Schedule posts','Pick a date and time for a normal post in the TikTok-style editor.',schedule],
+  ['calendar','Content calendar','See scheduled posts and drafts in one month view. Open or change any item from here.',calendar],
+  ['tag','Tag people','Tag people in a photo or video. Others can tap a tag to open a profile.',tagPeople],
+  ['duet','Duet and Stitch','Duet records next to another video. Stitch records after its clip. Both post as one video.',duet],
+  ['export','External editor handoff','Send a draft to CapCut or another installed app. Then import the edited video back.',external],
+];
+document.getElementById('grid').innerHTML = items.map(([id,label,cap,html], i) => `<div class="cell">
+  <div class="cellLabel"><span class="num">${i+1}</span>${label}<span class="tag">NOT BUILT</span></div>
+  ${html}
+  <div class="caption">${cap}</div>
+</div>`).join('');
+</script>
+</body>
+</html>

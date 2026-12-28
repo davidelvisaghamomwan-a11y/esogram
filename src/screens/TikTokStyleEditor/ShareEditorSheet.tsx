@@ -8,11 +8,12 @@ import type { ThreadRow } from '@/lib/dmApi';
 import { EditorWhiteSheet } from './editorSheets';
 
 export function ShareEditorSheet({ close, searching, toggleSearch, query, setQuery, recipients, avatar, busy,
-  sent, clean, status, download, post, story, send }: {
+  sent, clean, status, download, post, story, send, external, canExternal }: {
   close: () => void; searching: boolean; toggleSearch: () => void; query: string; setQuery: (value: string) => void;
   recipients: ThreadRow[]; avatar?: string; busy: boolean; sent: ReadonlySet<string>; clean: boolean;
   status?: string;
   download: () => void; post: () => void; story: () => void; send: (id: string) => void;
+  external?: () => void; canExternal?: boolean;
 }) {
   const watermarkedLabel = 'Download posts with watermark';
   const postLabel = clean ? 'Download without watermark' : 'Post to download without watermark';
@@ -32,6 +33,10 @@ export function ShareEditorSheet({ close, searching, toggleSearch, query, setQue
           <Ionicons name="download-outline" size={22} color={chrome.actionText} />
           <Text style={styles.label}>{watermarkedLabel}</Text>
         </Pressable>
+        {canExternal && external ? <Pressable accessibilityRole="button" disabled={busy} style={styles.action} accessibilityLabel="Open in another app" onPress={external}>
+          <Ionicons name="open-outline" size={22} color={chrome.actionText} />
+          <Text style={styles.label}>Open in another app</Text>
+        </Pressable> : null}
       </View>
       <View style={styles.card}>
         <Pressable accessibilityRole="button" disabled={busy} style={styles.action} accessibilityLabel={postLabel} onPress={post}>

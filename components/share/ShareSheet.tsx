@@ -42,6 +42,9 @@ type Props = {
   onCopyLink?: () => void;
   onAddToStory?: () => void;
   onWhatsApp?: () => void;
+  onSaveToPlaylist?: () => void;
+  onDuet?: () => void;
+  onStitch?: () => void;
   /** The system share sheet, behind the "More" button. */
   onShare?: () => void;
 };
@@ -54,6 +57,9 @@ export function ShareSheet({
   onCopyLink,
   onAddToStory,
   onWhatsApp,
+  onSaveToPlaylist,
+  onDuet,
+  onStitch,
   onShare,
 }: Props) {
   const theme = useTheme();
@@ -213,7 +219,32 @@ export function ShareSheet({
             <Text style={[styles.notice, { color: theme.textMuted }]}>{notice}</Text>
           ) : null}
 
-          <View style={[styles.actions, { borderTopColor: theme.border }]}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={[styles.actionsBar, { borderTopColor: theme.border }]}
+            contentContainerStyle={styles.actions}>
+            {onSaveToPlaylist ? (
+              <QuickAction
+                label="Save to playlist"
+                icon="bookmark-outline"
+                onPress={onSaveToPlaylist}
+              />
+            ) : null}
+            {onDuet ? (
+              <QuickAction
+                label="Duet"
+                icon="people-outline"
+                onPress={onDuet}
+              />
+            ) : null}
+            {onStitch ? (
+              <QuickAction
+                label="Stitch"
+                icon="git-merge-outline"
+                onPress={onStitch}
+              />
+            ) : null}
             {onCopyLink ? (
               <QuickAction
                 label="Copy Link"
@@ -242,7 +273,7 @@ export function ShareSheet({
                 onPress={onShare}
               />
             ) : null}
-          </View>
+          </ScrollView>
         </View>
       </View>
     </Modal>
@@ -350,13 +381,15 @@ const styles = StyleSheet.create({
   sendText: { fontSize: 14, fontWeight: '700' },
   empty: { fontSize: 14, textAlign: 'center', paddingTop: 24 },
   notice: { fontSize: 12, textAlign: 'center', paddingBottom: 4 },
+  actionsBar: {
+    flexGrow: 0,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
   actions: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 8,
-    paddingHorizontal: 10,
+    gap: 18,
+    paddingHorizontal: 14,
     paddingTop: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
   },
   action: { flex: 1, alignItems: 'center', gap: 6 },
   actionCircle: {

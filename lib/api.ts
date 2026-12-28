@@ -1432,6 +1432,67 @@ export async function fetchSearchSuggestions(): Promise<SearchSuggestions> {
   };
 }
 
+/** A video that can be linked inside another Esogram post. */
+export type LinkableVideo = {
+  id: string;
+  title: string;
+  username: string;
+  thumbUrl: string;
+  /** Seconds. Zero when the server did not measure it. */
+  duration: number;
+  views: number;
+};
+
+function mediaSourceUri(source: import('./feed').MediaSource | undefined): string {
+  if (!source) return '';
+  if (typeof source === 'string') return source;
+  if (typeof source === 'number') return '';
+  return source.uri ?? '';
+}
+
+/**
+ * Videos for the internal link picker. An empty query lists the user's own
+ * reels; a query searches all public Esogram posts and keeps only videos.
+ */
+export async function fetchLinkableVideos(input: { query?: string; username?: string }): Promise<LinkableVideo[]> {
+  if (!isApiConfigured) return [];
+  const query = input.query?.trim() ?? '';
+  const tiles: { id: string; thumbUrl: string; duration: number | null }[] = [];
+  if (query) {
+    const results = await searchAll(query);
+    for (const tile of results.posts) {
+      if (tile.mediaType !== 'video') continue;
+      tiles.push({ id: tile.id, thumbUrl: mediaSourceUri(tile.image), duration: null });
+    }
+  } else if (input.username) {
+    const page = await fetchProfileGridPage(input.username, null, 30, 'reels');
+    for (const item of page.items) {
+      if (item.type === 'video') tiles.push({ id: item.id, thumbUrl: item.thumbUrl, duration: item.duration });
+    }
+  } else return [];
+  const rows = await Promise.all(tiles.slice(0, 15).map(async (tile): Promise<LinkableVideo | null> => {
+    try {
+      const post = await fetchPostById(tile.id);
+      if (!post) return null;
+      const video = post.media.find((item) => item.type === 'video');
+      if (!video) return null;
+      const title = (post.title || post.caption || '')
+        .split('\n').map((line) => line.trim()).find(Boolean) || 'Esogram video';
+      return {
+        id: post.id,
+        title: title.slice(0, 80),
+        username: post.author.username,
+        thumbUrl: tile.thumbUrl || mediaSourceUri(video.thumbnail) || mediaSourceUri(video.url),
+        duration: video.duration ?? (tile.duration ? tile.duration / 1000 : 0),
+        views: post.views ?? 0,
+      };
+    } catch {
+      return null;
+    }
+  }));
+  return rows.filter((row): row is LinkableVideo => Boolean(row));
+}
+
 /* -------------------------------------------------------------------------- */
 /* Follow                                                                     */
 /* -------------------------------------------------------------------------- */
@@ -1535,6 +1596,8 @@ export type NewPostInput = {
    */
   title?: string;
   linkUrl?: string | null;
+  /** An Esogram video to link inside this post. */
+  linkedPostId?: string | null;
   carousel?: Array<{
     imageKey: string;
     mediaType: 'image' | 'video';
@@ -1598,6 +1661,8 @@ export type NewPostInput = {
   editorData?: Record<string, unknown> | null;
   /** Stable for every retry of the same editor draft. */
   publishKey?: string;
+  /** ISO time in the future. The post stays hidden until this time. */
+  scheduledAt?: string | null;
 };
 
 /** Who may see a post. Legacy values stay accepted for older rows. */
@@ -1623,6 +1688,9 @@ export async function createPost(
   mocked: boolean;
   /** `sensitive` means the post is live, behind a tap-to-view cover. */
   moderation?: { id: string | null; status: 'review' | 'blocked' | 'sensitive'; category: string; score: number };
+  /** True when the Worker saved the post for a later publish time. */
+  scheduled?: boolean;
+  scheduledPost?: { id: string; scheduled_at: string; caption?: string; media_type?: string; post_kind?: string } | null;
 }> {
   if (!isApiConfigured) {
     return {
@@ -1642,6 +1710,7 @@ export async function createPost(
         caption: input.caption,
         title: input.title,
         linkUrl: input.linkUrl,
+        linkedPostId: input.linkedPostId ?? null,
         tags: input.tags,
         createdAt: new Date().toISOString(),
         likes: 0,
@@ -1663,6 +1732,8 @@ export async function createPost(
   const result = await apiRequest<
     (PostRow | { post?: PostRow | null }) & {
       moderation?: { id: string | null; status: 'review' | 'blocked' | 'sensitive'; category: string; score: number };
+      scheduled?: boolean;
+      scheduled_post?: { id: string; scheduled_at: string; caption?: string; media_type?: string; post_kind?: string } | null;
     }
   >('/api/posts', {
     method: 'POST',
@@ -1677,6 +1748,7 @@ export async function createPost(
       caption: input.caption,
       title: input.title,
       link_url: input.linkUrl,
+      linked_post_id: input.linkedPostId ?? null,
       tags: input.tags,
       tagged_users: input.taggedUsers ?? [],
       location_id: input.locationId ?? null,
@@ -1695,6 +1767,7 @@ export async function createPost(
       post_kind: input.postKind === 'reel' ? 'reel' : 'post',
       editor_data: input.editorData ?? null,
       publish_key: input.publishKey,
+      scheduled_at: input.scheduledAt ?? null,
       // Extra slides of a carousel post, in the order they were picked.
       media: (input.carousel ?? []).map((slide) => ({
         image_key: slide.imageKey,
@@ -1708,9 +1781,11 @@ export async function createPost(
   return {
     post: null,
     /** The row the Worker stored, so the caller can show it at once. */
-    row: 'id' in result ? result : (result.post ?? null),
+    row: result.scheduled ? null : ('id' in result ? result : (result.post ?? null)),
     mocked: false,
     moderation: result.moderation,
+    scheduled: result.scheduled === true,
+    scheduledPost: result.scheduled_post ?? null,
   };
 }
 

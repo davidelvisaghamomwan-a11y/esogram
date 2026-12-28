@@ -19,6 +19,7 @@ async function publishVideoReelInner(input: {
   caption: string;
   title?: string;
   linkUrl?: string | null;
+  linkedPostId?: string | null;
   highQualityUpload?: boolean;
   music: CreateMusic | null;
   videoVolume?: number;
@@ -59,6 +60,8 @@ async function publishVideoReelInner(input: {
   /** Unified editor draft snapshot (media, timeline, audio, captions, overlays, effects, privacy). */
   editorDraft?: Record<string, unknown> | null;
   publishKey?: string;
+  /** ISO time in the future to schedule the reel instead of publishing now. */
+  scheduledAt?: string | null;
   /** A recorded voiceover: its file, level and length. Mixed over the video's sound. */
   voiceover?: { uri: string; volume: number; durationMs: number; startMs?: number; sourceStartMs?: number } | null;
   soundCues?: TimelineSoundCue[];
@@ -222,6 +225,7 @@ async function publishVideoReelInner(input: {
     caption: input.caption,
     title: input.title,
     linkUrl: input.linkUrl,
+    linkedPostId: input.linkedPostId ?? null,
     locationId: input.locationId,
     taggedUsers: input.taggedUsers,
     audience: input.audience,
@@ -241,6 +245,7 @@ async function publishVideoReelInner(input: {
         }
       : input.editorData ?? null,
     publishKey: input.publishKey,
+    scheduledAt: input.scheduledAt ?? null,
     // The uploaded file already has both gains applied. Keep the track credit,
     // but tell feed and Reels players not to stream its soundtrack a second time.
     videoVolume: input.music || input.voiceover || effectsBaked ? 1 : input.videoVolume ?? 1,

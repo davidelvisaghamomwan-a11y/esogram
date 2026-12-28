@@ -8,6 +8,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
@@ -95,6 +96,13 @@ object VideoExporter {
       speedCurves[index]?.outputDurationMs ?: ((segments[index].endMs - segments[index].startMs) / (segments[index].playbackSpeed ?: speed))
     }
     val videoLayers = options.videoLayers.orEmpty()
+    val baseLayer = options.baseLayer
+    if (baseLayer != null && (options.width <= 0 || options.height <= 0 ||
+        listOf(baseLayer.width, baseLayer.height, baseLayer.x, baseLayer.y, baseLayer.scale, baseLayer.rotation).any { !it.isFinite() } ||
+        baseLayer.width <= 0 || baseLayer.height <= 0 || baseLayer.x !in 0.0..1.0 || baseLayer.y !in 0.0..1.0 || baseLayer.scale !in 0.25..4.0)) {
+      promise.reject("ERR_VIDEO_EXPORT", "Invalid base video placement.", null)
+      return
+    }
     if (videoLayers.size > 3 || (videoLayers.isNotEmpty() && (options.width <= 0 || options.height <= 0)) || videoLayers.any { layer ->
         Uri.parse(layer.uri).scheme !in listOf("file", "content") ||
           listOf(layer.sourceStartMs, layer.startMs, layer.endMs, layer.width, layer.height,
@@ -286,6 +294,15 @@ object VideoExporter {
         override fun getOutputSize(inputSizes: List<Size>): Size = Size(options.width, options.height)
 
         override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
+          if (baseLayer != null && inputId >= frontToBack.size) {
+            val size = (options.width * 0.4 * baseLayer.scale / baseLayer.width).toFloat()
+            return StaticOverlaySettings.Builder()
+              .setAlphaScale(1f)
+              .setBackgroundFrameAnchor((baseLayer.x * 2 - 1).toFloat(), (1 - baseLayer.y * 2).toFloat())
+              .setScale(size, size)
+              .setRotationDegrees((-baseLayer.rotation * 180 / Math.PI).toFloat())
+              .build()
+          }
           val layer = frontToBack.getOrNull(inputId) ?: return StaticOverlaySettings.Builder().build()
           val visible = presentationTimeUs >= layer.startMs * 1000 && presentationTimeUs < layer.endMs * 1000
           val size = (options.width * 0.4 * layer.scale / layer.width).toFloat()
@@ -373,6 +390,7 @@ object VideoExporter {
             ) {
               bitmapCache.values.forEach { it.recycle() }
               outputFile.delete()
+              Log.e("VideoExporter", "Export failed (${exportException.errorCodeName})", exportException)
               val message = exportException.message ?: "Video export failed"
               promise.reject("ERR_VIDEO_EXPORT", "$message (${exportException.errorCodeName})", exportException)
             }

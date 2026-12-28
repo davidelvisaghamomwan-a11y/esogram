@@ -93,6 +93,8 @@ class VideoExportOptions : Record {
   @Field var segments: List<VideoSegmentOption>? = null
   @Field var overlays: List<VideoOverlayOption>? = null
   @Field var videoLayers: List<VideoLayerOption>? = null
+  /** Optional placement for the base sequence inside the output frame (for side-by-side layouts). */
+  @Field var baseLayer: VideoLayerOption? = null
   @Field var speed: Double = 1.0
   @Field var width: Int = 0
   @Field var height: Int = 0

@@ -151,6 +151,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS profile_counter_backfill (id INTEGER PRIMARY KEY CHECK (id = 1), completed_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS follows (follower_id TEXT NOT NULL, following_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (follower_id, following_id))`,
   `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, poster_key TEXT, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, audio_track_id TEXT, audio_title TEXT, audio_artist TEXT, audio_artwork_url TEXT, video_volume REAL NOT NULL DEFAULT 1, music_volume REAL NOT NULL DEFAULT 1, created_at TEXT NOT NULL, deleted_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL, description TEXT, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_playlists_user ON playlists (user_id, updated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS playlist_items (playlist_id TEXT NOT NULL, post_id TEXT NOT NULL, user_id TEXT NOT NULL, added_at TEXT NOT NULL, PRIMARY KEY (playlist_id, post_id))`,
+  `CREATE INDEX IF NOT EXISTS idx_playlist_items_playlist ON playlist_items (playlist_id, added_at DESC)`,
   `CREATE TABLE IF NOT EXISTS audios (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL, artwork_url TEXT, is_original INTEGER NOT NULL DEFAULT 0, source_post_id TEXT, source_key TEXT, duration REAL, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_audios_owner ON audios (owner_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS audio_saves (audio_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (audio_id, user_id))`,
@@ -433,6 +437,8 @@ async function initializeSchema(env) {
   await addColumn('ALTER TABLE posts ADD COLUMN allow_comments INTEGER NOT NULL DEFAULT 1');
   await addColumn('ALTER TABLE posts ADD COLUMN title TEXT');
   await addColumn('ALTER TABLE posts ADD COLUMN link_url TEXT');
+  // One internal Esogram video linked inside the post; tap opens that video.
+  await addColumn('ALTER TABLE posts ADD COLUMN linked_post_id TEXT');
   await addColumn('ALTER TABLE posts ADD COLUMN allow_reuse INTEGER NOT NULL DEFAULT 0');
   await addColumn("ALTER TABLE posts ADD COLUMN content_disclosure TEXT NOT NULL DEFAULT 'none'");
   await addColumn('ALTER TABLE posts ADD COLUMN ai_generated INTEGER NOT NULL DEFAULT 0');
@@ -549,9 +555,13 @@ async function initializeSchema(env) {
     'ALTER TABLE posts ADD COLUMN frame_rate REAL',
     'ALTER TABLE posts ADD COLUMN compression_format TEXT',
     'ALTER TABLE posts ADD COLUMN quality TEXT',
+    'ALTER TABLE posts ADD COLUMN scheduled_at TEXT',
+    "ALTER TABLE posts ADD COLUMN schedule_status TEXT NOT NULL DEFAULT 'published'",
+    'ALTER TABLE posts ADD COLUMN scheduled_moderation_status TEXT',
   ]) {
     await addColumn(sql);
   }
+  await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_posts_schedule_due ON posts (schedule_status, scheduled_at)').run().catch(() => {});
   // Full story canvas: media type, filters, music, stickers, text and audience.
   for (const sql of [
     "ALTER TABLE stories ADD COLUMN media_type TEXT NOT NULL DEFAULT 'IMAGE'",
@@ -1615,7 +1625,7 @@ const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, 
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
-         p.caption, p.title, p.link_url, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.allow_comments, p.allow_reuse, p.content_disclosure, p.ai_generated, p.subscriber_preview_seconds, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, (SELECT a.source_key FROM audios a WHERE a.id = p.audio_track_id AND a.is_original = 1) AS audio_source_key, p.audio_start_at, p.audio_duration, p.video_volume, p.music_volume, p.music_muted, p.editor_data, p.created_at,
+         p.caption, p.title, p.link_url, p.linked_post_id, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.allow_comments, p.allow_reuse, p.content_disclosure, p.ai_generated, p.subscriber_preview_seconds, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, (SELECT a.source_key FROM audios a WHERE a.id = p.audio_track_id AND a.is_original = 1) AS audio_source_key, p.audio_start_at, p.audio_duration, p.video_volume, p.music_volume, p.music_muted, p.editor_data, p.created_at,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          (SELECT COUNT(*) FROM post_views v WHERE v.post_id = p.id) AS view_count,
@@ -1645,6 +1655,7 @@ const POST_AUDIENCE_VISIBILITY = `(
 const VISIBLE_POSTS = `
     FROM posts p JOIN users u ON u.id = p.user_id
    WHERE p.deleted_at IS NULL
+     AND COALESCE(p.schedule_status, 'published') != 'scheduled'
      AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')
      AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
        OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
@@ -2441,6 +2452,7 @@ async function mapPosts(request, env, rows, viewerId) {
     caption: row.caption ?? '',
     title: row.title ?? null,
     link_url: row.link_url ?? null,
+    linked_post_id: row.linked_post_id ?? null,
     location_id: row.location_id ?? null,
     location_name: row.location_name ?? null,
     tags: row.tags ?? '',
@@ -4869,13 +4881,16 @@ async function captionMentionTargets(env, author, caption, requireAuthorVisibili
 }
 
 async function replayEditorPublish(request, env, id, userId) {
-  const existing = await one(env, 'SELECT user_id,deleted_at,moderation_status FROM posts WHERE id=?', id);
+  const existing = await one(env, 'SELECT user_id,deleted_at,moderation_status,schedule_status,scheduled_at,caption,media_type,post_kind FROM posts WHERE id=?', id);
   if (!existing) return null;
-  if (existing.user_id !== userId || existing.deleted_at) {
+  if (existing.user_id !== userId || existing.deleted_at || existing.schedule_status === 'cancelled') {
     throw new HttpError(409, 'publish_conflict', 'This draft cannot be posted again. Start a new draft.');
   }
   if (existing.moderation_status === 'blocked') {
     return json({ post: null, moderation: { id: null, status: 'blocked', category: 'unknown', score: 0 } }, 202);
+  }
+  if (existing.schedule_status === 'scheduled') {
+    return json({ scheduled: true, scheduled_post: { id, scheduled_at: existing.scheduled_at, caption: existing.caption, media_type: existing.media_type, post_kind: existing.post_kind } }, 201);
   }
   return json(await postPayload(request, env, id, userId));
 }
@@ -5032,6 +5047,17 @@ async function createPost(request, env) {
       linkUrl = url.href;
     } catch { throw new HttpError(400, 'invalid_link', 'Enter a valid HTTP or HTTPS link'); }
   }
+  const rawLinkedPostId = body.linked_post_id == null ? '' : String(body.linked_post_id).trim();
+  if (rawLinkedPostId.length > 128) throw new HttpError(400, 'invalid_linked_post', 'Choose an available Esogram video');
+  const linkedPostId = rawLinkedPostId || null;
+  if (linkedPostId) {
+    const target = await one(
+      env,
+      `SELECT p.id ${VISIBLE_POSTS} AND p.id = ? AND p.media_type = 'video'`,
+      ...visiblePostParams(user.id), linkedPostId
+    );
+    if (!target) throw new HttpError(400, 'invalid_linked_post', 'Choose an available Esogram video');
+  }
   const requestedDisclosure = String(body.content_disclosure ?? body.contentDisclosure ?? 'none').toLowerCase();
   if (!['none', 'own_brand', 'third_party'].includes(requestedDisclosure)) throw new HttpError(400, 'invalid_content_disclosure', 'Choose a valid content disclosure');
   const aiGenerated = body.ai_generated === true || body.ai_generated === 1 || body.ai_generated === 'true' || body.ai_generated === '1'
@@ -5041,6 +5067,17 @@ async function createPost(request, env) {
   // Phase 2 editor data (drawing, filter, cover text, ...) is kept with the post.
   const editorDataJson = serializeEditorData(body.editor_data ?? body.editorData);
   const timestamp = now();
+  let scheduledAt = null;
+  if (body.scheduled_at != null && body.scheduled_at !== '') {
+    const scheduledTime = new Date(String(body.scheduled_at)).getTime();
+    if (!Number.isFinite(scheduledTime) || scheduledTime < Date.now() + 30_000 || scheduledTime > Date.now() + 75 * 24 * 60 * 60 * 1000) {
+      throw new HttpError(400, 'invalid_schedule', 'Choose a time from now up to 75 days ahead');
+    }
+    scheduledAt = new Date(scheduledTime).toISOString();
+  }
+  const scheduleStatus = scheduledAt ? 'scheduled' : 'published';
+  const storedModerationStatus = scheduledAt ? 'scheduled' : moderationStatus;
+  const scheduledModerationStatus = scheduledAt ? moderationStatus : null;
   // One audio row per new sound or catalogue track. A reused original sound
   // already has its row (or resolves from the creator's post), so the first
   // creator stays the owner.
@@ -5069,8 +5106,9 @@ async function createPost(request, env) {
                         upload_status, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url,
                         audio_start_at, audio_duration, video_volume, music_volume, music_muted,
                         created_at, moderation_status, location_id, audience, hide_from_feed, allow_downloads,
-                        allow_comments, allow_reuse, content_disclosure, ai_generated, subscriber_preview_seconds, editor_data, title, link_url)
-     VALUES (${new Array(47).fill('?').join(',')})`,
+                        allow_comments, allow_reuse, content_disclosure, ai_generated, subscriber_preview_seconds, editor_data, title, link_url, linked_post_id,
+                        scheduled_at, schedule_status, scheduled_moderation_status)
+     VALUES (${new Array(51).fill('?').join(',')})`,
   ).bind(
     id,
     user.id,
@@ -5106,7 +5144,7 @@ async function createPost(request, env) {
     musicVolume,
     musicMuted,
     timestamp,
-    moderationStatus,
+    storedModerationStatus,
     locationId || null,
     audience,
     hideFromFeed,
@@ -5118,7 +5156,11 @@ async function createPost(request, env) {
     subscriberPreviewSeconds,
     editorDataJson,
     title || null,
-    linkUrl
+    linkUrl,
+    linkedPostId,
+    scheduledAt,
+    scheduleStatus,
+    scheduledModerationStatus
   );
   const inserts = slides.map((slide, index) => env.DB.prepare(
     `INSERT INTO post_media (id, post_id, position, image_key, media_type, poster_key, thumb_key, preview_key, created_at)
@@ -5176,6 +5218,9 @@ async function createPost(request, env) {
   const moderationId = await saveAiModerationItem(env, { userId: user.id, contentType: 'post', contentId: id, mediaKey: imageKey, previewKey: posterKey || imageKey, mediaType, result: moderation });
   // A blocked post is not published. A sensitive one is published and covered.
   if (moderationStatus === 'blocked') return json({ post: null, moderation: { id: moderationId, status: moderationStatus, category: moderation.category, score: moderation.score } }, 202);
+  if (scheduledAt) {
+    return json({ scheduled: true, scheduled_post: { id, scheduled_at: scheduledAt, caption, media_type: mediaType, post_kind: postKind, created_at: timestamp } }, 201);
+  }
   // Understand the new reel with AI after the publish response is sent. Ranking
   // keeps working from metadata while this runs and after any provider failure.
   if (mediaType === 'video' && (env.OPENAI_API_KEY || env.AI)) {
@@ -16289,6 +16334,229 @@ async function requirePlatformAdmin(request, env) {
   return admin;
 }
 
+async function publishDueScheduledPosts(env) {
+  await run(
+    env,
+    `UPDATE posts
+        SET schedule_status = 'published',
+            moderation_status = COALESCE(scheduled_moderation_status, 'approved'),
+            created_at = scheduled_at
+      WHERE schedule_status = 'scheduled'
+        AND deleted_at IS NULL
+        AND scheduled_at IS NOT NULL
+        AND scheduled_at <= ?`,
+    now()
+  );
+}
+
+async function listScheduledPosts(request, env) {
+  const user = await requireUser(request, env);
+  await publishDueScheduledPosts(env);
+  const rows = await all(
+    env,
+    `SELECT id, caption, media_type, post_kind, image_key, poster_key, thumb_key, scheduled_at, created_at
+       FROM posts
+      WHERE user_id = ? AND schedule_status = 'scheduled' AND deleted_at IS NULL
+      ORDER BY scheduled_at ASC`,
+    user.id
+  );
+  return json({
+    items: rows.map((row) => ({
+      id: row.id,
+      caption: row.caption ?? '',
+      media_type: row.media_type,
+      post_kind: row.post_kind,
+      scheduled_at: row.scheduled_at,
+      created_at: row.created_at,
+      preview_url: mediaUrl(request, row.media_type === 'video' ? (row.poster_key || row.thumb_key || row.image_key) : (row.thumb_key || row.poster_key || row.image_key), env) ?? '',
+    })),
+  });
+}
+
+async function rescheduleScheduledPost(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const scheduledTime = new Date(String(body.scheduled_at ?? '')).getTime();
+  if (!Number.isFinite(scheduledTime) || scheduledTime < Date.now() + 30_000 || scheduledTime > Date.now() + 75 * 24 * 60 * 60 * 1000) {
+    throw new HttpError(400, 'invalid_schedule', 'Choose a time from now up to 75 days ahead');
+  }
+  const row = await one(env, 'SELECT id, user_id, schedule_status FROM posts WHERE id = ? AND deleted_at IS NULL', params.id);
+  if (!row || (row.schedule_status ?? 'published') !== 'scheduled') throw new HttpError(404, 'not_found', 'No such scheduled post');
+  if (row.user_id !== user.id) throw new HttpError(403, 'not_owner', 'Only the owner can change this scheduled post');
+  const scheduledAt = new Date(scheduledTime).toISOString();
+  await run(env, 'UPDATE posts SET scheduled_at = ? WHERE id = ? AND user_id = ?', scheduledAt, row.id, user.id);
+  return json({ id: row.id, scheduled_at: scheduledAt });
+}
+
+async function cancelScheduledPost(request, env, params) {
+  const user = await requireUser(request, env);
+  const row = await one(env, 'SELECT id, user_id, schedule_status FROM posts WHERE id = ? AND deleted_at IS NULL', params.id);
+  if (!row || (row.schedule_status ?? 'published') !== 'scheduled') throw new HttpError(404, 'not_found', 'No such scheduled post');
+  if (row.user_id !== user.id) throw new HttpError(403, 'not_owner', 'Only the owner can cancel this scheduled post');
+  await run(env, "UPDATE posts SET schedule_status = 'cancelled', deleted_at = ?, pinned_at = NULL WHERE id = ? AND user_id = ?", now(), row.id, user.id);
+  return json({ success: true, id: row.id });
+}
+
+function playlistSummary(row, itemCount, coverUrl, hasPost = false) {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description ?? '',
+    is_private: Number(row.is_private ?? 0) === 1,
+    item_count: Number(itemCount ?? 0),
+    cover_url: coverUrl,
+    has_post: hasPost,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+async function playlistCover(env, playlistId, viewerId) {
+  const item = await one(
+    env,
+    `SELECT p.image_key, p.poster_key, p.thumb_key, p.media_type
+       FROM playlist_items pi JOIN posts p ON p.id = pi.post_id JOIN users u ON u.id = p.user_id
+      WHERE pi.playlist_id = ? AND p.deleted_at IS NULL
+        AND COALESCE(p.schedule_status, 'published') != 'scheduled'
+        AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')
+        AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
+          OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
+        AND ${POST_AUDIENCE_VISIBILITY}
+      ORDER BY pi.added_at DESC LIMIT 1`,
+    playlistId, ...visiblePostParams(viewerId)
+  );
+  if (!item) return null;
+  return item.media_type === 'video'
+    ? (item.poster_key || item.thumb_key || item.image_key || null)
+    : (item.thumb_key || item.poster_key || item.image_key || null);
+}
+
+async function playlistItemCount(env, playlistId, viewerId) {
+  const row = await one(
+    env,
+    `SELECT COUNT(*) AS total
+       FROM playlist_items pi JOIN posts p ON p.id = pi.post_id JOIN users u ON u.id = p.user_id
+      WHERE pi.playlist_id = ? AND p.deleted_at IS NULL
+        AND COALESCE(p.schedule_status, 'published') != 'scheduled'
+        AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')
+        AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
+          OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
+        AND ${POST_AUDIENCE_VISIBILITY}`,
+    playlistId, ...visiblePostParams(viewerId)
+  );
+  return row?.total ?? 0;
+}
+
+async function listPlaylists(request, env) {
+  const user = await requireUser(request, env);
+  const postId = new URL(request.url).searchParams.get('post_id');
+  const rows = await all(env, 'SELECT * FROM playlists WHERE user_id = ? ORDER BY updated_at DESC, created_at DESC', user.id);
+  const playlists = [];
+  for (const row of rows) {
+    const count = await playlistItemCount(env, row.id, user.id);
+    const coverKey = await playlistCover(env, row.id, user.id);
+    const hasPost = postId
+      ? Boolean(await one(env, 'SELECT 1 AS hit FROM playlist_items WHERE playlist_id = ? AND post_id = ?', row.id, postId))
+      : false;
+    playlists.push(playlistSummary(row, count, mediaUrl(request, coverKey, env) ?? '', hasPost));
+  }
+  return json({ playlists });
+}
+
+async function createPlaylist(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const name = String(body.name ?? '').trim();
+  if (!name || name.length > 80) throw new HttpError(400, 'invalid_name', 'Use a playlist name from 1 to 80 characters');
+  const description = String(body.description ?? '').trim().slice(0, 300);
+  const isPrivate = body.is_private === true || body.is_private === 1 || body.is_private === '1' ? 1 : 0;
+  const id = crypto.randomUUID();
+  const timestamp = now();
+  await run(
+    env,
+    'INSERT INTO playlists (id, user_id, name, description, is_private, created_at, updated_at) VALUES (?,?,?,?,?,?,?)',
+    id, user.id, name, description, isPrivate, timestamp, timestamp
+  );
+  return json({ playlist: playlistSummary({ id, name, description, is_private: isPrivate, created_at: timestamp, updated_at: timestamp }, 0, '') }, 201);
+}
+
+async function updatePlaylist(request, env, params) {
+  const user = await requireUser(request, env);
+  const row = await one(env, 'SELECT * FROM playlists WHERE id = ?', params.id);
+  if (!row) throw new HttpError(404, 'not_found', 'No such playlist');
+  if (row.user_id !== user.id) throw new HttpError(403, 'not_owner', 'Only the owner can change this playlist');
+  const body = await request.json().catch(() => ({}));
+  const name = body.name === undefined ? row.name : String(body.name).trim();
+  if (!name || name.length > 80) throw new HttpError(400, 'invalid_name', 'Use a playlist name from 1 to 80 characters');
+  const description = body.description === undefined ? (row.description ?? '') : String(body.description).trim().slice(0, 300);
+  const isPrivate = body.is_private === undefined
+    ? Number(row.is_private ?? 0)
+    : (body.is_private === true || body.is_private === 1 || body.is_private === '1' ? 1 : 0);
+  const timestamp = now();
+  await run(
+    env,
+    'UPDATE playlists SET name = ?, description = ?, is_private = ?, updated_at = ? WHERE id = ? AND user_id = ?',
+    name, description, isPrivate, timestamp, row.id, user.id
+  );
+  const coverKey = await playlistCover(env, row.id, user.id);
+  const count = await playlistItemCount(env, row.id, user.id);
+  return json({ playlist: playlistSummary({ ...row, name, description, is_private: isPrivate, updated_at: timestamp }, count, mediaUrl(request, coverKey, env) ?? '') });
+}
+
+async function deletePlaylist(request, env, params) {
+  const user = await requireUser(request, env);
+  const row = await one(env, 'SELECT id, user_id FROM playlists WHERE id = ?', params.id);
+  if (!row) throw new HttpError(404, 'not_found', 'No such playlist');
+  if (row.user_id !== user.id) throw new HttpError(403, 'not_owner', 'Only the owner can delete this playlist');
+  await run(env, 'DELETE FROM playlist_items WHERE playlist_id = ?', row.id);
+  await run(env, 'DELETE FROM playlists WHERE id = ? AND user_id = ?', row.id, user.id);
+  return json({ success: true });
+}
+
+async function getPlaylist(request, env, params) {
+  const user = await requireUser(request, env);
+  const row = await one(env, 'SELECT * FROM playlists WHERE id = ?', params.id);
+  if (!row || (Number(row.is_private ?? 0) === 1 && row.user_id !== user.id)) throw new HttpError(404, 'not_found', 'No such playlist');
+  const itemIds = await all(env, 'SELECT post_id FROM playlist_items WHERE playlist_id = ? ORDER BY added_at DESC', row.id);
+  const rows = itemIds.length
+    ? await all(env, `${POST_SELECT} AND p.id IN (${itemIds.map(() => '?').join(',')})`, ...postSelectParams(user.id), ...itemIds.map((item) => item.post_id))
+    : [];
+  const mapped = await mapPosts(request, env, rows, user.id);
+  const order = new Map(itemIds.map((item, index) => [item.post_id, index]));
+  mapped.sort((left, right) => (order.get(left.id) ?? 0) - (order.get(right.id) ?? 0));
+  const coverKey = await playlistCover(env, row.id, user.id);
+  const count = await playlistItemCount(env, row.id, user.id);
+  return json({
+    playlist: playlistSummary(row, count, mediaUrl(request, coverKey, env) ?? ''),
+    items: mapped,
+  });
+}
+
+async function addPlaylistItem(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const postId = String(body.post_id ?? '').trim();
+  const playlist = await one(env, 'SELECT id, user_id FROM playlists WHERE id = ?', params.id);
+  if (!playlist) throw new HttpError(404, 'not_found', 'No such playlist');
+  if (playlist.user_id !== user.id) throw new HttpError(403, 'not_owner', 'Only the owner can change this playlist');
+  const visible = postId ? await one(env, `SELECT p.id ${VISIBLE_POSTS} AND p.id = ?`, ...visiblePostParams(user.id), postId) : null;
+  if (!visible) throw new HttpError(404, 'not_found', 'This post is not available');
+  const timestamp = now();
+  await run(env, 'INSERT OR IGNORE INTO playlist_items (playlist_id, post_id, user_id, added_at) VALUES (?,?,?,?)', playlist.id, postId, user.id, timestamp);
+  await run(env, 'UPDATE playlists SET updated_at = ? WHERE id = ?', timestamp, playlist.id);
+  return json({ success: true, playlist_id: playlist.id, post_id: postId });
+}
+
+async function removePlaylistItem(request, env, params) {
+  const user = await requireUser(request, env);
+  const playlist = await one(env, 'SELECT id, user_id FROM playlists WHERE id = ?', params.id);
+  if (!playlist) throw new HttpError(404, 'not_found', 'No such playlist');
+  if (playlist.user_id !== user.id) throw new HttpError(403, 'not_owner', 'Only the owner can change this playlist');
+  await run(env, 'DELETE FROM playlist_items WHERE playlist_id = ? AND post_id = ?', playlist.id, params.postId);
+  await run(env, 'UPDATE playlists SET updated_at = ? WHERE id = ?', now(), playlist.id);
+  return json({ success: true });
+}
+
 const ROUTES = [
   ...d1AdminRoutes({ requireAdmin, json, HttpError }),
   ...r2AdminRoutes({ requireAdmin, json }),
@@ -16546,6 +16814,16 @@ const ROUTES = [
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/save$/, savePost],
   ['GET', /^\/api\/posts\/(?<id>[^/]+)\/comments$/, listComments],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/comments$/, addComment],
+  ['GET', /^\/api\/scheduled-posts$/, listScheduledPosts],
+  ['PATCH', /^\/api\/scheduled-posts\/(?<id>[^/]+)$/, rescheduleScheduledPost],
+  ['DELETE', /^\/api\/scheduled-posts\/(?<id>[^/]+)$/, cancelScheduledPost],
+  ['GET', /^\/api\/playlists$/, listPlaylists],
+  ['POST', /^\/api\/playlists$/, createPlaylist],
+  ['GET', /^\/api\/playlists\/(?<id>[^/]+)$/, getPlaylist],
+  ['PATCH', /^\/api\/playlists\/(?<id>[^/]+)$/, updatePlaylist],
+  ['DELETE', /^\/api\/playlists\/(?<id>[^/]+)$/, deletePlaylist],
+  ['POST', /^\/api\/playlists\/(?<id>[^/]+)\/items$/, addPlaylistItem],
+  ['DELETE', /^\/api\/playlists\/(?<id>[^/]+)\/items\/(?<postId>[^/]+)$/, removePlaylistItem],
   ['POST', /^\/api\/posts$/, createPost],
   ['DELETE', /^\/api\/posts\/(?<id>[^/]+)$/, deletePost],
   ['PATCH', /^\/api\/posts\/(?<id>[^/]+)$/, updatePost],
@@ -16860,6 +17138,7 @@ export default {
     await purgePreCutoffAiHighlights(env).catch(() => {});
     const results = await Promise.allSettled([
       archiveExpiredStories(env),
+      publishDueScheduledPosts(env),
       pruneAutoMusic(env.DB),
       publishDueAiCharacterPosts(env),
       runAiCharacterSocialActivity(env, undefined, ADMIN_EMAIL),

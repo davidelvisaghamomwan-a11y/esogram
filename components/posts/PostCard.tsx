@@ -541,6 +541,17 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         </Pressable>
       ) : null}
 
+      {post.linkedPostId ? (
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel="Watch linked video"
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}
+          onPress={() => router.push(`/reel/${encodeURIComponent(post.linkedPostId!)}` as never)}>
+          <Ionicons name="videocam-outline" size={16} color={theme.accent} />
+          <Text numberOfLines={1} style={{ color: theme.accent, fontWeight: '700' }}>Watch linked video</Text>
+        </Pressable>
+      ) : null}
+
       {post.hasEditorTemplate && post.audio?.id ? <UseEditorTemplate postId={post.id} audioId={post.audio.id} color={theme.accent} /> : null}
 
       {/* Tappable tagged-people summary, matching the native Instagram feed. */}

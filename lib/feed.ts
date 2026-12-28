@@ -116,6 +116,8 @@ export type FeedPost = {
   caption: string;
   title?: string;
   linkUrl?: string | null;
+  /** An Esogram video linked inside this post; tap opens its reel. */
+  linkedPostId?: string | null;
   hasEditorTemplate?: boolean;
   tags: string[];
   mentions?: string[];
@@ -267,6 +269,7 @@ export type PostRow = {
   caption: string | null;
   title?: string | null;
   link_url?: string | null;
+  linked_post_id?: string | null;
   has_editor_template?: boolean;
   tags: string | null;
   created_at: string;
@@ -428,6 +431,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
     caption: postDescription(row.caption, row.title),
     title: row.title ?? undefined,
     linkUrl: row.link_url ?? null,
+    linkedPostId: row.linked_post_id ?? null,
     hasEditorTemplate: row.has_editor_template === true,
     tags: splitTags(row.tags),
     collaborators: Array.isArray(row.collaborators) ? row.collaborators.filter((name): name is string => typeof name === 'string') : undefined,

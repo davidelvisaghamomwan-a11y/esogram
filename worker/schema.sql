@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS posts (
   caption TEXT,
   title TEXT,
   link_url TEXT,
+  linked_post_id TEXT,
   location_id TEXT,
   tags TEXT,
   audio_track_id TEXT,
@@ -125,8 +126,32 @@ CREATE TABLE IF NOT EXISTS posts (
   allow_reuse INTEGER NOT NULL DEFAULT 0,
   content_disclosure TEXT NOT NULL DEFAULT 'none',
   ai_generated INTEGER NOT NULL DEFAULT 0,
-  subscriber_preview_seconds REAL NOT NULL DEFAULT 0
+  subscriber_preview_seconds REAL NOT NULL DEFAULT 0,
+  scheduled_at TEXT,
+  schedule_status TEXT NOT NULL DEFAULT 'published',
+  scheduled_moderation_status TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_posts_schedule_due ON posts (schedule_status, scheduled_at);
+
+CREATE TABLE IF NOT EXISTS playlists (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT,
+  is_private INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_playlists_user ON playlists (user_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS playlist_items (
+  playlist_id TEXT NOT NULL,
+  post_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  added_at TEXT NOT NULL,
+  PRIMARY KEY (playlist_id, post_id)
+);
+CREATE INDEX IF NOT EXISTS idx_playlist_items_playlist ON playlist_items (playlist_id, added_at DESC);
 
 CREATE TABLE IF NOT EXISTS audios (
   id TEXT PRIMARY KEY,

@@ -42,6 +42,7 @@ export type PublishPostInput = {
   caption: string;
   title?: string;
   linkUrl?: string | null;
+  linkedPostId?: string | null;
   highQualityUpload?: boolean;
   coverUri?: string;
   tags: CreateTag[];
@@ -72,6 +73,8 @@ export type PublishPostInput = {
   /** Server profile kind. Reels keep mixed media in Reels only; posts stay in Grid. */
   postKind?: 'post' | 'reel';
   publishKey?: string;
+  /** ISO time in the future to schedule the post instead of publishing now. */
+  scheduledAt?: string | null;
   signal?: AbortSignal;
   onProgress?: (value: number, label: string) => void;
 };
@@ -80,6 +83,8 @@ export type PublishPostResult = {
   id: string;
   serverId?: string;
   sensitive: boolean;
+  scheduled?: boolean;
+  scheduledAt?: string | null;
 };
 
 async function runWithUploadBackground<T>(task: () => Promise<T>): Promise<T> {
@@ -197,7 +202,7 @@ async function publishSinglePhotoPostInner(input: PublishPostInput): Promise<Pub
     const customCover = input.coverUri
       ? await uploadMedia(await preparePostMedia({ uri: input.coverUri, type: 'image', width: 0, height: 0, mimeType: 'image/png', fileName: 'cover.png' }), { signal })
       : null;
-    const { moderation, row } = await createPost({
+    const { moderation, row, scheduled, scheduledPost } = await createPost({
       imageKey: uploadedCover.key,
       mediaUrl: uploadedCover.url,
       mediaType: uploadedCover.mediaType,
@@ -218,6 +223,7 @@ async function publishSinglePhotoPostInner(input: PublishPostInput): Promise<Pub
       caption,
       title: input.title,
       linkUrl: input.linkUrl,
+      linkedPostId: input.linkedPostId ?? null,
       tags: (caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
       taggedUsers: tags.map((tag) => ({ username: tag.username, x: tag.x, y: tag.y })),
       locationId: location?.id ?? undefined,
@@ -233,6 +239,7 @@ async function publishSinglePhotoPostInner(input: PublishPostInput): Promise<Pub
           }
         : input.editorData ?? null,
       publishKey: input.publishKey,
+      scheduledAt: input.scheduledAt ?? null,
       audience: AUDIENCE_VALUE[audience],
       allowComments: input.allowComments ?? true,
       allowReuse: input.allowReuse ?? false,
@@ -271,6 +278,17 @@ async function publishSinglePhotoPostInner(input: PublishPostInput): Promise<Pub
     });
     if (moderation?.status === 'blocked') {
       throw new Error('This media can’t be shared. Go back and choose a different photo.');
+    }
+    if (scheduled) {
+      useMediaPickerStore.getState().clear();
+      report(100, 'Scheduled');
+      return {
+        id: scheduledPost?.id ?? '',
+        serverId: scheduledPost?.id,
+        sensitive: false,
+        scheduled: true,
+        scheduledAt: scheduledPost?.scheduled_at ?? input.scheduledAt ?? null,
+      };
     }
     createdRow = row ?? null;
     if (createdRow?.id) {

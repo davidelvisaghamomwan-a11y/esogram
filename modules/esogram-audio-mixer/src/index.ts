@@ -124,6 +124,8 @@ export type TimelineExportOptions = {
   segments: (VideoExportSegment & { sourceUri: string; playbackSpeed?: number })[];
   overlays: VideoExportOverlay[];
   videoLayers?: VideoExportLayer[];
+  /** Optional placement for the base sequence inside the output frame. */
+  baseLayer?: Pick<VideoExportLayer, 'width' | 'height' | 'x' | 'y' | 'scale' | 'rotation'>;
   speed: number;
   width: number;
   height: number;

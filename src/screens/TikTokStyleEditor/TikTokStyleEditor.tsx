@@ -39,6 +39,7 @@ import { Audio, InterruptionModeAndroid, InterruptionModeIOS, ResizeMode, Video,
 import { captureRef } from 'react-native-view-shot';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
+import * as Sharing from 'expo-sharing';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { publishSinglePhotoPost } from '@/lib/media/publishPost';
@@ -1216,8 +1217,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     privacySettings: normalizePostPrivacy({ ...draft?.privacy, audience: draft?.audience ?? initialAudience }),
   }));
   const { description: caption, place: postLocation, privacySettings: privacy } = details;
-  const postDetails = useMemo<PostDetails>(() => ({ title: details.title, linkUrl: details.linkUrl, moreOptions: details.moreOptions, shareTo: details.shareTo }),
-    [details.title, details.linkUrl, details.moreOptions, details.shareTo]);
+  const postDetails = useMemo<PostDetails>(() => ({ title: details.title, linkUrl: details.linkUrl, linkedPostId: details.linkedPostId, linkedPostLabel: details.linkedPostLabel, taggedUsers: details.taggedUsers, scheduledAt: details.scheduledAt, moreOptions: details.moreOptions, shareTo: details.shareTo }),
+    [details.title, details.linkUrl, details.linkedPostId, details.linkedPostLabel, details.taggedUsers, details.scheduledAt, details.moreOptions, details.shareTo]);
   const setCaption = (description: string) => setDetails((previous) => ({ ...previous, description }));
   const setPostLocation = (place: Location | null) => setDetails((previous) => ({ ...previous, place }));
   const [publishKey] = useState(() => draft?.publishKey ?? randomUUID());
@@ -3918,16 +3919,17 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       assertNoUnsupportedVoiceEffects(state.clips, { pitch: supportsVoicePitch(), filter: supportsVoiceFilter() });
       assertNoUnsupportedMotionBlur(state.clips, supportsMotionBlur());
       assertNoUnsupportedReverse(state.clips, supportsClipReverse());
-      const metadata = { title: '', linkUrl: postDetails.linkUrl,
+      const metadata = { title: '', linkUrl: postDetails.linkUrl, linkedPostId: postDetails.linkedPostId,
+        taggedUsers: postDetails.taggedUsers,
         highQualityUpload: postDetails.moreOptions.highQualityUpload };
-      const finishPost = async (id: string | undefined, files: string[], reel: boolean) => {
+      const finishPost = async (id: string | undefined, files: string[], reel: boolean, scheduled = false, scheduledAt?: string) => {
         if (controller.signal.aborted || !mountedRef.current) return;
         if (unlockClean && !id) throw new Error('Publishing must finish before you can download without a watermark.');
         const warnings: string[] = [];
-        if (!unlockClean && postDetails.moreOptions.saveToDevice) {
+        if (!unlockClean && !scheduled && postDetails.moreOptions.saveToDevice) {
           try { await saveFilesToDevice(files); } catch { warnings.push('Could not save the media to this device.'); }
         }
-        if (!unlockClean && postDetails.shareTo && id) {
+        if (!unlockClean && !scheduled && postDetails.shareTo && id) {
           const url = reel ? generateReelLink(id) : generatePostLink(id);
           try {
             if (postDetails.shareTo === 'copy_link') await Clipboard.setStringAsync(url);
@@ -3941,8 +3943,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         }
         setProgress(null);
         clearCheckpoint();
+        if (scheduled) useFeedStore.getState().showToast(`Post scheduled for ${scheduledAt ? new Date(scheduledAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'later'}`);
         if (mountedRef.current && appActiveRef.current && !controller.signal.aborted) {
-          if (unlockClean) unlockClean(files); else await onPosted(id);
+          if (unlockClean) unlockClean(files); else await onPosted(scheduled ? undefined : id);
         }
         if (warnings.length) Alert.alert('Post submitted', warnings.join(' '));
       };
@@ -4004,7 +4007,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           coverUri: customCoverUri,
           ...metadata,
           caption: publishedCaption,
-          tags: [],
+          tags: postDetails.taggedUsers.map((tag) => ({ id: `tag-${tag.username}`, username: tag.username, x: tag.x, y: tag.y })),
+          scheduledAt: postDetails.scheduledAt,
           location: postLocation ? { id: postLocation.id, name: postLocation.name, subtitle: postLocation.address } : null,
           music: usingOriginalAudio
             ? null
@@ -4048,7 +4052,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           signal: controller.signal,
           onProgress: (value, label) => { if (!controller.signal.aborted && mountedRef.current) setProgress({ value, label }); },
         });
-        await finishPost(result.id ?? result.serverId, frames.map(({ uri }) => uri), state.createType === 'reel');
+        await finishPost(result.scheduled ? undefined : (result.id ?? result.serverId), frames.map(({ uri }) => uri), state.createType === 'reel', result.scheduled === true, result.scheduledAt ?? postDetails.scheduledAt ?? undefined);
         return;
       }
 
@@ -4063,6 +4067,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         cover: coverUri,
         ...metadata,
         caption: publishedCaption,
+        taggedUsers: postDetails.taggedUsers,
+        scheduledAt: postDetails.scheduledAt,
         music: usingOriginalAudio ? null : music,
         ...attachedAudio,
         musicVolume,
@@ -4091,7 +4097,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       });
       if (result.moderation?.status === 'blocked') throw new Error('This video can’t be shared.');
       if (result.row?.id) useFeedStore.getState().prependPost(feedPostFromRow(result.row));
-      await finishPost(result.row?.id, [renderedUri], true);
+      await finishPost(result.scheduled ? undefined : result.row?.id, [renderedUri], true, result.scheduled === true, result.scheduledPost?.scheduled_at ?? postDetails.scheduledAt ?? undefined);
     } catch (cause) {
       if (controller.signal.aborted || !mountedRef.current) return;
       setProgress(null);
@@ -5265,7 +5271,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const clearStrokes = useCallback(() => setStrokes([]), []);
 
   // Download the edited photo(s) or video with all edits and the chosen music.
-  const downloadEdited = useCallback(async (options: { watermark?: boolean; threadId?: string } = {}) => {
+  const downloadEdited = useCallback(async (options: { watermark?: boolean; threadId?: string; external?: boolean } = {}) => {
     if (!picked.length || busy || abortRef.current || !appActiveRef.current) return false;
     setError(null);
     setNotice(null);
@@ -5293,6 +5299,18 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     const saveOrSend = async (files: string[], kind: 'photo' | 'video', durationMs?: number) => {
       if (controller.signal.aborted || !mountedRef.current) throw new Error('Cancelled.');
       if (options.watermark) for (const uri of files) shareTemp.add(uri);
+      if (options.external) {
+        setProgress({ value: 92, label: 'Opening another app' });
+        if (!(await Sharing.isAvailableAsync())) throw new Error('Sharing files is not available on this device.');
+        for (const uri of files) {
+          if (controller.signal.aborted || !mountedRef.current) throw new Error('Cancelled.');
+          await Sharing.shareAsync(uri, {
+            mimeType: kind === 'video' ? 'video/mp4' : 'image/jpeg',
+            dialogTitle: kind === 'video' ? 'Open video in another app' : 'Open photo in another app',
+          });
+        }
+        return;
+      }
       if (!options.threadId) {
         await saveFilesToDevice(files);
         if (controller.signal.aborted || !mountedRef.current) throw new Error('Cancelled.');
@@ -5356,12 +5374,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           await saveOrSend([output], kind, durationMs);
         }
         setProgress(null);
-        setNotice(options.threadId ? 'Sent in Messages.' : 'Edited media saved to your gallery.');
+        setNotice(options.external ? 'Share sheet closed. The other app can now import the file.' : options.threadId ? 'Sent in Messages.' : 'Edited media saved to your gallery.');
         return !controller.signal.aborted;
       }
       const files: string[] = [];
       if (allPhotos) {
-        if (cover && !options.threadId && !options.watermark) {
+        if (cover && !options.threadId && !options.watermark && !options.external) {
           setProgress({ value: 0, label: 'Drawing cover' });
           const coverHeight = Math.round((PHOTO_EXPORT_WIDTH * screenHeight) / screenWidth);
           const coverUri = await capturePhoto(
@@ -5417,6 +5435,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         await saveOrSend(files, (options.watermark || (music && !music.isOriginal && !musicMuted && musicVolume > 0)) && Platform.OS === 'android' ? 'video' : 'photo');
         setProgress(null);
         const note = music && Platform.OS !== 'android' ? ' Music is attached to the post, not the photo file.' : '';
+        if (options.external) { setNotice('Share sheet closed. The other app can now import the file.'); return !controller.signal.aborted; }
         if (options.threadId) { setNotice('Sent in Messages.'); return !controller.signal.aborted; }
         setNotice(allPhotos ? `${files.length === 1 ? 'Photo' : `${files.length} photos`} saved to your gallery.${note}` : 'Edited video saved to your gallery.');
         return;
@@ -5472,7 +5491,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           cameraGain: voiceover ? 1 : videoTrackVolume, cues: previewSoundCues, signal: controller.signal });
         if (mixed) { output = mixed.uri; shareTemp.add(output); }
       }
-      if (cover && !options.threadId && !options.watermark) {
+      if (cover && !options.threadId && !options.watermark && !options.external) {
         setProgress({ value: 85, label: 'Drawing cover' });
         const coverUri = await captureCoverVideo(
           <CoverArt uri={cover.uri} text={coverText} color={coverColor} width={CAPTURE_WIDTH} height={CAPTURE_HEIGHT} crop={cover.crop} aspect={cover.aspect} />
@@ -5484,6 +5503,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       setProgress({ value: 88, label: 'Saving download' });
       await saveOrSend(files, 'video', videoDurationMs);
       setProgress(null);
+      if (options.external) { setNotice('Share sheet closed. The other app can now import the file.'); return !controller.signal.aborted; }
       if (options.threadId) { setNotice('Sent in Messages.'); return !controller.signal.aborted; }
       setNotice(cover ? 'Edited video and cover saved to your gallery.' : 'Edited video saved to your gallery.');
       return !controller.signal.aborted;
@@ -5499,6 +5519,41 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       }
     }
   }, [duckingEnabled, musicFadeIn, musicFadeOut, busy, captureOverlay, publishKey, captureEditedPhoto, capturePhoto, captureCoverVideo, cover, coverColor, coverText, exportEditedVideo, keepOriginalSound, music, musicMuted, musicVolume, photoFrameForClip, picked.length, renderMixedSlide, saveFilesToDevice, screenHeight, screenWidth, videoVolume, voiceover, soundCues, previewSoundCues, videoOverlays, storySelected]);
+
+  const importExternalEdit = useCallback(async () => {
+    if (busy || abortRef.current || !appActiveRef.current) return;
+    setError(null);
+    setNotice(null);
+    try {
+      const picked = await DocumentPicker.getDocumentAsync({ type: 'video/*', copyToCacheDirectory: true, multiple: false });
+      const asset = picked.assets?.[0];
+      if (!mountedRef.current || picked.canceled || !asset?.uri) return;
+      let duration = 15;
+      try {
+        const { sound, status } = await Audio.Sound.createAsync({ uri: asset.uri }, { shouldPlay: false });
+        try {
+          if (status.isLoaded && status.durationMillis) duration = status.durationMillis / 1000;
+        } finally {
+          await sound.unloadAsync().catch(() => {});
+        }
+      } catch {
+        // A video without an audio track still imports with a safe default length.
+      }
+      if (!Number.isFinite(duration) || duration <= 0) duration = 15;
+      const state = useEditorStore.getState();
+      if (!state.clips.length) return;
+      if (state.clips.every((item) => item.type === 'photo')) {
+        setError('Import an edited video into a video reel or story.');
+        return;
+      }
+      const index = Math.max(0, Math.min(state.currentClip, state.clips.length - 1));
+      state.replaceClip(index, asset.uri, 'video', duration);
+      useEditorStore.getState().setPlayhead(0);
+      setNotice('Edited video imported. Review it, then post.');
+    } catch {
+      if (mountedRef.current) setError('Could not import this video. Try another file.');
+    }
+  }, [busy]);
 
   // Story posts the edited current photo, or the edited video, with its music and mix levels.
   const postedStoryClips = useRef(new Set<string>());
@@ -7022,6 +7077,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           query={shareQuery} setQuery={setShareQuery} recipients={shareThreads ?? []} avatar={avatar}
           busy={busy} sent={sentThreads} clean={cleanShareFiles.length > 0} status={progress?.label ?? error ?? notice ?? undefined}
           download={() => void exportWithWatermark({ animated: true, source: 'share_sheet' })}
+          canExternal
+          external={() => void downloadEdited({ external: true })}
           post={() => {
             if (cleanShareFiles.length) void downloadCleanShare();
             else void post(setCleanShareFiles);
@@ -7112,6 +7169,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 <GridTool styles={styles} label="Freeze" icon="pause-circle-outline" disabled={busy || freezeBusy || Boolean(clip.freezeFrameUri)} onPress={() => { pauseVideo(); openVideoTool('freeze'); }} />
                 <GridTool styles={styles} label="Flip" icon="git-compare-outline" disabled={busy} onPress={() => { pauseVideo(); openVideoTool('flip'); }} />
                 <GridTool styles={styles} label="Animation" icon="sparkles-outline" disabled={busy} onPress={() => { pauseVideo(); openVideoTool('anim'); }} />
+                <GridTool styles={styles} label="External app" icon="open-outline" disabled={busy} onPress={() => { setMoreOpen(false); void downloadEdited({ external: true }); }} />
+                <GridTool styles={styles} label="Import edit" icon="cloud-upload-outline" disabled={busy} onPress={() => { setMoreOpen(false); void importExternalEdit(); }} />
                 <GridTool styles={styles} label="Share" icon="arrow-redo-outline" disabled={busy} onPress={() => { closeCanvasSheet(); setShareQuery(''); setShareSearch(false); setError(null); setNotice(null); setShareOpen(true); }} />
                 <GridTool styles={styles} label={t.editor.rotate.label} icon="refresh-outline" disabled={busy} onPress={rotateVideo} />
                 <GridTool styles={styles} label="Crop" icon="crop-outline" disabled={busy} onPress={() => { closeCanvasSheet(); setVideoSizeOpen(true); }} />
@@ -7401,10 +7460,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           </View>
       ) : null}
 
-      {postPreview && (caption.trim() || postDetails.linkUrl) ? (
+      {postPreview && (caption.trim() || postDetails.linkUrl || postDetails.linkedPostLabel) ? (
         <View pointerEvents="none" style={{ position: 'absolute', left: 16, right: 16, bottom: insetBottom + 16, zIndex: 5 }}>
           <Text style={styles.sectionLabel} numberOfLines={4}>{caption.trim()}</Text>
           {postDetails.linkUrl ? <Text style={styles.hint} numberOfLines={1}>{postDetails.linkUrl}</Text> : null}
+          {postDetails.linkedPostLabel ? <Text style={styles.hint} numberOfLines={1}>Linked video: {postDetails.linkedPostLabel}</Text> : null}
         </View>
       ) : null}
 

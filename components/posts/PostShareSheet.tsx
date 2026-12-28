@@ -10,11 +10,12 @@
  */
 import { sendRankingSignal } from '@/lib/rankingApi';
 import * as Clipboard from 'expo-clipboard';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Linking, Share } from 'react-native';
 import type { FeedPost } from '@/lib/feed';
 import { postDescriptionFirstLine } from '@/lib/postDescription';
 import { ShareSheet, type SharePerson } from '@/components/share/ShareSheet';
+import { SaveToPlaylistSheet } from '@/components/SaveToPlaylistSheet';
 import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
 import { generatePostLink } from '@/utils/deepLink';
@@ -43,6 +44,9 @@ export function PostShareSheet({
   const me = useProfileStore((state) => state.me);
   const following = useProfileStore((state) => state.following);
   const threads = useDmStore((state) => state.threads);
+  const [playlistOpen, setPlaylistOpen] = useState(false);
+  const isVideo = post.media.some((item) => item.type === 'video');
+  const canReuse = post.allowReuse === true || post.author.username === me;
 
   const link = generatePostLink(post.id);
   const description = postDescriptionFirstLine(post.caption);
@@ -118,19 +122,34 @@ export function PostShareSheet({
     }
   };
 
+  const openDuetStitch = (mode: 'duet' | 'stitch') => {
+    onClose();
+    go(`/create-flow/duet?mode=${mode}&postId=${encodeURIComponent(post.id)}`);
+  };
+
   return (
-    <ShareSheet
-      visible={visible}
-      onClose={onClose}
-      people={people}
-      onSendTo={sendTo}
-      onCopyLink={() => void copyLink()}
-      onAddToStory={post.allowReuse ? () => {
-        onClose();
-        go(`/create/story?postId=${post.id}`);
-      } : undefined}
-      onWhatsApp={() => void whatsapp()}
-      onShare={() => void systemShare()}
-    />
+    <>
+      <ShareSheet
+        visible={visible && !playlistOpen}
+        onClose={onClose}
+        people={people}
+        onSendTo={sendTo}
+        onCopyLink={() => void copyLink()}
+        onSaveToPlaylist={() => setPlaylistOpen(true)}
+        onDuet={isVideo && canReuse ? () => openDuetStitch('duet') : undefined}
+        onStitch={isVideo && canReuse ? () => openDuetStitch('stitch') : undefined}
+        onAddToStory={post.allowReuse ? () => {
+          onClose();
+          go(`/create/story?postId=${post.id}`);
+        } : undefined}
+        onWhatsApp={() => void whatsapp()}
+        onShare={() => void systemShare()}
+      />
+      <SaveToPlaylistSheet
+        visible={playlistOpen}
+        postId={post.id}
+        onClose={() => setPlaylistOpen(false)}
+      />
+    </>
   );
 }

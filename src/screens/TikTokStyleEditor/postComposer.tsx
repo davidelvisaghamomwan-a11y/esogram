@@ -11,11 +11,15 @@ import type { Location } from '@/lib/mockLocations';
 import type { PostPrivacySettings } from '@/lib/postPrivacy';
 import { EDITOR_PINK } from './editorChrome';
 import { EditorSlidePreview, EditorWhiteSheet } from './editorSheets';
+import { SchedulePicker } from '@/components/SchedulePicker';
+import { defaultScheduledAt, formatScheduledDate } from '@/lib/scheduleFormat';
+import { TagPeoplePicker } from './TagPeoplePicker';
+import { InternalVideoLinkPicker } from './InternalVideoLinkPicker';
 import { parsePostLink, type PostDetails, type PostDraftState, type ShareTarget } from './postDraftState';
 
 type Icon = ComponentProps<typeof Ionicons>['name'];
 type Choice = { value: PostAudience; label: string };
-type Mode = 'audience' | 'location' | 'hashtag' | 'mention' | 'disclosure' | 'link' | 'more' | 'share' | 'expand';
+type Mode = 'audience' | 'location' | 'hashtag' | 'mention' | 'disclosure' | 'link' | 'link-video' | 'more' | 'share' | 'expand' | 'schedule' | 'tag';
 const SHARE_LABEL: Record<ShareTarget, string> = { whatsapp: 'WhatsApp', instagram: 'Instagram (share sheet)', copy_link: 'Copy link' };
 
 
@@ -38,6 +42,7 @@ export function EditorPostComposer({ backHandler, draft, onDetails, caption, onC
   const [query, setQuery] = useState('');
   const [popular, setPopular] = useState<Location[]>([]);
   const [linkError, setLinkError] = useState('');
+  const [scheduleValue, setScheduleValue] = useState<string | null>(null);
   const [symbolInserted, setSymbolInserted] = useState(false);
   useEffect(() => {
     let active = true;
@@ -71,6 +76,7 @@ export function EditorPostComposer({ backHandler, draft, onDetails, caption, onC
     setFound([]);
     setPlaces([]);
     setSearchState('ready');
+    if (next === 'schedule') setScheduleValue(draft.scheduledAt ?? defaultScheduledAt());
     setMode(next);
   };
 
@@ -208,6 +214,15 @@ export function EditorPostComposer({ backHandler, draft, onDetails, caption, onC
           </ScrollView>
         ) : null}
         <ComposerRow icon="add-circle-outline" label="Add link" hint={draft.linkUrl ?? 'Products and more'} disabled={busy} onPress={() => show('link')} />
+        <ComposerRow icon="videocam-outline" label="Link a video"
+          hint={draft.linkedPostLabel ?? (draft.linkedPostId ? 'Esogram video' : 'Link one Esogram video')}
+          disabled={busy} onPress={() => show('link-video')} />
+        <ComposerRow icon="person-add-outline" label="Tag people"
+          hint={draft.taggedUsers.length ? `${draft.taggedUsers.length} tagged` : 'Tag friends in this post'}
+          disabled={busy} onPress={() => show('tag')} />
+        <ComposerRow icon="calendar-outline" label="Schedule"
+          hint={draft.scheduledAt ? formatScheduledDate(draft.scheduledAt) : 'Post now'}
+          disabled={busy} onPress={() => show('schedule')} />
         <ComposerRow icon={audience === 'EVERYONE' ? 'globe-outline' : 'lock-closed-outline'} label={`${choices.find(({ value }) => value === audience)?.label ?? 'Choose who'} can view this post`}
           disabled={busy} onPress={() => show('audience')} />
         {audience === 'SUBSCRIBERS' && privacy && onPrivacy ? (
@@ -252,7 +267,7 @@ export function EditorPostComposer({ backHandler, draft, onDetails, caption, onC
         style={styles.progress}><ActivityIndicator color={EDITOR_PINK} /><Text style={styles.label}>{progress.label} {Math.round(progress.value)}%</Text></View> : null}
       <View style={styles.dock}>
         <Pressable accessibilityRole="button" disabled={busy} style={styles.draft} onPress={onDraft}><Ionicons name="archive-outline" size={20} color="#171717" /><Text style={styles.title}>Drafts</Text></Pressable>
-        <Pressable accessibilityRole="button" disabled={busy || !!invalidCaption} style={[styles.post, invalidCaption ? { opacity: 0.5 } : null]} onPress={onPost}><Ionicons name="arrow-up-circle" size={21} color="#fff" /><Text style={styles.postLabel}>{error ? 'Retry post' : 'Post'}</Text></Pressable>
+        <Pressable accessibilityRole="button" disabled={busy || !!invalidCaption} style={[styles.post, invalidCaption ? { opacity: 0.5 } : null]} onPress={onPost}><Ionicons name="arrow-up-circle" size={21} color="#fff" /><Text style={styles.postLabel}>{draft.scheduledAt ? 'Schedule' : error ? 'Retry post' : 'Post'}</Text></Pressable>
       </View>
       {mode === 'expand' ? (
         <View style={[styles.page, styles.overlay, { paddingTop: top, paddingBottom: bottom }]}>
@@ -298,6 +313,51 @@ export function EditorPostComposer({ backHandler, draft, onDetails, caption, onC
               onPress={() => { onDetails({ linkUrl: null }); setMode(null); }} /> : null}
           </> : null}
         </EditorWhiteSheet>
+      ) : null}
+      {mode === 'schedule' ? (
+        <EditorWhiteSheet title="Schedule post" close={() => setMode(null)}>
+          <SchedulePicker value={scheduleValue} onChange={setScheduleValue} />
+          <Text style={styles.hint}>The post stays private until this time. The server publishes it automatically.</Text>
+          {draft.scheduledAt ? (
+            <Pressable accessibilityRole="button" style={styles.chip} disabled={busy}
+              onPress={() => { onDetails({ scheduledAt: null }); setScheduleValue(null); setMode(null); }}>
+              <Text style={styles.label}>Post now instead</Text>
+            </Pressable>
+          ) : null}
+          <Pressable accessibilityRole="button" disabled={busy || !scheduleValue}
+            style={[styles.post, { flex: 0, minHeight: 46 }, !scheduleValue && { opacity: 0.5 }]}
+            onPress={() => { if (scheduleValue) onDetails({ scheduledAt: scheduleValue }); setMode(null); }}>
+            <Text style={styles.postLabel}>Set {scheduleValue ? formatScheduledDate(scheduleValue) : 'time'}</Text>
+          </Pressable>
+        </EditorWhiteSheet>
+      ) : null}
+      {mode === 'link-video' ? (
+        <InternalVideoLinkPicker
+          initialVideo={draft.linkedPostId ? {
+            id: draft.linkedPostId,
+            title: draft.linkedPostLabel ?? 'Linked Esogram video',
+            username: '',
+            thumbUrl: '',
+            duration: 0,
+            views: 0,
+          } : null}
+          onCancel={() => setMode(null)}
+          onDone={(video) => {
+            onDetails({
+              linkedPostId: video?.id ?? null,
+              linkedPostLabel: video ? `${video.title}${video.username ? ` · @${video.username}` : ''}` : null,
+            });
+            setMode(null);
+          }}
+        />
+      ) : null}
+      {mode === 'tag' ? (
+        <TagPeoplePicker
+          cover={cover}
+          tags={draft.taggedUsers}
+          onCancel={() => setMode(null)}
+          onDone={(taggedUsers) => { onDetails({ taggedUsers }); setMode(null); }}
+        />
       ) : null}
       {mode === 'audience' ? (
         <EditorWhiteSheet title="Who can view this post" close={() => setMode(null)}>

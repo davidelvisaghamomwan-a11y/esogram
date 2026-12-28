@@ -5,7 +5,10 @@
  * It uses the same hook as `/reel/:id/share`, so both show the same link.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { useState } from 'react';
 import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SaveToPlaylistSheet } from '@/components/SaveToPlaylistSheet';
+import { go } from '@/utils/navigation';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import type { Reel } from '@/lib/reels';
 import { ReelSheet, ReelSheetRow } from './ReelSheet';
@@ -19,9 +22,12 @@ type Props = {
 
 export function ReelShareSheet({ visible, reel, onClose }: Props) {
   const share = useReelShare(reel);
+  const [playlistOpen, setPlaylistOpen] = useState(false);
+  const canReuse = Boolean(reel && (reel.allowReuse === true || reel.username === share.me));
 
   return (
-    <ReelSheet visible={visible} onClose={onClose} title="Share reel">
+    <>
+    <ReelSheet visible={visible && !playlistOpen} onClose={onClose} title="Share reel">
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -52,6 +58,33 @@ export function ReelShareSheet({ visible, reel, onClose }: Props) {
         ) : null}
       </ScrollView>
 
+      {reel ? (
+        <ReelSheetRow
+          icon={<Ionicons name="bookmark-outline" size={21} color="#FFFFFF" />}
+          label="Save to playlist"
+          onPress={() => setPlaylistOpen(true)}
+        />
+      ) : null}
+      {reel && canReuse && reel.mediaKind !== 'image' ? (
+        <>
+          <ReelSheetRow
+            icon={<Ionicons name="people-outline" size={21} color="#FFFFFF" />}
+            label="Duet"
+            onPress={() => {
+              onClose();
+              go(`/create-flow/duet?mode=duet&postId=${encodeURIComponent(reel.id)}`);
+            }}
+          />
+          <ReelSheetRow
+            icon={<Ionicons name="git-merge-outline" size={21} color="#FFFFFF" />}
+            label="Stitch"
+            onPress={() => {
+              onClose();
+              go(`/create-flow/duet?mode=stitch&postId=${encodeURIComponent(reel.id)}`);
+            }}
+          />
+        </>
+      ) : null}
       <ReelSheetRow
         icon={<Ionicons name="add-circle-outline" size={21} color="#FFFFFF" />}
         label="Add to your story"
@@ -103,6 +136,14 @@ export function ReelShareSheet({ visible, reel, onClose }: Props) {
         </View>
       ) : null}
     </ReelSheet>
+    {reel ? (
+      <SaveToPlaylistSheet
+        visible={playlistOpen}
+        postId={reel.id}
+        onClose={() => setPlaylistOpen(false)}
+      />
+    ) : null}
+    </>
   );
 }
 
