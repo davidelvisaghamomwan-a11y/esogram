@@ -30,6 +30,7 @@ import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { useProfileStore } from '@/store/profileStore';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { likeCommentRequest } from '@/lib/commentApi';
+import { markLocalLikeChange } from '@/lib/liveCounts';
 
 /** Page size for the first load and for "load more". */
 export const FEED_PAGE_SIZE = 10;
@@ -348,6 +349,7 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
 
   toggleLike: (postId) => {
     if (!guardRestrictedAction('like')) return;
+    markLocalLikeChange(postId);
     const state = get();
     const wasLiked = state.likedIds[postId] ?? state.posts.find((post) => post.id === postId)?.likedByMe ?? false;
     const liked = !wasLiked;

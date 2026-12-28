@@ -27,6 +27,7 @@ import {
   type StorySlide,
 } from '@/lib/profileData';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
+import { isHeldByLocalChange, markLocalLikeChange, type LiveCounts } from '@/lib/liveCounts';
 
 export type NotificationSettings = {
   likes: boolean;
@@ -80,6 +81,8 @@ export type ProfileState = {
   deleteCollection: (collectionId: string) => void;
   toggleSave: (postId: string) => void;
   toggleLikePost: (postId: string) => void;
+  /** Applies live like and comment counts; skips posts the viewer just changed. */
+  applyLiveCounts: (counts: LiveCounts) => void;
   toggleLikeReel: (reelId: string) => void;
   toggleLikeStory: (storyId: string) => void;
   addComment: (postId: string, text: string) => void;
@@ -401,8 +404,26 @@ export const useProfileStore = create<ProfileState>()(
             : [postId, ...state.savedPostIds],
         })),
 
+      applyLiveCounts: (counts) => {
+        set((state) => {
+          let changed = false;
+          const likedPosts = { ...state.likedPosts };
+          const posts = state.posts.map((post) => {
+            const live = counts[post.id];
+            if (!live || isHeldByLocalChange(post.id)) return post;
+            const wasLiked = Boolean(state.likedPosts[post.id]);
+            if (post.likes === live.likes && wasLiked === live.liked && post.liveCommentCount === live.comments) return post;
+            changed = true;
+            likedPosts[post.id] = live.liked;
+            return { ...post, likes: live.likes, liveCommentCount: live.comments };
+          });
+          return changed ? { posts, likedPosts } : {};
+        });
+      },
+
       toggleLikePost: (postId) => {
         if (!guardRestrictedAction('like')) return;
+        markLocalLikeChange(postId);
         set((state) => ({
           likedPosts: { ...state.likedPosts, [postId]: !state.likedPosts[postId] },
           posts: state.posts.map((post) =>

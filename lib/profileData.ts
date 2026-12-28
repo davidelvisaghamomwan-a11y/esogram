@@ -56,6 +56,8 @@ export type ProfilePost = {
   hashtags: string[];
   tagged: string[];
   likes: number;
+  /** Latest comment count from the live-count check (every 15 s). */
+  liveCommentCount?: number;
   /** Whether the signed-in user has saved this profile post. */
   savedByMe?: boolean;
   createdAt: string;
