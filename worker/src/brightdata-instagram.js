@@ -65,7 +65,7 @@ function normalizeBrightDataPost(row) {
   const shortcode = firstString(row?.shortcode, row?.shortCode, url?.match(/\/(?:p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i)?.[1], row?.id);
   if (!shortcode) return null;
   const photos = [...new Set([...mediaUrls(row?.photos), ...mediaUrls(row?.images), ...mediaUrls(row?.carousel_media)])];
-  const videos = [...new Set([...mediaUrls(row?.videos), ...mediaUrls(row?.video), ...mediaUrls(row?.video_url ? [row.video_url] : [])])];
+  const videos = [...new Set([...mediaUrls(row?.videos), ...mediaUrls(Array.isArray(row?.video) ? row.video : row?.video ? [row.video] : []), ...mediaUrls(row?.video_url ? [row.video_url] : [])])];
   const isReel = /\/reels?\//i.test(url ?? '') || String(row?.post_type ?? row?.type ?? '').toLowerCase() === 'reel';
   const isVideo = videos.length > 0 || Boolean(row?.is_video) || isReel;
   const images = photos.length ? photos : mediaUrls([row?.display_url, row?.thumbnail_url, row?.cover_url]);
