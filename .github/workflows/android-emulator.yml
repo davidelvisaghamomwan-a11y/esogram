@@ -69,13 +69,17 @@ jobs:
 
       - name: Boot Pixel 6 emulator, install and launch Esogram
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # GitHub's Linux runners have no hardware virtualization; the emulator
+          # requires this flag to allow TCG software CPU emulation.
+          ANDROID_I_WANT_MY_TCG: 'yes'
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-boot-timeout: 600
+          emulator-boot-timeout: 900
           script: |
             mkdir -p artifacts/emulator
             adb wait-for-device
