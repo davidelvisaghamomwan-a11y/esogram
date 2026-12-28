@@ -717,18 +717,22 @@ export default function AiCharactersScreen() {
         {notice ? <Text accessibilityLiveRegion="polite" style={{ color: theme.text }}>{notice}</Text> : null}
         {!busy && !error && managed === null ? <Text style={{ color: theme.textMuted }}>Only Esogram administrators and moderators can create and manage characters.</Text> : null}
 
-        <View style={styles.tabs}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.tabs}
+          accessibilityRole="tablist">
           {tabs.map((item) => {
             const chosen = effectiveTab === item.key;
             return (
-              <Pressable key={item.key} accessibilityRole="button" accessibilityState={{ selected: chosen }}
+              <Pressable key={item.key} accessibilityRole="tab" accessibilityState={{ selected: chosen }}
                 onPress={() => goTab(item.key)}
                 style={[styles.tab, { borderColor: chosen ? theme.ai : theme.border, backgroundColor: chosen ? theme.aiSurface : theme.surface }]}>
                 <Text style={{ color: chosen ? theme.ai : theme.text, fontWeight: '700' }}>{item.label}</Text>
               </Pressable>
             );
           })}
-        </View>
+        </ScrollView>
 
   </>;
 
@@ -1408,8 +1412,8 @@ const styles = StyleSheet.create({
   folderRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48 },
   folderLabel: { flex: 1, fontSize: 16, fontWeight: '700' },
   badge: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 999, paddingHorizontal: 12, minHeight: 36, justifyContent: 'center' },
-  tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingVertical: 4 },
-  tab: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
+  tabs: { flexDirection: 'row', flexWrap: 'nowrap', gap: 8, paddingVertical: 4, paddingRight: 8 },
+  tab: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 16, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
   stats: { flexDirection: 'row', flexWrap: 'nowrap', gap: 6 },
   stat: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 12 },
   statValue: { fontSize: 22, fontWeight: '900' },
