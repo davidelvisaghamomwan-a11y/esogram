@@ -332,32 +332,29 @@ const SCHEMA = [
 ];
 
 let schemaReady = false;
-let schemaInitialization = null;
+// The setup state is plain data, never a promise. A promise made by one request
+// cannot be awaited by another: when the first request ends, Cloudflare rejects
+// it for every request still waiting on it. So the first request runs the setup,
+// and the others check back on this flag with their own short timers.
+let schemaSetup = { running: false, startedAt: 0 };
+const SCHEMA_SETUP_STALE_MS = 15000;
 
 async function ensureSchema(env) {
-  if (schemaReady) return;
-  // A setup started by a request that was cancelled can never finish, and every
-  // later request would wait on it forever. If it has not finished in time, a
-  // fresh setup starts from the current request.
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    if (!schemaInitialization) {
-      schemaInitialization = initializeSchema(env).then(() => {
+  while (!schemaReady) {
+    const stale = !schemaSetup.running || Date.now() - schemaSetup.startedAt > SCHEMA_SETUP_STALE_MS;
+    if (stale) {
+      schemaSetup = { running: true, startedAt: Date.now() };
+      try {
+        await initializeSchema(env);
         schemaReady = true;
-      }, (error) => {
-        schemaInitialization = null;
+      } catch (error) {
+        schemaSetup = { running: false, startedAt: 0 };
         throw error;
-      });
+      }
+      return;
     }
-    let timer;
-    const stuck = await Promise.race([
-      schemaInitialization.then(() => false),
-      new Promise((resolve) => { timer = setTimeout(() => resolve(true), 15000); }),
-    ]);
-    clearTimeout(timer);
-    if (!stuck) return;
-    schemaInitialization = null;
+    await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  throw new Error('Database setup did not finish');
 }
 
 async function initializeSchema(env) {
