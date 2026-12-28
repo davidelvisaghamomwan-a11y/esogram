@@ -64,6 +64,7 @@ import { useReelsStore } from '@/store/reelsStore';
 import { mapProfilePost, useFeedStore } from '@/store/feedStore';
 import type { ProfileUser } from '@/lib/profileData';
 import { ShareSheet } from '@/components/share/ShareSheet';
+import { syncDirectorySuggestions } from '@/lib/profileDirectory';
 import { ProfileQrSheet } from '@/components/profile/ProfileQrSheet';
 import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
@@ -651,6 +652,12 @@ export function ProfileScreen() {
   const [safetySheet, setSafetySheet] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
   const [shareSheet, setShareSheet] = useState(false);
+
+  // Share to friends reads the profile directory; fill it from the Worker
+  // when the sheet opens so a fresh web login can find people.
+  useEffect(() => {
+    if (shareSheet) void syncDirectorySuggestions();
+  }, [shareSheet]);
   const [highlightSheet, setHighlightSheet] = useState<(HighlightSummary & { reload: () => void }) | null>(null);
   const [switchSheet, setSwitchSheet] = useState(false);
   const [blockSheetOpen, setBlockSheetOpen] = useState(false);

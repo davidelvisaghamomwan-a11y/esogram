@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Esogram web QA — phone Chrome emulator</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #07070b; color: #fff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+  .board {
+    width: 2060px;
+    padding: 42px 46px 36px;
+    background:
+      radial-gradient(circle at 10% 0%, rgba(255, 108, 92, .16), transparent 28%),
+      radial-gradient(circle at 92% 8%, rgba(108, 125, 255, .2), transparent 32%),
+      #08080c;
+  }
+  .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-bottom: 26px; }
+  h1 { margin: 0; font-size: 38px; letter-spacing: -.8px; }
+  .sub { margin: 8px 0 0; color: #9c9ca8; font-size: 16px; }
+  .pill {
+    padding: 10px 18px; border-radius: 999px; background: #17171e;
+    border: 1px solid #2d2d37; color: #cfcfd8; font-size: 13px; font-weight: 700; white-space: nowrap;
+  }
+  .row { display: flex; gap: 22px; align-items: stretch; }
+  .card {
+    width: 380px; flex: none; border-radius: 26px; padding: 16px 16px 18px;
+    background: #111116; border: 1px solid #2a2a34; box-shadow: 0 22px 50px rgba(0, 0, 0, .42);
+    display: flex; flex-direction: column;
+  }
+  .card.fixed { border-color: rgba(91, 227, 143, .34); }
+  .tag {
+    display: inline-flex; align-items: center; gap: 7px; align-self: flex-start;
+    padding: 5px 10px; border-radius: 999px; margin-bottom: 12px;
+    font-size: 10.5px; font-weight: 800; letter-spacing: .3px; text-transform: uppercase;
+    background: rgba(91, 227, 143, .12); border: 1px solid rgba(91, 227, 143, .34); color: #7ff0aa;
+  }
+  .tag.pass { background: rgba(108, 125, 255, .14); border-color: rgba(108, 125, 255, .38); color: #aeb8ff; }
+  .phone {
+    width: 100%; aspect-ratio: 393 / 851; border-radius: 28px; overflow: hidden;
+    border: 1px solid #31313c; background: #0b0b10; position: relative;
+  }
+  .phone img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .phone::after {
+    content: ''; position: absolute; inset: 0; border-radius: 28px;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05); pointer-events: none;
+  }
+  .cap { margin-top: 13px; }
+  .cap b { display: block; font-size: 15px; margin-bottom: 5px; }
+  .cap p { margin: 0; color: #a7a7b5; font-size: 12px; line-height: 1.45; }
+  .cap .fix { color: #8cf0b2; font-weight: 700; }
+  .problem { color: #ffb1a7; font-weight: 700; }
+  .footer {
+    margin-top: 26px; display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: center;
+    color: #b9b9c6; font-size: 12.5px;
+  }
+  .chip {
+    padding: 7px 12px; border-radius: 999px; background: #15151c; border: 1px solid #2b2b36;
+    font-weight: 700; color: #c9c9d4;
+  }
+  .chip.ok { border-color: rgba(91, 227, 143, .3); color: #8cf0b2; }
+  .chip.warn { border-color: rgba(255, 193, 120, .3); color: #ffd08a; }
+  .foot-note { margin-left: auto; color: #81818e; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="head">
+    <div>
+      <h1>Esogram web QA — phone Chrome emulator</h1>
+      <p class="sub">Verified on the local Worker at a 393 × 851 mobile viewport, DPR 2.75, touch enabled</p>
+    </div>
+    <div class="pill">iPhone-size phone frame · Chrome mobile emulation</div>
+  </div>
+
+  <div class="row">
+    <div class="card">
+      <div class="tag pass">Verified</div>
+      <div class="phone"><img src="assets/esogram-web-qa/home.png" alt="Home feed with poster image and playing video"></div>
+      <div class="cap">
+        <b>Home feed loads media</b>
+        <p>Video and poster image load and play. <span class="fix">Feed scroll, stories, likes, comments, post menu, Explore, Search, Reels, Profile, Settings, Notifications, Messages inbox and Story viewer all opened.</span></p>
+      </div>
+    </div>
+
+    <div class="card fixed">
+      <div class="tag">Fixed 01</div>
+      <div class="phone"><img src="assets/esogram-web-qa/create.png" alt="Camera permission screen with a Choose from gallery button"></div>
+      <div class="cap">
+        <b>Create (+) on web was a dead end</b>
+        <p><span class="problem">Before:</span> camera permission screen had only “Allow camera” and “Not now”; Not now returned Home.<br><span class="fix">Fix:</span> added “Choose from gallery” on web. It opens the browser file picker.</p>
+      </div>
+    </div>
+
+    <div class="card fixed">
+      <div class="tag">Fixed 01 · Verified</div>
+      <div class="phone"><img src="assets/esogram-web-qa/editor.png" alt="Editor opened with the uploaded image"></div>
+      <div class="cap">
+        <b>Upload reaches the editor</b>
+        <p>Pick a photo from the browser file chooser → the shared editor opens at <code>/create-flow/editor</code> with Your Story / Next. This path was blocked before the gallery button.</p>
+      </div>
+    </div>
+
+    <div class="card fixed">
+      <div class="tag">Fixed 02</div>
+      <div class="phone"><img src="assets/esogram-web-qa/new-message.png" alt="New message search showing emufriend result"></div>
+      <div class="cap">
+        <b>New message found nobody</b>
+        <p><span class="problem">Before:</span> search and Suggested were empty on a fresh login even for an exact handle.<br><span class="fix">Fix:</span> load suggestions and search the Worker directory, then merge people into the profile store. Typing “emufriend” now finds the account.</p>
+      </div>
+    </div>
+
+    <div class="card fixed">
+      <div class="tag">Fixed 03</div>
+      <div class="phone"><img src="assets/esogram-web-qa/share.png" alt="Share profile sheet with a friend in Send to friends"></div>
+      <div class="cap">
+        <b>Share profile had no friends</b>
+        <p><span class="problem">Before:</span> “Send to friends” said “No friends match that name.”<br><span class="fix">Fix:</span> fill the directory when the share sheet opens. The sheet now lists a friend with a Send button.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span class="chip ok">npx tsc --noEmit — passed</span>
+    <span class="chip ok">npm run lint — 0 errors</span>
+    <span class="chip ok">Web export rebuilt and served</span>
+    <span class="chip">Fixed: web Create upload · New message search · Share to friends</span>
+    <span class="chip warn">Note: /api/moderation/overview returns 403 for a normal user (expected staff probe)</span>
+    <span class="foot-note">Esogram · phone Chrome QA mockup</span>
+  </div>
+</div>
+</body>
+</html>

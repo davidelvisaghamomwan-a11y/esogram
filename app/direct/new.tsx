@@ -8,7 +8,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -19,6 +19,7 @@ import { useProfileStore } from '@/store/profileStore';
 import { EmptyDm, PersonAvatar } from '@/components/dm/ui';
 import { go, goBack, goReplace } from '@/utils/navigation';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
+import { searchDirectoryUsers, syncDirectorySuggestions } from '@/lib/profileDirectory';
 
 export default function NewMessageScreen() {
   const params = useLocalSearchParams<{ to?: string; reelId?: string }>();
@@ -43,6 +44,19 @@ export default function NewMessageScreen() {
     preselected && users[preselected] ? [preselected] : []
   );
   const [term, setTerm] = useState('');
+
+  // The local store can hold only your own account on a fresh web login.
+  // Load suggested people and search results from the Worker directory.
+  useEffect(() => {
+    void syncDirectorySuggestions();
+  }, []);
+
+  useEffect(() => {
+    const query = term.trim();
+    if (!query) return;
+    const timer = setTimeout(() => { void searchDirectoryUsers(query); }, 250);
+    return () => clearTimeout(timer);
+  }, [term]);
 
   const people = useMemo(() => {
     const query = term.trim().toLowerCase();

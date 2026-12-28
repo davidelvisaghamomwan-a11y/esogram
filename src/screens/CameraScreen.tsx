@@ -1025,6 +1025,15 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
         <TouchableOpacity style={styles.permBtn} onPress={() => void ask()}>
           <Text style={styles.permBtnText}>{canAsk ? 'Allow camera' : 'Open Settings'}</Text>
         </TouchableOpacity>
+        {Platform.OS === 'web' ? (
+          <TouchableOpacity
+            style={styles.permGalleryBtn}
+            onPress={() => void openGallery()}
+            accessibilityRole="button"
+            accessibilityLabel="Choose from gallery">
+            <Text style={styles.permGalleryText}>Choose from gallery</Text>
+          </TouchableOpacity>
+        ) : null}
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.permCancel}>
           <Text style={styles.permCancelText}>Not now</Text>
         </TouchableOpacity>
@@ -1674,6 +1683,20 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: 15,
     fontWeight: '800',
+  },
+  permGalleryBtn: {
+    borderColor: colors.secondary,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    paddingHorizontal: 22,
+    minHeight: TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  permGalleryText: {
+    color: colors.text,
+    fontSize: 15,
+    fontWeight: '700',
   },
   permCancel: {
     padding: 10,
