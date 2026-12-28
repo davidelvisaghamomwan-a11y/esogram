@@ -574,7 +574,8 @@ const Home = () => {
       // Keep the story tray in sync before adding the feed's story rows, but
       // do not hold the posts while that separate request is pending.
       void storySync.then(() => {
-        if (isCurrent() && feedView !== 'following') setStories(safeStories);
+        // The Following page has no story list, so keep the tray as it is.
+        if (isCurrent() && (feedView !== 'following' || safeStories.length)) setStories(safeStories);
       });
       setCursor(page.cursor);
       if (me && page.source === 'd1' && !page.error) {

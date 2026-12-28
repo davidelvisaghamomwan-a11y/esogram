@@ -4514,7 +4514,7 @@ async function followingFeed(request, env) {
     AND (p.user_id = ? OR COALESCE(p.hide_from_feed, 0) = 0)
     AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = ? AND b.blocked_id = p.user_id) OR (b.blocked_id = ? AND b.blocker_id = p.user_id))
     AND NOT EXISTS (SELECT 1 FROM user_mutes m WHERE m.muter_id = ? AND m.muted_id = p.user_id AND m.mute_posts = 1)
-    AND p.media_type = 'video'`;
+    `;
   const scopeParams = [viewer.id, viewer.id, viewer.id, viewer.id, viewer.id, viewer.id];
 
   const [freshRows, olderRows, seenRows] = await Promise.all([
