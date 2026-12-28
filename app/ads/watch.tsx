@@ -213,8 +213,8 @@ export default function WatchAdsScreen() {
 
         {/* Watch Ad */}
         <GradientButton
-          label={Platform.OS === 'android' ? 'Rewarded ads are disabled on Android' : limitReached ? 'Limit reached, come back tomorrow' : 'Watch Ad'}
-          disabled={limitReached || Platform.OS === 'android'}
+          label={limitReached ? 'Limit reached, come back tomorrow' : 'Watch Ad'}
+          disabled={limitReached}
           onPress={() => setAddOpen(true)}
         />
         <Text style={[styles.hint, { color: theme.textMuted }]}>
