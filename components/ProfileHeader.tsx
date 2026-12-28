@@ -444,33 +444,6 @@ export function ProfileHeader({
           </Pressable>
         </View>
       ) : null}
-      {isMe ? (
-        <View style={styles.ownerShortcuts}>
-          <Pressable
-            onPress={() => go('/playlists')}
-            style={styles.ownerShortcut}
-            accessibilityRole="button"
-            accessibilityLabel="Playlists">
-            <Ionicons name="bookmarks-outline" size={15} color={theme.textMuted} />
-            <Text style={[styles.mutualText, { color: theme.textMuted }]} numberOfLines={1}>
-              Playlists
-            </Text>
-            <Ionicons name="chevron-forward" size={13} color={theme.textMuted} />
-          </Pressable>
-          <Pressable
-            onPress={() => go('/content-calendar')}
-            style={[styles.ownerShortcut, styles.ownerShortcutRight]}
-            accessibilityRole="button"
-            accessibilityLabel="Content calendar">
-            <Ionicons name="calendar-outline" size={15} color={theme.textMuted} />
-            <Text style={[styles.mutualText, { color: theme.textMuted }]} numberOfLines={1}>
-              Content calendar
-            </Text>
-            <Ionicons name="chevron-forward" size={13} color={theme.textMuted} />
-          </Pressable>
-        </View>
-      ) : null}
-
       {/* One visible link opens the URL. Two or more open the link page. */}
       {visibleLinks.length === 1 ? (
         <Pressable
