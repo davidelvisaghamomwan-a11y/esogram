@@ -3171,6 +3171,10 @@ function mergeMusicCatalog(aiTracks, audiusTracks, limit) {
   }
   let aiIndex = 0;
   let audiusIndex = 0;
+  // Lead with up to 3 AI/Esogram tracks before mixing in Audius.
+  while (aiIndex < aiTracks.length && merged.length < Math.min(3, limit)) {
+    add(aiTracks[aiIndex++]);
+  }
   while (merged.length < limit && (aiIndex < aiTracks.length || audiusIndex < audiusTracks.length)) {
     if (audiusIndex < audiusTracks.length) add(audiusTracks[audiusIndex++]);
     if (merged.length < limit && aiIndex < aiTracks.length) add(aiTracks[aiIndex++]);
