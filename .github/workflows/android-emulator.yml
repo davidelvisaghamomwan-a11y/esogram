@@ -74,12 +74,13 @@ jobs:
           # requires this flag to allow TCG software CPU emulation.
           ANDROID_I_WANT_MY_TCG: 'yes'
         with:
-          api-level: 35
-          target: google_apis
+          api-level: 30
+          target: default
           arch: x86_64
           profile: pixel_6
           disable-animations: true
           emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 2048
           script: |
             mkdir -p artifacts/emulator
             adb wait-for-device
@@ -98,7 +99,7 @@ jobs:
               echo "::error::Esogram crashed during emulator startup"
               exit 1
             fi
-            echo "Esogram stayed running on the Pixel 6 API 35 emulator."
+            echo "Esogram stayed running on the Pixel 6 API 30 emulator."
 
       - name: Upload emulator evidence
         if: always()
