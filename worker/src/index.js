@@ -7540,7 +7540,13 @@ async function serveMedia(request, env, params) {
   }
   // AI character files are small. Read them fully before answering so no
   // storage stream is left running after the response goes out.
-  if (body && kind === 'ai-character' && object.size <= 15 * 1024 * 1024) {
+  // Small byte-range pieces (what players ask for) are read in full too, for
+  // every media kind, so no storage stream outlives the response.
+  const MB = 1024 * 1024;
+  const buffered = range && object.range
+    ? Number(object.range.length) <= 8 * MB
+    : kind === 'ai-character' && object.size <= 15 * MB;
+  if (body && buffered) {
     body = await object.arrayBuffer();
   }
   // `range` also describes a full read, so the 206 answer needs a real request
