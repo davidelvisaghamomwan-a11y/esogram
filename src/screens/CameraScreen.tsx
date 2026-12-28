@@ -429,7 +429,9 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
 
   const switchCaptureMode = (next: CaptureMode) => {
     if (captureModeRef.current === next) return;
-    cameraReadyRef.current = false;
+    // On web expo-camera keeps the same stream when only picture/video mode
+    // changes, so onCameraReady does not fire again. Keep the ready flag.
+    if (Platform.OS !== 'web') cameraReadyRef.current = false;
     captureModeRef.current = next;
     setCaptureMode(next);
   };
@@ -1642,7 +1644,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
         <CameraEffectSheet visible effectId={effectId} arPackageId={arPackage?.effect.id}
           onClose={() => { setEffectsOpen(false); }}
           onSelectEffect={(id) => selectEffect(id)}
-          onActivate={(pkg) => { void activateArEffect(pkg); }}
+          onActivate={(pkg) => { setEffectsOpen(false); void activateArEffect(pkg); }}
           onDeleted={(id) => { if (arPackageRef.current?.effect.id === id) selectEffect('normal'); }}
           onSavedIdsChange={setSavedEffectIds}
           floatingAction={shutter} />
