@@ -51,6 +51,7 @@ import { confirm } from '@/utils/confirm';
 import { goReplace } from '@/utils/navigation';
 import { restoreAndroidHome } from '@/lib/androidHomeLaunch';
 import { launchedFromDeepLink, readBackgroundResume } from '@/lib/backgroundResume';
+import { ensureLaunchCleanup } from '@/lib/launchCleanup';
 import { auth, authPersistenceReady, restoreSavedLoginPersistence } from '@/lib/firebase';
 import { dobProblem, isoFromParts, partsFromISO, type DobParts } from '@/lib/dob';
 import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
@@ -151,6 +152,7 @@ export default function App() {
   };
 
   const coldStartDestination = async (): Promise<string> => {
+    await ensureLaunchCleanup();
     if (Platform.OS === 'web' || reactivateMode || cancelDeletionMode) return '/home';
     if (await launchedFromDeepLink()) return '/home';
     return (await readBackgroundResume(auth?.currentUser?.uid ?? '')) ?? '/home';
