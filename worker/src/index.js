@@ -350,6 +350,20 @@ let schemaSetup = { running: false, startedAt: 0 };
 const SCHEMA_SETUP_STALE_MS = 15000;
 
 async function ensureSchema(env) {
+  if (schemaReady) return;
+  // Fast path: on an already-migrated database, skip the heavy batch DDL +
+  // PRAGMA + index replay on cold isolate startup (~2.5-3s saved).
+  try {
+    const probe = await one(
+      env,
+      `SELECT COUNT(*) AS present FROM sqlite_master
+        WHERE type='table' AND name IN ('users','posts','reposts','auth_sessions','home_page_cache','ai_characters','support_reports','support_email_notifications','resend_webhook_events')`
+    );
+    if (Number(probe?.present) === 9) {
+      schemaReady = true;
+      return;
+    }
+  } catch { /* Fall through to full initialization. */ }
   while (!schemaReady) {
     const stale = !schemaSetup.running || Date.now() - schemaSetup.startedAt > SCHEMA_SETUP_STALE_MS;
     if (stale) {
