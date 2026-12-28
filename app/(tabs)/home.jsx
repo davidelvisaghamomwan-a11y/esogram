@@ -64,6 +64,7 @@ import {
   recordAdEvent,
 } from '@/lib/api';
 import { isFeedApiConfigured, loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
+import { fetchAllFollowingRemote } from '@/lib/followApi';
 import { readCachedAi, readCachedHome, syncHomeCache, writeCachedAi, writeCachedHome } from '@/lib/feedCache';
 import { takeAndroidHomePage, takeAndroidHomeProfile } from '@/lib/androidHomeLaunch';
 import { cacheMediaSource, freshSection, readBackgroundContent } from '@/lib/backgroundContentCache';
@@ -754,6 +755,13 @@ const Home = () => {
           // An account made before the username rule changed must choose a new
           // handle before it can use the app. Staff never get this flag.
           if (user.usernameNeedsChange) router.replace('/username/fix');
+          // The Worker owns the follow graph. Sync the signed-in account's
+          // following list so feed headers do not show Follow for accounts
+          // this user already follows on another session or device.
+          const handle = user.username.trim().toLowerCase();
+          void fetchAllFollowingRemote(handle).then((names) => {
+            if (names && alive) useProfileStore.getState().syncFollowing(handle, names);
+          }).catch(() => {});
           // Ask the Worker too: a moderator or the administrator is verified by
           // role, and this keeps the tick after a stored state says otherwise.
           if (user.isVerified) useVerifiedStore.getState().refreshStatus().catch(() => {});

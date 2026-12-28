@@ -773,7 +773,19 @@ async function similarUsersForPosts(env, neighbors, postIds, nowIso) {
 
 // Score the full eligible inventory in bounded D1 reads. A chronological
 // key is only a scan cursor: it never sets the order of the response.
-async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
+/** Deterministic shuffle for one Home session, driven by the cursor seed. */
+function seededShuffle(list, seed) {
+  const copy = [...list];
+  let state = (Number(seed) >>> 0) || 1;
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    const j = state % (i + 1);
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+async function rankedSurfaceRows(env, viewer, surface, offset, limit, options = {}) {
   // Newest candidates scored per ranked page request, so one request has bounded work.
   const RANKED_CANDIDATE_LIMIT = 1000;
   const id = viewer.id;
@@ -919,7 +931,11 @@ async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
   let ordered;
   if (home) {
     const unseenOrdered = diversify(rankedRows.filter((row) => !row.seen));
-    const seenOrdered = diversify(rankedRows.filter((row) => row.seen), 0, unseenOrdered.at(-1) ?? null);
+    const seenRows = rankedRows.filter((row) => row.seen);
+    // Seen posts are mixed with a new seed for each Home open, so the same
+    // post does not sit at the top every time after the user has seen it.
+    const seenPool = Number.isInteger(options.seenSeed) ? seededShuffle(seenRows, options.seenSeed) : seenRows;
+    const seenOrdered = diversify(seenPool, 0, unseenOrdered.at(-1) ?? null);
     ordered = [...unseenOrdered, ...seenOrdered];
   } else {
     ordered = diversify(rankedRows, 2);
@@ -942,14 +958,25 @@ async function rankedSurfaceRows(env, viewer, surface, offset, limit) {
 
 async function rankedHomeRows(env, viewer, cursorValue, limit) {
   let offset = 0;
+  let seenSeed;
+  let seedFromCursor = false;
   if (cursorValue) {
     try {
       const parsed = JSON.parse(atob(cursorValue));
-      if (parsed?.v === 2 && Number.isSafeInteger(parsed.offset) && parsed.offset >= 0) offset = parsed.offset;
+      if (parsed?.v === 2 && Number.isSafeInteger(parsed.offset) && parsed.offset >= 0) {
+        offset = parsed.offset;
+        if (Number.isSafeInteger(parsed.seed)) { seenSeed = parsed.seed; seedFromCursor = true; }
+      }
     } catch { /* treat as first page */ }
   }
-  const result = await rankedSurfaceRows(env, viewer, 'home', offset, limit);
-  return { rows: result.rows, next: result.more ? btoa(JSON.stringify({ v: 2, offset: offset + limit })) : null };
+  // A new Home open gets a new seen-post order. A cursor keeps that order for
+  // later pages; an old cursor with no seed stays deterministic.
+  if (!cursorValue) seenSeed = Math.floor(Math.random() * 0x7fffffff);
+  const result = await rankedSurfaceRows(env, viewer, 'home', offset, limit, { seenSeed });
+  return {
+    rows: result.rows,
+    next: result.more ? btoa(JSON.stringify({ v: 2, offset: offset + limit, ...(Number.isSafeInteger(seenSeed) && (seedFromCursor || !cursorValue) ? { seed: seenSeed } : {}) })) : null,
+  };
 }
 
 async function saveEngagement(env, userId, postId, signal) {

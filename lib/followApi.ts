@@ -87,6 +87,33 @@ export async function fetchFollowingRemote(
   }
 }
 
+/**
+ * Every account the user follows, from all pages of the following list.
+ * Returns null when offline or when the first page fails, so the caller keeps
+ * the local cache instead of clearing it.
+ */
+export async function fetchAllFollowingRemote(username: string): Promise<string[] | null> {
+  if (!isApiConfigured) return null;
+  const names: string[] = [];
+  let page = 1;
+  for (let guard = 0; guard < 200; guard += 1) {
+    let data: FollowListPage;
+    try {
+      data = await apiRequest<FollowListPage>(FOLLOW_ENDPOINTS.following(username, page));
+    } catch {
+      return guard === 0 ? null : names;
+    }
+    const users = Array.isArray(data.users) ? data.users : [];
+    for (const user of users) {
+      if (typeof user?.username === 'string' && user.username) names.push(user.username);
+    }
+    const next = Number(data.next_page ?? data.nextPage ?? 0);
+    if (!Number.isFinite(next) || next <= page) break;
+    page = next;
+  }
+  return names;
+}
+
 /** POST /follow/:username — the Worker decides whether this is a follow or request. */
 export async function followRemote(
   username: string

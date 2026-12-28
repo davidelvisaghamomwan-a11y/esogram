@@ -64,6 +64,8 @@ export type ProfileState = {
   updateAvatar: (uri: string) => void;
   replaceMe: (username: string) => void;
   setAuthenticatedProfile: (profile: { id: string; username: string; displayName: string; avatar: string; bio: string; website: string | null; gender?: string | null; pronouns?: string | null; isVerified?: boolean }) => void;
+  /** Replaces the signed-in account's following list with the Worker answer. */
+  syncFollowing: (username: string, usernames: string[]) => void;
   /** PUT /users/me { username }: moves every row that carries the handle. */
   renameMe: (nextUsername: string) => boolean;
   toggleFollow: (username: string) => void;
@@ -274,6 +276,13 @@ export const useProfileStore = create<ProfileState>()(
           } : {}),
         });
       },
+
+      syncFollowing: (username, usernames) =>
+        set((state) => {
+          if (state.me !== username) return {};
+          const unique = Array.from(new Set(usernames.filter((name) => typeof name === 'string' && name && name !== username)));
+          return { following: { ...state.following, [username]: unique } };
+        }),
 
       renameMe: (nextUsername) => {
         const next = nextUsername.trim().toLowerCase();
@@ -796,7 +805,7 @@ const LEGACY_DEMO_STORAGE_KEY = 'instaclone.profile.v1';
  */
 function persistedFields(state: ProfileState): Record<string, unknown> {
   const {
-    updateUser, updateAvatar, replaceMe, setAuthenticatedProfile, renameMe, toggleFollow, removeFollower, toggleSave,
+    updateUser, updateAvatar, replaceMe, setAuthenticatedProfile, syncFollowing, renameMe, toggleFollow, removeFollower, toggleSave,
     toggleLikePost, toggleLikeReel, toggleLikeStory, addComment, addPost, addReel,
     addLink, updateLink, deleteLink, removeLink, toggleLinkVisible, moveLink, trackLinkClick, addHighlight,
     renameHighlight, deleteHighlight, restoreArchivePost, deleteArchivePost, blockUser, unblock, removeTagFromPost, addCollection, addToCollection, removeFromCollection, renameCollection, deleteCollection,

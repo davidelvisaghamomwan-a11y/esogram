@@ -1,6 +1,5 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Image, Platform, Pressable as RNPressable, StyleSheet, Text, View, type ImageStyle, type StyleProp } from 'react-native';
+import { ActivityIndicator, AppState, Image, Platform, StyleSheet, View, type ImageStyle, type StyleProp } from 'react-native';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import type { Story } from '@/lib/storyData';
@@ -88,7 +87,8 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
     playerSource ? 'loading' : 'error'
   );
   const poster = story.image;
-  const first = useRef(true);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
 
   useEffect(() => {
     setStatus(playerSource ? 'loading' : 'error');
@@ -109,6 +109,10 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
         if (next === 'readyToPlay') {
           setStatus('ready');
           callbacks.current.onReady?.();
+          // Start as soon as the clip can play, without waiting for a tap.
+          if (!pausedRef.current) {
+            try { player.play(); } catch { /* released player */ }
+          }
         }
         if (next === 'error') {
           setStatus('error');
@@ -130,26 +134,14 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
         player.pause();
         return;
       }
-      // Browsers start muted to allow autoplay; the viewer can enable sound.
+      // The video starts muted, so playback starts without a tap.
       player.play();
-      first.current = false;
     } catch {
       // The native player may already be released when the editor closes.
     }
   }, [paused, player]);
 
   const playingEvent = useEvent(player, 'playingChange', { isPlaying: player.playing });
-  // A browser can refuse to start a video with sound without a tap. When the
-  // preview stays still, this button starts it and the sound is full.
-  const [blocked, setBlocked] = useState(false);
-  useEffect(() => {
-    if (paused || playingEvent.isPlaying) {
-      setBlocked(false);
-      return;
-    }
-    const timer = setTimeout(() => setBlocked(!player.playing), 900);
-    return () => clearTimeout(timer);
-  }, [paused, player, playingEvent.isPlaying]);
 
   return (
     <View style={styles.fill}>
@@ -170,21 +162,6 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
         <View style={styles.spinner} pointerEvents="none">
           <ActivityIndicator color="#FFFFFF" size="large" />
         </View>
-      ) : null}
-      {blocked && status !== 'error' ? (
-        <RNPressable
-          style={styles.playOverlay}
-          onPress={() => {
-            setBlocked(false);
-            player.play();
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Play the video">
-          <View style={styles.playCircle}>
-            <Ionicons name="play" size={26} color="#000000" />
-          </View>
-          <Text style={styles.playText}>Tap to play</Text>
-        </RNPressable>
       ) : null}
     </View>
   );
@@ -273,19 +250,4 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     backgroundColor: STORY.background,
   },
-  playOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  playCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: 'rgba(255,255,255,0.92)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  playText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
 });
