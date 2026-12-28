@@ -5390,6 +5390,9 @@ async function createPost(request, env) {
         compressionFormat: safeText(rawMedia.format, 40),
       }
     : null;
+  // The main file must really be in storage before a post is saved. A row
+  // that points at a missing file is how broken reels were created.
+  if (!(await env.FILES.head(imageKey))) throw new HttpError(400, 'invalid_media', 'Uploaded media is missing');
   const scans = [await inspectR2Media(env, imageKey, mediaType === 'video' ? 'video/mp4' : 'image/jpeg')];
   if (posterKey && posterKey !== imageKey) scans.push(await inspectR2Media(env, posterKey, 'image/jpeg'));
   for (const slide of slides) {

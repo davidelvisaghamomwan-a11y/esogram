@@ -172,12 +172,15 @@ async function publishVideoReelInner(input: {
   input.onProgress(40, 'Preparing video qualities');
   let highQuality = uploadInput;
   let lowQuality: typeof uploadInput | null = null;
+  let hd: typeof uploadInput | null = null;
   try {
-    const hd = await makeReelVariantVideo(uploadInput, 720, { signal: input.signal });
-    if (hd) highQuality = hd;
+    hd = await makeReelVariantVideo(uploadInput, 720, { signal: input.signal });
   } catch (error) {
     if (input.signal.aborted) throw error;
   }
+  // Fail closed: never publish the unconverted original as the reel's main file.
+  if (!hd) throw new Error('This video could not be converted to a playable format. Please try again.');
+  highQuality = hd;
   try {
     lowQuality = (await makeReelVariantVideo(uploadInput, 360, { signal: input.signal })) ?? (await makeLowQualityVideo(uploadInput, { signal: input.signal }));
   } catch (error) {
