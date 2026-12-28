@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verifyDomainDeployment } from './check-domain-deployment.mjs';
+import { verifyDomainDeployment, verifyCanonicalRedirects } from './check-domain-deployment.mjs';
 
 const expected = [{ target: { package_name: 'com.esogram.app', sha256_cert_fingerprints: ['test'] } }];
 const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
@@ -61,4 +61,26 @@ test('retries a temporary network failure', async () => {
   const options = scenario([unavailable, good()]);
   await verifyDomainDeployment('https://example.test', expected, options);
   assert.deepEqual(options.counts(), { calls: 6, waits: 1 });
+});
+
+test('redirects HTTP and www website aliases to HTTPS apex', async () => {
+  const expectedRedirects = new Map([
+    ['http://esogram.com/', 'https://esogram.com/'],
+    ['http://www.esogram.com/', 'https://esogram.com/'],
+    ['https://www.esogram.com/', 'https://esogram.com/'],
+  ]);
+  const seen = [];
+  await verifyCanonicalRedirects(async (url, options) => {
+    assert.equal(options.redirect, 'manual');
+    seen.push(url);
+    return Response.redirect(expectedRedirects.get(url), 301);
+  });
+  assert.deepEqual(seen, [...expectedRedirects.keys()]);
+});
+
+test('rejects a public alias that does not redirect to the canonical host', async () => {
+  await assert.rejects(
+    verifyCanonicalRedirects(async () => new Response('ok', { status: 200 })),
+    /must return HTTP 301/
+  );
 });
