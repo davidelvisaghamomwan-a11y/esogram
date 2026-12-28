@@ -7151,17 +7151,17 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             scrollEnabled={railLayout.scrollEnabled} showsVerticalScrollIndicator={false} nestedScrollEnabled>
           {clip.type === 'video' ? (
             <>
-              <EditorIcon rail iconOnly railTitle="Save" label="Save edited video" icon="download-outline" disabled={templatesOpen || busy}
-                onPress={() => { closeCanvasSheet(); void downloadEdited(); }} />
-              <EditorIcon rail iconOnly railTitle="Templates" label="Templates" icon="film-outline" selected={templatesOpen} disabled={busy}
-                onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
+              <EditorIcon rail iconOnly railTitle="Edit" label="Edit timeline" icon="cut-outline" selected={multiTrackOpen} disabled={templatesOpen || busy}
+                onPress={() => { closeCanvasSheet(); setPanel(null); setSelection(null); setMultiTrackOpen(true); }} />
               <EditorIcon rail iconOnly railTitle="Text" label="Add text" glyph="Aa" disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
               <EditorIcon rail iconOnly railTitle="Stickers" label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setDrawerTab('stickers'); setReplaceStickerId(null); setPanel('stickers'); }} />
               <EditorIcon rail iconOnly railTitle="Effects" label="Effects" icon="sparkles-outline" selected={panel === 'effects'} disabled={templatesOpen || busy} onPress={() => openPanel('effects')} />
               <EditorIcon rail iconOnly railTitle="Filters" label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
-              <EditorIcon rail iconOnly railTitle="More" label="More video tools" icon="add" disabled={templatesOpen || busy}
-                onPress={() => { closeCanvasSheet(); setMoreOpen(true); }} />
+              <EditorIcon rail iconOnly railTitle="Captions" label="Auto captions" glyph="CC" selected={captionsOpen} disabled={templatesOpen || busy}
+                onPress={() => { closeCanvasSheet(); setPanel(null); setSelection(null); setCaptionsOpen(true); }} />
               <EditorIcon rail iconOnly railTitle="Voiceover" label="Voiceover" icon="mic-outline" selected={voiceOpen} disabled={templatesOpen || busy} onPress={() => openVoiceover()} />
+              <EditorIcon rail iconOnly railTitle="Save" label="Save edited video" icon="download-outline" disabled={templatesOpen || busy}
+                onPress={() => { closeCanvasSheet(); void downloadEdited(); }} />
               <EditorIcon rail iconOnly railTitle="More" label="Show more video tools" icon="chevron-down" disabled={templatesOpen || busy}
                 onPress={() => { closeCanvasSheet(); setMoreOpen(true); }} />
             </>
@@ -7299,8 +7299,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         <SwipeSheet inline styles={styles} bottomInset={storyFooterVisible ? storyFooterHeight : 0} onClose={() => setMoreOpen(false)} closeLabel="Close more tools">
           <View style={styles.gridRow}>
             <GridTool styles={styles} label="Draw" icon="pencil-outline" disabled={busy} onPress={() => { setMoreOpen(false); startDrawing(); }} />
+            <GridTool styles={styles} label="Templates" icon="film-outline" disabled={busy} onPress={() => { setMoreOpen(false); setTemplatesOpen(true); }} />
             <GridTool styles={styles} label="Cover" icon="image-outline" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); openCoverEditor(); }} />
-            <GridTool styles={styles} label="Voiceover" icon="ellipse" disabled={busy} onPress={() => { setMoreOpen(false); openVoiceover(); }} />
+            <GridTool styles={styles} label="Voiceover" icon="mic-outline" disabled={busy} onPress={() => { setMoreOpen(false); openVoiceover(); }} />
             <GridTool styles={styles} label="Captions" glyph="CC" disabled={busy} onPress={() => { setMoreOpen(false); setPanel(null); setSelection(null); setCaptionsOpen(true); }} />
             {clip.type === 'video' ? (
               <>

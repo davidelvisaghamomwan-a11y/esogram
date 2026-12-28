@@ -620,10 +620,10 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
         <Ionicons name="chevron-down" color={chrome.text} size={24} />
       </Pressable>
       {([
-        { id: 'split', icon: 'pause', name: editNames[0] },
+        { id: 'split', icon: 'cut-outline', name: editNames[0] },
         { id: 'speed', icon: 'speedometer-outline', name: editNames[1] },
         { id: 'delete', icon: 'trash-outline', name: editNames[2] },
-        { id: 'voice', icon: 'mic-outline', name: editNames[3] },
+        { id: 'voice', icon: 'stats-chart-outline', name: editNames[3] },
         { id: 'motion', icon: 'walk-outline', name: editNames[4] },
       ] as const).map((item) => {
         const disabled = splitting || (item.id === 'delete' ? clips.length <= 1 : item.id === 'motion' ? activeClip?.type !== 'video' || !onOpenMotionBlur : (item.id === 'speed' || item.id === 'voice') ? activeClip?.type !== 'video' : item.id !== 'split');
