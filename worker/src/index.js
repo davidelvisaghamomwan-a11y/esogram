@@ -2800,7 +2800,7 @@ async function sendFcmPush(env, userId, tokens, body, data) {
  * service; native FCM tokens go straight to Firebase. A missing Firebase
  * secret turns off only the FCM half, so an Expo token still arrives.
  */
-const NOTIFICATION_WHITELIST = new Set(['like', 'comment', 'comment_reply', 'comment_like', 'follow', 'like_reel', 'reel_like']);
+const NOTIFICATION_WHITELIST = new Set(['like', 'comment', 'comment_reply', 'comment_like', 'follow', 'like_reel', 'reel_like', 'repost']);
 const DM_NOTIFICATION_TYPES = new Set(['message', 'message_request_accepted', 'story_like', 'story_reply']);
 const ALLOWED_NOTIFICATION_TYPES = new Set([...NOTIFICATION_WHITELIST, ...DM_NOTIFICATION_TYPES, 'moderation_removed']);
 
@@ -2863,6 +2863,7 @@ async function sendPush(env, userId, actorId, type, postId = null, extra = {}) {
               : type === 'comment_like'
                 ? handle + ' liked your comment'
                 : type === 'follow' ? handle + ' started following you'
+                : type === 'repost' ? handle + ' reposted your post'
                 : type === 'message_request_accepted' ? handle + ' accepted your message request'
                 : handle + ' sent you an update';
     // Keep the old fields for installed clients. The new pair only names known screens.
