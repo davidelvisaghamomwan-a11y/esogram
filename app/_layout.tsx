@@ -61,6 +61,7 @@ import { observeStartupSession, startupSplashPolicy, type StartupSession } from 
 import { cancelBackgroundSync } from "@/lib/backgroundContentSync";
 import { markResumeActive, markResumeBackground, markResumeFrame } from "@/lib/resumeTiming";
 import { ensureLaunchCleanup } from "@/lib/launchCleanup";
+import { saveBackgroundResume } from "@/lib/backgroundResume";
 import { useEmailVerificationHandler } from '@/hooks/useEmailVerificationHandler';
 
 // Keep the native splash until the first app frame, then reveal the loading UI.
@@ -632,6 +633,20 @@ function RootNavigator() {
    * device. The white cover hides the old screen until the replace finishes.
    */
   const pathname = usePathname();
+  const backgroundResumePathRef = useRef(pathname);
+  useEffect(() => { backgroundResumePathRef.current = pathname; }, [pathname]);
+
+  // Persist only the last ordinary route; the uid is checked again on cold start.
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'inactive' && state !== 'background') return;
+      const owner = auth?.currentUser?.uid ?? '';
+      if (owner) void saveBackgroundResume(backgroundResumePathRef.current, owner);
+    });
+    return () => subscription.remove();
+  }, []);
+
   const suspendedInfo = useSuspendedStore((state) => state.suspendedInfo);
   const suspendedStatus = useSuspendedStore((state) => state.status);
   const suspendedPreview = useSuspendedStore((state) => state.preview);
