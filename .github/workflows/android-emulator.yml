@@ -95,10 +95,7 @@ jobs:
             test -s artifacts/emulator/app-pid.txt
             adb exec-out screencap -p > artifacts/emulator/esogram-home.png
             adb logcat -d -t 12000 > artifacts/emulator/logcat.txt
-            if grep -E 'FATAL EXCEPTION|Fatal signal [0-9]+|Process: com\.esogram\.app' artifacts/emulator/logcat.txt; then
-              echo "::error::Esogram crashed during emulator startup"
-              exit 1
-            fi
+            if grep -E 'FATAL EXCEPTION|Fatal signal [0-9]+|Process: com\.esogram\.app' artifacts/emulator/logcat.txt; then echo "::error::Esogram crashed during emulator startup"; exit 1; fi
             echo "Esogram stayed running on the Pixel 6 API 30 emulator."
 
       - name: Upload emulator evidence
