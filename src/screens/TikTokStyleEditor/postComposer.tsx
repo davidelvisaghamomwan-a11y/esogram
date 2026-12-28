@@ -263,8 +263,6 @@ export function EditorPostComposer({ backHandler, draft, onDetails, caption, onC
         </View>
       </ScrollView>
       {invalidCaption || insertionError || error ? <Text accessibilityRole="alert" style={styles.error}>{invalidCaption || insertionError || error}</Text> : null}
-      {progress ? <View accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round(progress.value) }}
-        style={styles.progress}><ActivityIndicator color={EDITOR_PINK} /><Text style={styles.label}>{progress.label} {Math.round(progress.value)}%</Text></View> : null}
       <View style={styles.dock}>
         <Pressable accessibilityRole="button" disabled={busy} style={styles.draft} onPress={onDraft}><Ionicons name="archive-outline" size={20} color="#171717" /><Text style={styles.title}>Drafts</Text></Pressable>
         <Pressable accessibilityRole="button" disabled={busy || !!invalidCaption} style={[styles.post, invalidCaption ? { opacity: 0.5 } : null]} onPress={onPost}><Ionicons name="arrow-up-circle" size={21} color="#fff" /><Text style={styles.postLabel}>{draft.scheduledAt ? 'Schedule' : error ? 'Retry post' : 'Post'}</Text></Pressable>
