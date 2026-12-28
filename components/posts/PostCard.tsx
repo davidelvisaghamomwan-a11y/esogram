@@ -91,6 +91,9 @@ type Props = {
   canDelete?: boolean;
   /** The caller removes the post from its list and calls the Worker. */
   onDelete?: (post: FeedPost) => void;
+  /** Home keeps its own post list; the caller updates the row and calls the Worker. */
+  onToggleLike?: (post: FeedPost) => void;
+  onToggleSave?: (post: FeedPost) => void;
   /** True when this own post is pinned on the owner's profile grid. */
   pinned?: boolean;
   /** Own profile only: the caller updates the pin state and returns the result. */
@@ -105,7 +108,7 @@ type Props = {
  * The card owns every link inside it, so a caption hashtag, a place tag, a
  * commenter name and the three-dot menu all land on their own deep-link route.
  */
-export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, onPlaybackStarted, labels: overrides, canDelete, onDelete, pinned = false, onTogglePin, isTaggedView = false }: Props) {
+export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, onPlaybackStarted, labels: overrides, canDelete, onDelete, onToggleLike, onToggleSave, pinned = false, onTogglePin, isTaggedView = false }: Props) {
   const theme = useTheme();
   const router = useRouter();
   const labels = { ...DEFAULT_LABELS, ...overrides };
@@ -114,12 +117,12 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   const followingMap = useProfileStore((state) => state.following);
   const unfollowUser = useFollowStore((state) => state.unfollowUser);
 
-  const liked = useFeedStore(
-    (state) => Boolean(state.likedIds[post.id] ?? post.likedByMe)
-  );
-  const saved = useFeedStore(
-    (state) => state.savedIds.includes(post.id) || post.savedByMe
-  );
+  const storeLiked = useFeedStore((state) => state.likedIds[post.id]);
+  const storeSaved = useFeedStore((state) => state.savedIds.includes(post.id));
+  // A caller that owns the post list updates this row directly; otherwise the
+  // feed store is the source of truth for the action bar.
+  const liked = onToggleLike ? post.likedByMe : Boolean(storeLiked ?? post.likedByMe);
+  const saved = onToggleSave ? post.savedByMe : storeSaved || post.savedByMe;
   const likedIds = useFeedStore((state) => state.commentLikes);
   const toggleLike = useFeedStore((state) => state.toggleLike);
   const toggleSave = useFeedStore((state) => state.toggleSave);
@@ -228,12 +231,16 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
   const like = () => {
     if (!guardRestrictedAction('like')) return;
     haptic();
-    toggleLike(post.id);
+    if (onToggleLike) onToggleLike(post);
+    else toggleLike(post.id);
   };
 
   const doubleTapLike = () => {
     if (!guardRestrictedAction('like')) return;
-    if (!liked) toggleLike(post.id);
+    if (!liked) {
+      if (onToggleLike) onToggleLike(post);
+      else toggleLike(post.id);
+    }
     haptic();
     setBurst((value) => value + 1);
   };
@@ -505,7 +512,8 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         onShare={openShare}
         onSave={() => {
           haptic();
-          toggleSave(post.id);
+          if (onToggleSave) onToggleSave(post);
+          else toggleSave(post.id);
         }}
         gift={
           <GiftButton
