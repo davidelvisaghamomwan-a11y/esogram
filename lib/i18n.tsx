@@ -264,6 +264,7 @@ export type Strings = {
     noSaved: string;
     noRecent: string;
     noMusic: string;
+    musicNotConfigured: string;
     searchPrompt: string;
   };
   editor: {
@@ -551,6 +552,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       noSaved: 'No saved music yet.',
       noRecent: 'No recent music yet.',
       noMusic: 'No music found.',
+      musicNotConfigured: 'Music search is off on this server. Music from AI character posts shows here automatically.',
       searchPrompt: 'Type a song or artist to search.',
     },
     editor: {
@@ -836,6 +838,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       noSaved: 'Aún no hay música guardada.',
       noRecent: 'Aún no hay música reciente.',
       noMusic: 'No se encontró música.',
+      musicNotConfigured: 'La búsqueda de música está desactivada en este servidor. La música de personajes de IA aparece aquí automáticamente.',
       searchPrompt: 'Escribe una canción o artista para buscar.',
     },
     editor: {
@@ -1121,6 +1124,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       noSaved: 'Aucune musique enregistrée.',
       noRecent: 'Aucune musique récente.',
       noMusic: 'Aucune musique trouvée.',
+      musicNotConfigured: 'La recherche de musique est désactivée sur ce serveur. La musique des personnages IA apparaît ici automatiquement.',
       searchPrompt: 'Écris une chanson ou un artiste à rechercher.',
     },
     editor: {
@@ -1406,6 +1410,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       noSaved: 'Noch keine gespeicherte Musik.',
       noRecent: 'Noch keine aktuelle Musik.',
       noMusic: 'Keine Musik gefunden.',
+      musicNotConfigured: 'Die Musiksuche ist auf diesem Server aus. Musik aus KI-Charakter-Posts erscheint hier automatisch.',
       searchPrompt: 'Tippe einen Song oder Künstler ein, um zu suchen.',
     },
     editor: {

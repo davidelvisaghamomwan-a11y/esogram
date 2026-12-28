@@ -25,14 +25,23 @@ const CATALOGUE_TTL_MS = 60_000;
 const CATALOGUE_CACHE_LIMIT = 32;
 const catalogue = new Map<string, { rows: (AudiusTrack | AudiusArtist)[]; expires: number }>();
 const inFlight = new Map<string, Promise<(AudiusTrack | AudiusArtist)[]>>();
+let musicSearchConfigured = true;
+
+/** False when the Worker has no Audius key and serves local tracks only. */
+export function isMusicSearchConfigured(): boolean {
+  return musicSearchConfigured;
+}
+
+type CatalogueResponse<T extends AudiusTrack | AudiusArtist, F extends 'tracks' | 'artists'> = Partial<Record<F, T[]>> & { audiusConfigured?: boolean };
 
 function fetchCatalogue<T extends AudiusTrack | AudiusArtist>(path: string, field: 'tracks' | 'artists', signal?: AbortSignal): Promise<T[]> {
-  if (signal) return apiRequest<Partial<Record<typeof field, T[]>>>(path, { signal }, 4000).then((result) => result[field] ?? []);
+  if (signal) return apiRequest<CatalogueResponse<T, typeof field>>(path, { signal }, 4000).then((result) => result[field] ?? []);
   const hit = catalogue.get(path);
   if (hit && hit.expires > Date.now()) return Promise.resolve(hit.rows as T[]);
   const pending = inFlight.get(path);
   if (pending) return pending as Promise<T[]>;
-  const request = apiRequest<Partial<Record<typeof field, T[]>>>(path).then((result) => {
+  const request = apiRequest<CatalogueResponse<T, typeof field>>(path).then((result) => {
+    if (typeof result.audiusConfigured === 'boolean') musicSearchConfigured = result.audiusConfigured;
     const rows = result[field] ?? [];
     catalogue.delete(path);
     if (catalogue.size >= CATALOGUE_CACHE_LIMIT) {
@@ -41,6 +50,9 @@ function fetchCatalogue<T extends AudiusTrack | AudiusArtist>(path: string, fiel
     }
     catalogue.set(path, { rows, expires: Date.now() + CATALOGUE_TTL_MS });
     return rows;
+  }).catch((err: unknown) => {
+    if ((err as { code?: string })?.code === 'music_not_configured') musicSearchConfigured = false;
+    throw err;
   }).finally(() => inFlight.delete(path));
   inFlight.set(path, request);
   return request;

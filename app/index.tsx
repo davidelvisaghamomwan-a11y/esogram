@@ -50,6 +50,8 @@ import { useNotificationStore } from '@/store/notificationStore';
 import { confirm } from '@/utils/confirm';
 import { goReplace } from '@/utils/navigation';
 import { restoreAndroidHome } from '@/lib/androidHomeLaunch';
+import { launchedFromDeepLink, readBackgroundResume } from '@/lib/backgroundResume';
+import { ensureLaunchCleanup } from '@/lib/launchCleanup';
 import { auth, authPersistenceReady, restoreSavedLoginPersistence } from '@/lib/firebase';
 import { dobProblem, isoFromParts, partsFromISO, type DobParts } from '@/lib/dob';
 import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
@@ -149,6 +151,13 @@ export default function App() {
     return true;
   };
 
+  const coldStartDestination = async (): Promise<string> => {
+    await ensureLaunchCleanup();
+    if (Platform.OS === 'web' || reactivateMode || cancelDeletionMode) return '/home';
+    if (await launchedFromDeepLink()) return '/home';
+    return (await readBackgroundResume(auth?.currentUser?.uid ?? '')) ?? '/home';
+  };
+
   // Restore an existing Firebase session before showing the login form.
   // This keeps users signed in across force-closes and device restarts.
   useEffect(() => {
@@ -204,19 +213,24 @@ export default function App() {
               profile = null;
             }
             if (!active) return;
-            if (needsEmailVerification) {
+            if (needsEmailVerification && !profile?.emailVerified) {
               // The Worker confirms the email by code, so its flag is the truth.
-              router.replace(profile?.emailVerified ? '/home' : '/verify-email');
+              router.replace('/verify-email');
               return;
             }
-            router.replace('/home');
+            const destination = profile ? await coldStartDestination() : '/home';
+            if (!active) return;
+            router.replace(destination as never);
             return;
           }
         }
         const profile = await (Platform.OS === 'android' && !reactivateMode && !cancelDeletionMode
           ? restoreAndroidHome(fetchSessionUser, () => active)
           : fetchSessionUser());
-        if (active && profile) router.replace('/home');
+        if (active && profile) {
+          const destination = await coldStartDestination();
+          if (active) router.replace(destination as never);
+        }
       } catch (err) {
         // A temporary network/server failure must not erase the saved Firebase session.
         // A 403 disabled/suspended account is not temporary: open the reason page.

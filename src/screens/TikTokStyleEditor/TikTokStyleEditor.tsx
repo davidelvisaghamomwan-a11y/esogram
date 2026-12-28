@@ -47,7 +47,7 @@ import { buildEditorData, DEFAULT_CAPTION_STYLE, type CaptionItem, type CaptionS
 import { CaptionSheet } from './CaptionSheet';
 import { activeCaptionWord, applyCaptionStyle, captionDefaultY, captionExportWindows, captionFontStyle, captionWords, removeFillerWords, retimeCaptionText } from './captionModel';
 import { fetchGlobalTracks, formatTrackTime, type AudioTrack } from '@/lib/globalMusic';
-import { fetchAudiusWaveformPeaks } from '@/lib/audius';
+import { fetchAudiusWaveformPeaks, isMusicSearchConfigured } from '@/lib/audius';
 import { musicSheetDetents, nearestMusicDetent, type MusicDetent } from './musicSheetLayout';
 import { editorMusicStreamUrl } from '@/lib/audioPlayback';
 import { loadAutoMusic, rememberAutoMusic, reportAutoMusicDismissal } from '@/lib/autoMusic';
@@ -256,6 +256,7 @@ const PHOTO_EXPORT_WIDTH = 1080;
 const VOICE_MAX_SECONDS = 60;
 /** Voiceover starts at 30% volume so it sits under the original sound. */
 const DEFAULT_VOICE_VOLUME = 0.3;
+const STORY_AUDIENCE_ERROR = 'Choose Everyone or Close friends before sharing a Story.';
 type SoundTab = 'hot' | 'forYou' | 'favorites' | 'recent';
 const SOUND_TABS: { id: SoundTab; labelKey: 'hot' | 'forYou' | 'favorites' | 'recent' }[] = [
   { id: 'hot', labelKey: 'hot' },
@@ -1228,9 +1229,15 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const applyPrivacy = useCallback((patch: Partial<PostPrivacySettings>) => {
     setDetails((previous) => ({ ...previous, privacySettings: normalizePostPrivacy({ ...previous.privacySettings, ...patch }) }));
     void rememberPrivacy(patch);
-    if (patch.audience) useCreateStore.getState().setAudience(PHOTO_AUDIENCE[patch.audience]);
+    if (patch.audience) {
+      useCreateStore.getState().setAudience(PHOTO_AUDIENCE[patch.audience]);
+      setError((current) => current === STORY_AUDIENCE_ERROR ? null : current);
+    }
   }, []);
-  const setAudience = useCallback((value: PostAudience) => applyPrivacy({ audience: value }), [applyPrivacy]);
+  const setAudience = useCallback((value: PostAudience) => {
+    applyPrivacy({ audience: value });
+    setError((current) => current === STORY_AUDIENCE_ERROR ? null : current);
+  }, [applyPrivacy]);
   useEffect(() => {
     if (draft) return;
     let active = true;
@@ -2008,8 +2015,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   // The editor controls and dock hide under the music sheet.
   const railLayout = editorRailLayout(screenHeight - keyboardLift, insetTop, insetBottom, storyFooterHeight,
     clip?.type === 'video' ? 9 : clip?.type === 'photo' ? (photoRailExpanded ? PHOTO_RAIL_EXPANDED_TOOLS : PHOTO_RAIL_COLLAPSED_TOOLS) : undefined,
-    clip?.type === 'photo' ? PHOTO_RAIL_TOGGLE_HEIGHT : 0);
-  const storyFooterVisible = step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen && !templatesOpen;
+    clip?.type === 'photo' ? PHOTO_RAIL_TOGGLE_HEIGHT : 0, clip?.type === 'photo' && photoRailExpanded);
+  const storyFooterVisible = step === 'edit' && !drawing && !textEditing && !captionsOpen && !voiceOpen && !coverOpen && !soundOpen && !templatesOpen && !retouchOpen;
   const videoStageInset = !fullPortraitStage && (storyFooterVisible || soundOpen || textEditing) ? storyFooterHeight : 0;
   const videoStageHeight = Math.max(1, (textEditing ? textScreenHeight : screenHeight) - (textEditing || soundOpen ? 0 : keyboardLift) - videoStageTop - videoStageInset);
   const fittedVideoFrame = fitMediaFrame({ containerWidth: screenWidth, containerHeight: videoStageHeight, ratio: sourceAspect && (useSourceLandscapeFrame || originalPortrait) ? sourceAspect : videoRatioValue });
@@ -7003,8 +7010,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         <Animated.View pointerEvents={templatesOpen || autoCutOpen ? 'none' : 'box-none'}
           aria-hidden={templatesOpen || autoCutOpen} accessibilityElementsHidden={templatesOpen || autoCutOpen} importantForAccessibility={templatesOpen || autoCutOpen ? 'no-hide-descendants' : 'auto'}
           style={[styles.rightTools, clip.type === 'video' && styles.videoRightTools, clip.type === 'photo' && styles.photoRightTools, { top: railLayout.top, height: railLayout.height, opacity: railOpacity }, settingsOpen && styles.hiddenChrome]}>
-          <ScrollView style={[styles.rightToolsScroll, clip.type === 'video' && styles.videoRightTools, clip.type === 'photo' && styles.photoRightToolsScroll]} contentContainerStyle={styles.rightToolsContent}
-            scrollEnabled showsVerticalScrollIndicator={false} nestedScrollEnabled>
+          <ScrollView style={[styles.rightToolsScroll, clip.type === 'video' && styles.videoRightTools, clip.type === 'photo' && styles.photoRightToolsScroll]} contentContainerStyle={[styles.rightToolsContent, photoRailExpanded && styles.rightToolsContentCompact]}
+            scrollEnabled={railLayout.scrollEnabled} showsVerticalScrollIndicator={false} nestedScrollEnabled>
           {clip.type === 'video' ? (
             <>
               <EditorIcon rail iconOnly railTitle="Save" label="Save edited video" icon="download-outline" disabled={templatesOpen || busy}
@@ -7023,33 +7030,33 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             </>
           ) : (
             <>
-              <EditorIcon rail railTitle="Text" label="Add text" glyph="Aa" disabled={templatesOpen || busy || !editorFontsReady}
+              <EditorIcon compact={photoRailExpanded} rail railTitle="Text" label="Add text" glyph="Aa" disabled={templatesOpen || busy || !editorFontsReady}
                 onPress={() => { closeCanvasSheet(); onAddText(); }} />
-              <EditorIcon rail railTitle="Stickers" label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={templatesOpen || busy}
+              <EditorIcon compact={photoRailExpanded} rail railTitle="Stickers" label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={templatesOpen || busy}
                 onPress={() => { closeCanvasSheet(); setDrawerTab('stickers'); setReplaceStickerId(null); openPanel('stickers'); }} />
-              <EditorIcon rail railTitle="Filters" label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={templatesOpen || busy}
+              <EditorIcon compact={photoRailExpanded} rail railTitle="Filters" label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={templatesOpen || busy}
                 onPress={() => openPanel('filters')} />
-              <EditorIcon rail railTitle="Crop" label="Crop" icon="crop-outline" disabled={templatesOpen || busy}
+              <EditorIcon compact={photoRailExpanded} rail railTitle="Crop" label="Crop" icon="crop-outline" disabled={templatesOpen || busy}
                 onPress={() => { closeCanvasSheet(); setPhotoCropOpen(true); }} />
-              <EditorIcon rail railTitle="Add Yours" label="Add Yours"
+              <EditorIcon compact={photoRailExpanded} rail railTitle="Add Yours" label="Add Yours"
                 iconNode={<View style={styles.addYoursGlyph}><Ionicons name="add" size={20} color="#FFFFFF" /></View>}
                 disabled={templatesOpen || busy}
                 onPress={() => { closeCanvasSheet(); setReplaceStickerId(null); setDrawerTab('addYours'); openPanel('stickers'); }} />
-              <EditorIcon rail railTitle="Save" label="Save edited photo" icon="download-outline" disabled={templatesOpen || busy}
+              <EditorIcon compact={photoRailExpanded} rail railTitle="Save" label="Save edited photo" icon="download-outline" disabled={templatesOpen || busy}
                 onPress={() => { closeCanvasSheet(); void downloadEdited(); }} />
               {photoRailExpanded ? (
                 <>
-                  <EditorIcon rail railTitle="Adjust" label="Adjust" icon="options-outline" selected={photoAdjustOpen} disabled={templatesOpen || busy}
+                  <EditorIcon compact={photoRailExpanded} rail railTitle="Adjust" label="Adjust" icon="options-outline" selected={photoAdjustOpen} disabled={templatesOpen || busy}
                     onPress={() => { const wasOpen = photoAdjustOpen; closeCanvasSheet(); setPhotoAdjustOpen(!wasOpen); }} />
-                  <EditorIcon rail railTitle="Retouch" label="Retouch" icon="color-wand-outline" selected={retouchOpen} disabled={templatesOpen || busy}
+                  <EditorIcon compact={photoRailExpanded} rail railTitle="Retouch" label="Retouch" icon="color-wand-outline" selected={retouchOpen} disabled={templatesOpen || busy}
                     onPress={() => { const wasOpen = retouchOpen; closeCanvasSheet(); setRetouchOpen(!wasOpen); }} />
-                  <EditorIcon rail railTitle="Effects" label="Effects" icon="sparkles-outline" selected={panel === 'effects'} disabled={templatesOpen || busy}
+                  <EditorIcon compact={photoRailExpanded} rail railTitle="Effects" label="Effects" icon="sparkles-outline" selected={panel === 'effects'} disabled={templatesOpen || busy}
                     onPress={() => openPanel('effects')} />
-                  <EditorIcon rail railTitle="Templates" label="Templates" icon="albums-outline" selected={templatesOpen} disabled={templatesOpen || busy}
+                  <EditorIcon compact={photoRailExpanded} rail railTitle="Templates" label="Templates" icon="albums-outline" selected={templatesOpen} disabled={templatesOpen || busy}
                     onPress={() => { closeCanvasSheet(); setTemplatesOpen(true); }} />
-                  <EditorIcon rail railTitle="Share" label="Share" icon="arrow-redo-outline" disabled={templatesOpen || busy}
+                  <EditorIcon compact={photoRailExpanded} rail railTitle="Share" label="Share" icon="arrow-redo-outline" disabled={templatesOpen || busy}
                     onPress={() => { closeCanvasSheet(); setShareQuery(''); setShareSearch(false); setError(null); setNotice(null); setShareOpen(true); }} />
-                  <EditorIcon rail railTitle="More" label="More tools" icon="ellipsis-horizontal" disabled={templatesOpen || busy}
+                  <EditorIcon compact={photoRailExpanded} rail railTitle="More" label="More tools" icon="ellipsis-horizontal" disabled={templatesOpen || busy}
                     onPress={() => { closeCanvasSheet(); setMoreOpen(true); }} />
                 </>
               ) : null}
@@ -7085,7 +7092,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           }}
           story={() => {
             const target = storyAudienceForPost(audience);
-            if (!target) { setError('Choose Everyone or Close friends before sharing a Story.'); return; }
+            if (!target) { setError(STORY_AUDIENCE_ERROR); return; }
+            setError(null);
             void postStory(target, setCleanShareFiles);
           }}
           send={(id) => {
@@ -8088,7 +8096,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                           ? t.soundPicker.noSaved
                           : soundTab === 'recent'
                             ? t.soundPicker.noRecent
-                            : t.soundPicker.noMusic}
+                            : !isMusicSearchConfigured()
+                              ? t.soundPicker.musicNotConfigured
+                              : t.soundPicker.noMusic}
                     </Text>
                     )}
                     renderItem={({ item: track }) => {
@@ -8418,9 +8428,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             cancelBeatPostPreview();
             const storyAudience = storyAudienceForPost(audience);
             if (!storyAudience) {
-              setError('Choose Everyone or Close friends before sharing a Story.');
+              setError(STORY_AUDIENCE_ERROR);
               return;
             }
+            setError(null);
             if (!storySelected) {
               pauseVideo();
               void videoRef.current?.setPositionAsync(0).catch(() => {});
@@ -9067,6 +9078,7 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     photoRightTools: { width: 64, right: 6 },
     photoRightToolsScroll: { width: 64 },
     rightToolsContent: { gap: 6 },
+    rightToolsContentCompact: { gap: 2 },
     railToggle: { width: TOUCH, height: 32, marginTop: 6, alignItems: 'center', justifyContent: 'center' },
     addYoursGlyph: { width: 24, height: 24, borderRadius: 5, borderWidth: 1.8, borderColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center', shadowColor: SOLID_BLACK, shadowOpacity: 0.55, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 2 },
     topBarSpacer: { width: 46, height: 46 },

@@ -3044,15 +3044,62 @@ async function withMusicPostCounts(env, tracks) {
   }
 }
 
+/** Music embedded in AI character video posts; it works even without an Audius key. */
+async function aiCharacterMusicTracks(env, limit = 25, query = '') {
+  if (!env?.DB) return [];
+  try {
+    const q = String(query ?? '').trim().slice(0, 80);
+    const rows = await all(env,
+      `SELECT p.id, p.audio_title, p.audio_artist, p.duration_ms, u.username
+         FROM posts p JOIN users u ON u.id = p.user_id
+        WHERE p.deleted_at IS NULL AND p.media_type = 'video'
+          AND COALESCE(p.image_key, '') <> ''
+          AND COALESCE(p.moderation_status, 'approved') = 'approved'
+          AND COALESCE(p.audience, 'EVERYONE') = 'EVERYONE'
+          AND COALESCE(u.is_ai, 0) = 1
+          AND EXISTS (SELECT 1 FROM ai_characters c WHERE c.id = p.user_id AND c.active = 1)
+          ${q ? "AND (COALESCE(p.audio_title, '') LIKE ? OR COALESCE(p.audio_artist, '') LIKE ? OR u.username LIKE ?)" : ''}
+        ORDER BY (COALESCE(p.audio_title, '') <> '' AND lower(p.audio_title) <> 'original audio') DESC, p.created_at DESC
+        LIMIT ?`,
+      ...(q ? [`%${q}%`, `%${q}%`, `%${q}%`] : []), limit);
+    const seen = new Set();
+    const tracks = [];
+    for (const row of rows) {
+      const id = `audio-original-${row.id}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const title = String(row.audio_title ?? '').trim();
+      const artist = String(row.audio_artist ?? '').trim();
+      const duration = Number(row.duration_ms ?? 0);
+      tracks.push({
+        id,
+        name: !title || /^original audio$/i.test(title) ? 'Original audio' : title,
+        artist: artist || row.username || 'AI character',
+        artworkUrl: null,
+        duration: duration > 0 ? Math.max(1, Math.round(duration / 1000)) : 15,
+        postsCount: 1,
+      });
+    }
+    return tracks;
+  } catch {
+    return [];
+  }
+}
+
 async function musicTrending(request, env) {
   const url = new URL(request.url);
   const limit = Math.max(1, Math.min(Number(url.searchParams.get('limit') ?? 25), 30));
   const genre = String(url.searchParams.get('genre') ?? '').trim().slice(0, 80);
   const rawOffset = Number(url.searchParams.get('offset') ?? 0);
   const offset = Number.isSafeInteger(rawOffset) ? Math.min(Math.max(rawOffset, 0), 10000) : 0;
+  const aiTracks = await aiCharacterMusicTracks(env, limit);
+  if (!env.AUDIUS_API_KEY) {
+    return json({ tracks: await withMusicPostCounts(env, aiTracks), audiusConfigured: false });
+  }
   const data = await cachedAudiusCatalogue(env, '/tracks/trending', { limit, genre, offset });
   const tracks = (Array.isArray(data) ? data : []).map(mapAudiusTrack);
-  return json({ tracks: await withMusicPostCounts(env, tracks) });
+  const merged = !genre && offset === 0 ? [...aiTracks, ...tracks].slice(0, limit) : tracks;
+  return json({ tracks: await withMusicPostCounts(env, [...new Map(merged.map((track) => [track.id, track])).values()]), audiusConfigured: true });
 }
 
 async function autoMusicRecommendations(request, env) {
@@ -3094,9 +3141,14 @@ async function musicTrackSearch(request, env) {
   const limit = Math.max(1, Math.min(Number(url.searchParams.get('limit') ?? 25), 30));
   const rawOffset = Number(url.searchParams.get('offset') ?? 0);
   const offset = Number.isSafeInteger(rawOffset) ? Math.min(Math.max(rawOffset, 0), 10000) : 0;
+  const aiTracks = await aiCharacterMusicTracks(env, limit, query);
+  if (!env.AUDIUS_API_KEY) {
+    return json({ tracks: await withMusicPostCounts(env, aiTracks), audiusConfigured: false });
+  }
   const data = await cachedAudiusCatalogue(env, '/tracks/search', { query, limit, offset });
   const tracks = (Array.isArray(data) ? data : []).map(mapAudiusTrack);
-  return json({ tracks: await withMusicPostCounts(env, tracks) });
+  const merged = [...new Map([...aiTracks, ...tracks].map((track) => [track.id, track])).values()].slice(0, limit);
+  return json({ tracks: await withMusicPostCounts(env, merged), audiusConfigured: true });
 }
 
 
@@ -12731,14 +12783,23 @@ async function getPostAudio(request, env, params) {
   });
 }
 
-function publicAudioSource(env, id) {
-  return one(env, `SELECT p.image_key FROM original_audio a JOIN posts p ON p.id = a.source_post_id
+async function publicAudioSource(env, id) {
+  const source = await one(env, `SELECT p.image_key FROM original_audio a JOIN posts p ON p.id = a.source_post_id
     JOIN users u ON u.id = a.owner_id AND p.user_id = u.id
     WHERE a.id = ? AND p.deleted_at IS NULL AND COALESCE(p.moderation_status, 'approved') = 'approved'
     AND COALESCE(p.audience, 'EVERYONE') = 'EVERYONE' AND COALESCE(p.allow_downloads, 1) = 1
     AND COALESCE(p.allow_reuse, 0) = 1
     AND COALESCE(u.is_private, 0) = 0 AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
     AND (COALESCE(u.is_ai, 0) = 0 OR EXISTS (SELECT 1 FROM ai_characters c WHERE c.id=u.id AND c.active=1))`, id);
+  if (source || !String(id ?? '').startsWith(AUDIO_ORIGINAL_PREFIX)) return source;
+  // AI character posts can lend their embedded sound to the editor even when
+  // the post predates the original_audio backfill.
+  return one(env, `SELECT p.image_key FROM posts p JOIN users u ON u.id = p.user_id
+    WHERE p.id = ? AND p.deleted_at IS NULL AND p.media_type = 'video'
+    AND COALESCE(p.image_key, '') <> '' AND COALESCE(p.moderation_status, 'approved') = 'approved'
+    AND COALESCE(p.audience, 'EVERYONE') = 'EVERYONE'
+    AND COALESCE(u.is_ai, 0) = 1
+    AND EXISTS (SELECT 1 FROM ai_characters c WHERE c.id = u.id AND c.active = 1)`, String(id).slice(AUDIO_ORIGINAL_PREFIX.length));
 }
 
 async function streamOriginalAudio(request, env, params) {

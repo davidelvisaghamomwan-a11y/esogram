@@ -3,7 +3,7 @@ import { fonts2026 } from '@/src/theme/fonts2026';
 import { useIsFocused } from '@react-navigation/native';
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FilterOverlay } from '@/components/filters/FilteredLayer';
 import { StoryMedia } from '@/components/story/StoryMedia';
@@ -19,7 +19,6 @@ import { useProfileStore } from '@/store/profileStore';
 import { storyFromRow, useStoryStore } from '@/store/storyStore';
 import { reshareArchivedStory, type StoryFeedRow } from '@/lib/storyApi';
 import { useNotificationStore } from '@/store/notificationStore';
-import { generateHighlightLink } from '@/utils/deepLink';
 import { go, goBack, goReplace } from '@/utils/navigation';
 
 export default function HighlightViewerScreen() {
@@ -152,28 +151,23 @@ function Playback({ stories, title, username, highlightId, storyId, archive, own
             </Pressable>
           </View>
         </View>
-        <View style={styles.actions}>
-          <Pressable style={styles.button} onPress={() => setPaused(!paused)} accessibilityRole="button">
-            <Text style={styles.label}>{paused ? 'Resume' : 'Pause'}</Text>
-          </Pressable>
-          {!archive && <Pressable style={styles.button} onPress={() => {
-            setPaused(true);
-            void Share.share({ message: generateHighlightLink(username, highlightId) }).catch(() => {});
-          }} accessibilityRole="button"><Text style={styles.label}>Share</Text></Pressable>}
-          {owner && archive && <Pressable style={styles.button} disabled={sharing} onPress={() => {
-            setSharing(true);
-            void reshareArchivedStory(story.id).then(() => {
-              void useStoryStore.getState().syncFromServer();
-              useNotificationStore.getState().flash('Re-shared');
-              goReplace('/home');
-            }).catch(() => { useNotificationStore.getState().flash('Could not re-share story. Try again.'); setSharing(false); });
-          }} accessibilityRole="button"><Text style={styles.label}>{sharing ? 'Sharing…' : 'Re-share to Story'}</Text></Pressable>}
-          {owner && <Pressable style={styles.button} onPress={() => go(archive
-            ? `/profile/${username}/highlight/create?storyId=${encodeURIComponent(story.id)}`
-            : `/profile/${username}/highlight/edit/${highlightId}`)} accessibilityRole="button">
-            <Text style={styles.label}>{archive ? 'Add to highlight' : 'Edit highlight'}</Text>
-          </Pressable>}
-        </View>
+        {(archive || owner) && (
+          <View style={styles.actions}>
+            {owner && archive && <Pressable style={styles.button} disabled={sharing} onPress={() => {
+              setSharing(true);
+              void reshareArchivedStory(story.id).then(() => {
+                void useStoryStore.getState().syncFromServer();
+                useNotificationStore.getState().flash('Re-shared');
+                goReplace('/home');
+              }).catch(() => { useNotificationStore.getState().flash('Could not re-share story. Try again.'); setSharing(false); });
+            }} accessibilityRole="button"><Text style={styles.label}>{sharing ? 'Sharing…' : 'Re-share to Story'}</Text></Pressable>}
+            {owner && <Pressable style={styles.button} onPress={() => go(archive
+              ? `/profile/${username}/highlight/create?storyId=${encodeURIComponent(story.id)}`
+              : `/profile/${username}/highlight/edit/${highlightId}`)} accessibilityRole="button">
+              <Text style={styles.label}>{archive ? 'Add to highlight' : 'Edit highlight'}</Text>
+            </Pressable>}
+          </View>
+        )}
       </View>
     </SafeAreaView>
   );

@@ -448,9 +448,9 @@ function ComposerRow({ icon, label, onPress, disabled, hint, info }: { icon: Ico
 const styles = StyleSheet.create({
   page: { ...StyleSheet.absoluteFillObject, zIndex: 9, backgroundColor: '#FFFFFF' },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 10, minHeight: 50, position: 'relative' },
-  icon: { height: 44, width: 44, alignItems: 'center', justifyContent: 'center' },
+  icon: { height: 44, width: 44, alignItems: 'center', justifyContent: 'center', zIndex: 1 },
   title: { fontSize: 17, fontWeight: '800', color: '#161616', textAlign: 'center' },
-  headerTitle: { position: 'absolute', left: 0, right: 0 },
+  headerTitle: { position: 'absolute', left: 60, right: 60 },
   textButton: { minHeight: 44, minWidth: 64, justifyContent: 'center', alignItems: 'flex-end', paddingHorizontal: 8 },
   previewText: { color: EDITOR_PINK, fontSize: 15, fontWeight: '700' },
   body: { paddingHorizontal: 16, paddingVertical: 8, gap: 6 },
