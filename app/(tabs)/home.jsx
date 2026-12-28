@@ -43,6 +43,8 @@ import { PostSkeleton } from '@/components/posts/PostSkeleton';
 import { useVideoVisibility } from '@/lib/hooks/useVideoVisibility';
 import { notifyScroll } from '@/lib/hooks/useOnScreen';
 import { StoryTray } from '@/components/StoryTray';
+import { UploadProgressBanner } from '@/components/UploadProgressBanner';
+import { useAiUploadStore } from '@/store/aiUploadStore';
 import { AiCharacterPostCard } from '@/components/feed/AiCharacterPostCard';
 import { aiCharacters as aiCharactersApi } from '@/lib/aiCharactersApi';
 import { NativeAdCard } from '@/components/ads/NativeAdCard';
@@ -183,6 +185,11 @@ const Home = () => {
   const setFeedView = useFeedViewStore((state) => state.setView);
   const hydrateFeedView = useFeedViewStore((state) => state.hydrate);
   const feedViewReady = useFeedViewStore((state) => Platform.OS !== 'android' || state.ready);
+  const uploadJobs = useAiUploadStore((s) => s.jobs);
+  const removeUploadJob = useAiUploadStore((s) => s.removeJob);
+  const activeUpload = uploadJobs.find((j) => j.status === 'uploading' || j.status === 'preparing' || j.status === 'publishing' || j.status === 'queued')
+    ?? uploadJobs.find((j) => j.status === 'failed')
+    ?? null;
   const [feedMenuOpen, setFeedMenuOpen] = useState(false);
   useEffect(() => {
     void hydrateFeedView();
@@ -1371,6 +1378,17 @@ const Home = () => {
                   ))}
                 </ScrollView>
               </View>
+            ) : null}
+            {activeUpload ? (
+              <UploadProgressBanner
+                visible
+                previewUri={activeUpload.previewUri}
+                label={activeUpload.phase || 'Uploading…'}
+                progress={activeUpload.progress}
+                status={activeUpload.status}
+                error={activeUpload.error}
+                onDismiss={() => removeUploadJob(activeUpload.id)}
+              />
             ) : null}
             <StoryTray
               me={me}
