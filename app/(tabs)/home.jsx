@@ -1137,7 +1137,13 @@ const Home = () => {
     // On For You, canonical posts (including character posts) already come
     // ranked from the Worker. Do not splice in a chronological side feed.
     if (feedView === 'forYou' && feedPosts.some((post) => post.source)) {
-      return feedPosts.map((post) => ({ id: post.id, type: 'post', post }));
+      // A repost shares its post's id, so give it its own row id per reposter.
+      // Otherwise two reposts of one post get the same list key and video state.
+      return feedPosts.map((post) => ({
+        id: post.repostedBy ? `repost:${post.repostedBy.id}:${post.id}` : post.id,
+        type: 'post',
+        post,
+      }));
     }
     const eligible = aiPosts.filter((post) => {
       const author = aiAuthors[post.character_id]?.handle;

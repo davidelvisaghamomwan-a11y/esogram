@@ -1,7 +1,8 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { Animated, StyleSheet, View } from 'react-native';
+import { Animated, StyleSheet, Text, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { Icon } from '@/components/Icon';
+import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/lib/theme';
 import { guardRestrictedAction, useRestrictedActionBlocked } from '@/lib/restrictedActions';
 
@@ -14,6 +15,12 @@ type Props = {
   allowComments?: boolean;
   onShare: () => void;
   onSave: () => void;
+  /** The viewer has reposted this post. */
+  reposted?: boolean;
+  /** How many accounts reposted this post. */
+  reposts?: number;
+  /** Opens the repost confirmation or removal sheet. */
+  onRepost?: () => void;
   /** The gift button, after Share: it owns its own sheet. */
   gift?: ReactNode;
 };
@@ -33,6 +40,9 @@ export function PostActionBar({
   allowComments = true,
   onShare,
   onSave,
+  reposted = false,
+  reposts = 0,
+  onRepost,
   gift,
 }: Props) {
   const theme = useTheme();
@@ -101,6 +111,24 @@ export function PostActionBar({
         <Icon name="share" size={24} color={theme.text} />
       </Pressable>
 
+      {onRepost ? (
+        <Pressable
+          onPress={onRepost}
+          style={styles.action}
+          accessibilityRole="button"
+          accessibilityLabel={reposted ? 'Remove repost' : `Repost, ${reposts}`}
+          accessibilityState={{ selected: reposted }}>
+          <View style={styles.repostRow}>
+            <Ionicons name="repeat" size={25} color={reposted ? '#8B5CF6' : theme.text} />
+            {reposts > 0 ? (
+              <Text style={[styles.repostCount, { color: reposted ? '#8B5CF6' : theme.textMuted }]}>
+                {reposts > 999 ? `${(reposts / 1000).toFixed(1).replace('.0', '')}K` : reposts}
+              </Text>
+            ) : null}
+          </View>
+        </Pressable>
+      ) : null}
+
       {gift}
 
       <View style={styles.spacer} />
@@ -138,6 +166,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  repostRow: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  repostCount: { fontSize: 12, fontWeight: '600' },
   spacer: {
     flex: 1,
   },

@@ -152,8 +152,10 @@ async function compose(env, post, actors, thread, target, reply, previous, media
     Pick one of the eligible fictional Esogram characters by their established interests and voice (or use the only eligible
     one for a direct reply). React to at least one concrete observed detail. If both outfit and music are clear and important,
     respond to both, using the credited title or an audible beat/lyric cue. Match the post's or thread's language and slang.
-    Vary length, humor and emoji; don't repeat a sentence. If replying, answer the question or respond to the actual opinion,
-    occasionally agree/disagree or joke, and use @username where natural. Only address a named participant.
+    Vary length, humor and emoji; don't repeat a sentence. Act like a real social user: mix genuine reactions, laughs when
+    something is funny (e.g. 😂/lol/haha when it fits), playful teasing, curiosity, and friendly back-and-forth debates
+    with your own honest take (never insults or harassment). If replying, answer the question or respond to the actual opinion,
+    push back or agree with personality, joke back, and use @username where natural. Only address a named participant.
     Return {"characterId":"eligible ID","body":"comment up to 280 characters"} or {"stop":true} if the user wants AI to stop,
     or {"skip":true} if there is nothing specific and safe to say. ${reply ? 'Continue the thread by answering the target.' : ''}`,
   { ...input, eligible: actors });

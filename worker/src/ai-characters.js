@@ -354,7 +354,7 @@ export async function publishDueAiCharacterPosts(env, timestamp = new Date().toI
  * no duplicate likes, follows or views, and comments stop at a small limit.
  */
 export async function runAiCharacterSocialActivity(env, timestamp = new Date().toISOString(), adminEmail) {
-  const summary = { follows: 0, likes: 0, views: 0, comments: 0, posts: 0 };
+  const summary = { follows: 0, likes: 0, views: 0, comment_likes: 0, reposts: 0, comments: 0, posts: 0 };
   const characters = await socialAll(env,
     'SELECT id, handle, name, bio FROM ai_characters WHERE active=1 ORDER BY id');
   if (await getAiFollowAdmin(env, adminEmail)) summary.follows += await repairAiAdminFollows(env, timestamp);
@@ -446,6 +446,71 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
     console.error('AI commenting tick skipped', error?.name ?? 'Error');
     return 0;
   });
+
+  // Like recent comments on public posts so threads feel alive like real users.
+  try {
+    const nowMs = Date.parse(timestamp);
+    const commentCutoff = new Date(nowMs - 3 * 24 * 60 * 60 * 1000).toISOString();
+    const recentComments = await socialAll(env, `SELECT c.id, c.user_id, c.post_id
+      FROM comments c
+      JOIN posts p ON p.id = c.post_id
+      JOIN users pu ON pu.id = p.user_id
+      JOIN users cu ON cu.id = c.user_id
+      WHERE c.deleted_at IS NULL
+        AND COALESCE(c.moderation_status, 'visible') = 'visible'
+        AND p.deleted_at IS NULL
+        AND COALESCE(p.moderation_status, 'approved') = 'approved'
+        AND COALESCE(p.audience, 'EVERYONE') = 'EVERYONE'
+        AND COALESCE(pu.is_private, 0) = 0 AND COALESCE(cu.is_private, 0) = 0
+        AND c.created_at >= ?
+      ORDER BY c.created_at DESC, c.id DESC LIMIT 12`, commentCutoff);
+    for (const [index, comment] of recentComments.entries()) {
+      const picks = rotateCharacters(
+        characters.filter((character) => character.id !== comment.user_id),
+        textSeed(comment.id) + index,
+      ).slice(0, 2);
+      for (const character of picks) {
+        addChanges(await socialTryRun(env, `INSERT OR IGNORE INTO comment_likes (comment_id, user_id, created_at)
+          SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM user_blocks b
+            WHERE (b.blocker_id=? AND b.blocked_id=?) OR (b.blocker_id=? AND b.blocked_id=?))`,
+        comment.id, character.id, timestamp, character.id, comment.user_id, comment.user_id, character.id), 'comment_likes');
+      }
+    }
+  } catch { /* Comment liking is best effort. */ }
+
+  // Repost standout recent public posts occasionally (bounded to 2 per tick).
+  try {
+    const nowMs = Date.parse(timestamp);
+    const repostCutoff = new Date(nowMs - 3 * 24 * 60 * 60 * 1000).toISOString();
+    const repostCandidates = await socialAll(env, `SELECT p.id, p.user_id
+      FROM posts p JOIN users u ON u.id = p.user_id
+      WHERE p.deleted_at IS NULL
+        AND COALESCE(p.moderation_status, 'approved') = 'approved'
+        AND COALESCE(u.is_private, 0) = 0
+        AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+        AND COALESCE(p.audience, 'EVERYONE') = 'EVERYONE'
+        AND p.created_at >= ?
+      ORDER BY (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) DESC, p.created_at DESC
+      LIMIT 6`, repostCutoff);
+    let repostBudget = 2;
+    for (const [index, post] of repostCandidates.entries()) {
+      if (repostBudget <= 0) break;
+      const pick = rotateCharacters(
+        characters.filter((character) => character.id !== post.user_id),
+        textSeed(post.id) + Math.floor(nowMs / (30 * 60 * 1000)) + index,
+      )[0];
+      if (!pick) continue;
+      const res = await socialTryRun(env, `INSERT OR IGNORE INTO reposts (post_id, user_id, created_at)
+        SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM user_blocks b
+          WHERE (b.blocker_id=? AND b.blocked_id=?) OR (b.blocker_id=? AND b.blocked_id=?))`,
+      post.id, pick.id, timestamp, pick.id, post.user_id, post.user_id, pick.id);
+      if (changes(res) > 0) {
+        addChanges(res, 'reposts');
+        repostBudget -= 1;
+      }
+    }
+  } catch { /* Reposting is best effort. */ }
+
   return summary;
 }
 
