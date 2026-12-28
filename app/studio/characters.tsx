@@ -30,14 +30,23 @@ type InstagramImportBatchItem = {
   error?: string;
 };
 
-type CenterTab = 'overview' | 'create' | 'compose' | 'posts' | 'schedule' | 'highlights';
+type CenterTab = 'home' | 'characters' | 'posts' | 'create';
+type PostsSection = 'posts' | 'schedule' | 'highlights';
+type CreateSection = 'character' | 'compose';
 const STAFF_TABS: { key: CenterTab; label: string }[] = [
-  { key: 'overview', label: 'Overview' },
-  { key: 'create', label: 'Create' },
-  { key: 'compose', label: 'Compose' },
+  { key: 'home', label: 'Home' },
+  { key: 'characters', label: 'Characters' },
   { key: 'posts', label: 'Posts' },
-  { key: 'schedule', label: 'Schedule' },
+  { key: 'create', label: 'Create' },
+];
+const POSTS_SECTIONS: { key: PostsSection; label: string }[] = [
+  { key: 'posts', label: 'Posts' },
+  { key: 'schedule', label: 'Scheduled' },
   { key: 'highlights', label: 'Highlights' },
+];
+const CREATE_SECTIONS: { key: CreateSection; label: string }[] = [
+  { key: 'character', label: 'New Character' },
+  { key: 'compose', label: 'New Post' },
 ];
 
 export default function AiCharactersScreen() {
@@ -47,7 +56,12 @@ export default function AiCharactersScreen() {
   const [managed, setManaged] = useState<ManagedAiCharacter[] | null>(null);
   const [adminFollow, setAdminFollow] = useState<AiAdminFollowCheck | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [tab, setTab] = useState<CenterTab>('overview');
+  const [tab, setTab] = useState<CenterTab>('home');
+  const [postsSection, setPostsSection] = useState<PostsSection>('posts');
+  const [createSection, setCreateSection] = useState<CreateSection>('character');
+  const [openDetails, setOpenDetails] = useState<Record<string, boolean>>({});
+  const [importOpen, setImportOpen] = useState(false);
+  const [adminFollowOpen, setAdminFollowOpen] = useState(false);
   const [posts, setPosts] = useState<AiCharacterEntry[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
@@ -109,7 +123,12 @@ export default function AiCharactersScreen() {
   const selected = activeActors.find((character) => character.id === actor);
   const activeCount = managed ? managed.filter((character) => character.active).length : characters.length;
   const pausedCount = managed ? managed.filter((character) => !character.active).length : 0;
-  const effectiveTab: CenterTab = managed === null && tab !== 'posts' ? 'posts' : tab;
+  const totalPosts = managed ? managed.reduce((sum, character) => sum + (character.post_count ?? 0), 0) : 0;
+  const linkedCount = managed ? managed.filter((character) => character.instagram_username).length : 0;
+  const importErrors = managed ? managed.filter((character) => character.instagram_last_error) : [];
+  const syncable = managed ? managed.filter((character) => character.active && character.instagram_username) : [];
+  const effectiveTab: CenterTab = managed === null ? 'posts' : tab;
+  const staffPosts = effectiveTab === 'posts' && managed !== null && postsSection === 'posts';
   const isStaff = managed !== null;
   const filterCharacters: (AiCharacter & { active?: number | boolean })[] = managed ?? characters;
   const characterFolders = useMemo(
@@ -184,8 +203,8 @@ export default function AiCharactersScreen() {
   }, []);
 
   useEffect(() => {
-    if (isStaff && (effectiveTab === 'overview' || effectiveTab === 'schedule')) void loadSchedule();
-  }, [effectiveTab, isStaff, loadSchedule]);
+    if (isStaff && (effectiveTab === 'home' || (effectiveTab === 'posts' && postsSection === 'schedule'))) void loadSchedule();
+  }, [effectiveTab, isStaff, postsSection, loadSchedule]);
 
   useEffect(() => {
     void load().catch((problem) => setError(message(problem))).finally(() => {
@@ -197,17 +216,17 @@ export default function AiCharactersScreen() {
   }, [load]);
 
   useEffect(() => {
-    if (effectiveTab !== 'highlights' || managed === null) return;
+    if (effectiveTab !== 'posts' || postsSection !== 'highlights' || managed === null) return;
     void refreshHighlights().catch((problem) => setError(message(problem)));
-  }, [effectiveTab, managed, refreshHighlights]);
+  }, [effectiveTab, managed, postsSection, refreshHighlights]);
 
   // A finished background upload adds its post without locking this screen.
   useEffect(() => {
     if (completedUploads === uploadsSeen.current) return;
     uploadsSeen.current = completedUploads;
     setPostsRevision((value) => value + 1);
-    if (effectiveTab === 'schedule') void loadSchedule();
-  }, [completedUploads, effectiveTab, loadSchedule]);
+    if (effectiveTab === 'posts' && postsSection === 'schedule') void loadSchedule();
+  }, [completedUploads, effectiveTab, postsSection, loadSchedule]);
 
   async function perform(operation: () => Promise<void>) {
     if (lock.current) return;
@@ -228,14 +247,43 @@ export default function AiCharactersScreen() {
   const goTab = (nextTab: CenterTab) => {
     if (managed === null && nextTab !== 'posts') return;
     if (nextTab === 'posts') setPostsVisited(true);
-    if (nextTab === 'overview') {
+    if (nextTab === 'home' || nextTab === 'characters') {
       setOpenLetter(null);
       setClosedSearchLetters({});
     }
-    if (nextTab === 'overview' || nextTab === 'compose') void load().catch((problem) => setError(message(problem)));
+    if (nextTab === 'home' || nextTab === 'characters') void load().catch((problem) => setError(message(problem)));
     setTab(nextTab);
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
+  const goPosts = (section: PostsSection = 'posts') => {
+    setPostsSection(section);
+    goTab('posts');
+  };
+  const goCreate = (section: CreateSection = 'character') => {
+    setCreateSection(section);
+    void load().catch((problem) => setError(message(problem)));
+    goTab('create');
+  };
+  function syncAllInstagram() {
+    void perform(async () => {
+      if (!syncable.length) throw new Error('No active characters are connected to Instagram.');
+      let imported = 0;
+      let failed = 0;
+      for (const character of syncable) {
+        try {
+          const result = await aiCharacters.syncInstagram(character.id);
+          imported += result.imported;
+        } catch {
+          failed += 1;
+        }
+      }
+      await load(filter);
+      await loadSchedule().catch(() => {});
+      setPostsRevision((value) => value + 1);
+      const succeeded = syncable.length - failed;
+      setNotice(`Synced ${succeeded} of ${syncable.length} connected ${syncable.length === 1 ? 'character' : 'characters'}: ${imported} new ${imported === 1 ? 'post' : 'posts'} scheduled${failed ? `, ${failed} failed` : ''}.`);
+    });
+  }
 
   const box = [styles.card, { borderColor: theme.border, backgroundColor: theme.surface }];
   function button(label: string, onPress: () => void, disabled = false, chosen = false, destructive = false) {
@@ -424,7 +472,7 @@ export default function AiCharactersScreen() {
       const failureText = failures.length ? ` Failed: ${failures.join(' | ')}` : '';
       setNotice(`${successText}${failureText}`);
     }
-    goTab('posts');
+    goPosts('posts');
   }
 
   function resetComposer() {
@@ -502,13 +550,13 @@ export default function AiCharactersScreen() {
       setVideo(selectedVideo);
     } catch (problem) { setError(message(problem)); }
   }
-  function chooseFilter(id: string, nextTab: CenterTab = 'posts') {
+  function chooseFilter(id: string) {
     if (managed !== null) {
       setPostsJump({ id });
       setOpen(null);
       setReplies(null);
       resetComposer();
-      goTab(nextTab);
+      goPosts('posts');
       return;
     }
     void perform(async () => {
@@ -517,7 +565,7 @@ export default function AiCharactersScreen() {
       setOpen(null);
       setReplies(null);
       resetComposer();
-      goTab(nextTab);
+      goTab('posts');
     });
   }
   function inspect(post: AiCharacterEntry) {
@@ -526,7 +574,7 @@ export default function AiCharactersScreen() {
       setOpen(post);
       setReplies(result.replies);
       resetComposer();
-      if (managed !== null) goTab('compose');
+      if (managed !== null) goCreate('compose');
     });
   }
   function deleteProfile(character: ManagedAiCharacter) {
@@ -546,12 +594,12 @@ export default function AiCharactersScreen() {
       setPostsJump({ id: '' });
       setPostsRevision((value) => value + 1);
       setNotice(`${character.name} was permanently deleted.`);
-      goTab('overview');
+      goTab('characters');
     });
   }
   const refresh = () => void perform(async () => {
     await load(filter);
-    if (effectiveTab === 'schedule') await loadSchedule();
+    if (effectiveTab === 'home' || (effectiveTab === 'posts' && postsSection === 'schedule')) await loadSchedule();
     if (open) setReplies((await aiCharacters.replies(open.id)).replies);
   });
 
@@ -695,7 +743,27 @@ export default function AiCharactersScreen() {
 
   const tabs = managed === null ? [{ key: 'posts' as CenterTab, label: 'Posts' }] : STAFF_TABS;
 
-  const staffPosts = effectiveTab === 'posts' && managed !== null;
+  function sectionChips<T extends string>(items: { key: T; label: string }[], current: T, pick: (key: T) => void) {
+    return (
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={[styles.tabs, styles.subTabs]}
+        accessibilityRole="tablist">
+        {items.map((item) => {
+          const chosen = current === item.key;
+          return (
+            <Pressable key={item.key} accessibilityRole="tab" accessibilityState={{ selected: chosen }}
+              onPress={() => pick(item.key)}
+              style={[styles.subTab, { borderColor: chosen ? theme.ai : theme.border, backgroundColor: chosen ? theme.aiSurface : theme.surface }]}>
+              <Text style={{ color: chosen ? theme.ai : theme.text, fontWeight: '600' }}>{item.label}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    );
+  }
+
   const header = <>
         <View style={styles.row}>
           {!staffPosts ? <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => goBack('/studio')} style={styles.back}>
@@ -703,7 +771,6 @@ export default function AiCharactersScreen() {
           </Pressable> : null}
           <Text style={[styles.title, { color: theme.text }]}>AI Characters Center</Text>
         </View>
-        <Text style={{ color: theme.textMuted }}>Manage AI character profiles, posts, schedules and real-user activity.</Text>
         {managed !== null ? (
           <View style={styles.row}>
             <View style={[styles.badge, { backgroundColor: theme.aiSurface, borderColor: theme.border }]}>
@@ -726,19 +793,25 @@ export default function AiCharactersScreen() {
             const chosen = effectiveTab === item.key;
             return (
               <Pressable key={item.key} accessibilityRole="tab" accessibilityState={{ selected: chosen }}
-                onPress={() => goTab(item.key)}
+                onPress={() => {
+                  if (item.key === 'create') goCreate(createSection);
+                  else if (item.key === 'posts') goPosts(postsSection);
+                  else goTab(item.key);
+                }}
                 style={[styles.tab, { borderColor: chosen ? theme.ai : theme.border, backgroundColor: chosen ? theme.aiSurface : theme.surface }]}>
                 <Text style={{ color: chosen ? theme.ai : theme.text, fontWeight: '700' }}>{item.label}</Text>
               </Pressable>
             );
           })}
         </ScrollView>
+        {managed !== null && effectiveTab === 'posts' ? sectionChips(POSTS_SECTIONS, postsSection, goPosts) : null}
+        {managed !== null && effectiveTab === 'create' ? sectionChips(CREATE_SECTIONS, createSection, (key) => goCreate(key)) : null}
 
   </>;
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
-      {staffPosts ? <View style={[styles.content, { maxWidth: contentMax, paddingHorizontal: gutter, paddingTop: gutter }]}>
+      {staffPosts ? <View style={[styles.content, { maxWidth: contentMax, paddingHorizontal: gutter, paddingTop: gutter, paddingBottom: 12 }]}>
         {header}
       </View> : null}
       {managed !== null && postsVisited ? <AiCharacterPostBrowser
@@ -750,41 +823,81 @@ export default function AiCharactersScreen() {
           setReplies(null);
           resetComposer();
           setScheduleEnabled(schedule);
-          goTab('compose');
+          goCreate('compose');
         }}
         onReplies={inspect}
       /> : null}
       {!staffPosts ? <ScrollView ref={scroll} keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[styles.content, { maxWidth: contentMax, padding: gutter, paddingBottom: safeBottom + gutter }]}>
+        contentContainerStyle={[styles.content, { maxWidth: contentMax, padding: gutter, paddingBottom: safeBottom + gutter + (managed !== null ? 76 : 0) }]}>
         {header}
 
-        {managed !== null && (
-          <View style={styles.stats}>
-            <View style={[styles.stat, { borderColor: theme.border, backgroundColor: theme.surface }]}>
-              <Text style={[styles.statValue, { color: theme.text }]}>{managed.length}</Text>
-              <Text style={[styles.statLabel, { color: theme.textMuted }]}>Profiles</Text>
-            </View>
-            <View style={[styles.stat, { borderColor: theme.border, backgroundColor: theme.surface }]}>
-              <Text style={[styles.statValue, { color: theme.text }]}>{activeCount}</Text>
-              <Text style={[styles.statLabel, { color: theme.textMuted }]}>Active</Text>
-            </View>
-            <View style={[styles.stat, { borderColor: theme.border, backgroundColor: theme.surface }]}>
-              <Text style={[styles.statValue, { color: theme.text }]}>{pausedCount}</Text>
-              <Text style={[styles.statLabel, { color: theme.textMuted }]}>Paused</Text>
-            </View>
-            <View style={[styles.stat, { borderColor: theme.border, backgroundColor: theme.surface }]}>
-              <Text style={[styles.statValue, { color: theme.text }]}>{scheduled.length}</Text>
-              <Text style={[styles.statLabel, { color: theme.textMuted }]}>Scheduled</Text>
-            </View>
-          </View>
-        )}
-
-        {effectiveTab === 'overview' && managed !== null && (
+        {effectiveTab === 'home' && managed !== null && (
           <>
+            <View style={styles.statsGrid}>
+              <Pressable accessibilityRole="button" accessibilityLabel={`${activeCount} active AI characters, ${pausedCount} paused`}
+                onPress={() => goTab('characters')} style={[styles.statCard, { borderColor: theme.border, backgroundColor: theme.surface }]}>
+                <Text style={[styles.statValue, { color: theme.ai }]}>{activeCount}</Text>
+                <Text style={[styles.statLabel, { color: theme.text }]}>Active AI</Text>
+                <Text style={[styles.statSub, { color: theme.textMuted }]}>{managed.length} total · {pausedCount} paused</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={`${totalPosts} total posts`}
+                onPress={() => goPosts('posts')} style={[styles.statCard, { borderColor: theme.border, backgroundColor: theme.surface }]}>
+                <Text style={[styles.statValue, { color: theme.text }]}>{totalPosts}</Text>
+                <Text style={[styles.statLabel, { color: theme.text }]}>Total posts</Text>
+                <Text style={[styles.statSub, { color: theme.textMuted }]}>On Esogram</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={`${scheduled.length} scheduled posts`}
+                onPress={() => goPosts('schedule')} style={[styles.statCard, { borderColor: theme.border, backgroundColor: theme.surface }]}>
+                <Text style={[styles.statValue, { color: theme.text }]}>{scheduled.length}</Text>
+                <Text style={[styles.statLabel, { color: theme.text }]}>Scheduled</Text>
+                <Text style={[styles.statSub, { color: theme.textMuted }]}>In the publish queue</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={importErrors.length ? `${importErrors.length} characters need Instagram sync attention` : `${linkedCount} characters linked to Instagram`}
+                onPress={() => goTab('characters')} style={[styles.statCard, { borderColor: importErrors.length ? theme.danger : theme.border, backgroundColor: theme.surface }]}>
+                <Text style={[styles.statValue, { color: importErrors.length ? theme.danger : theme.text }]}>{importErrors.length ? importErrors.length : linkedCount}</Text>
+                <Text style={[styles.statLabel, { color: theme.text }]}>{importErrors.length ? 'Import issues' : 'Instagram linked'}</Text>
+                <Text style={[styles.statSub, { color: importErrors.length ? theme.danger : theme.textMuted }]}>
+                  {importErrors.length ? 'Check credits or cookies' : `${managed.length} characters`}
+                </Text>
+              </Pressable>
+            </View>
+
+            {importErrors.length ? (
+              <View style={box}>
+                <Text style={[styles.heading, { color: theme.text }]}>Needs attention</Text>
+                {importErrors.map((character) => (
+                  <View key={character.id} style={[styles.attentionRow, { borderColor: theme.border }]}>
+                    <View style={styles.grow}>
+                      <Text style={{ color: theme.text, fontWeight: '600' }}>{character.name}</Text>
+                      <Text style={{ color: theme.danger }} numberOfLines={2}>{character.instagram_last_error}</Text>
+                    </View>
+                    {button('Open', () => {
+                      setCharacterSearch(character.handle || character.name);
+                      setClosedSearchLetters({});
+                      goTab('characters');
+                    })}
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
             {adminFollow ? (
               <View style={box}>
-                <Text style={[styles.heading, { color: theme.text }]}>Admin follow check</Text>
-                {adminFollow.admin ? (
+                <Pressable accessibilityRole="button" accessibilityState={{ expanded: adminFollowOpen }}
+                  accessibilityLabel="Admin follow check"
+                  onPress={() => setAdminFollowOpen((value) => !value)}
+                  style={[styles.accordionHead, { minHeight: 48 }]}>
+                  <View style={styles.grow}>
+                    <Text style={[styles.heading, { color: theme.text }]}>Admin follow check</Text>
+                    <Text style={{ color: theme.textMuted }}>
+                      {adminFollow.admin
+                        ? `${adminFollow.following}/${adminFollow.total} following${adminFollow.missing.length ? ` · ${adminFollow.missing.length} missing` : ' · all good'}`
+                        : 'No verified Admin profile linked'}
+                    </Text>
+                  </View>
+                  <Ionicons name={adminFollowOpen ? 'chevron-down' : 'chevron-forward'} size={20} color={theme.textMuted} />
+                </Pressable>
+                {adminFollowOpen ? adminFollow.admin ? (
                   <>
                     <Text style={{ color: theme.text }}>Total AI characters {adminFollow.total} / Following Admin {adminFollow.following}</Text>
                     <Text style={{ color: theme.textMuted }}>@{adminFollow.admin.username}</Text>
@@ -799,9 +912,14 @@ export default function AiCharactersScreen() {
                       </View>
                     ))}
                   </>
-                ) : <Text style={{ color: theme.textMuted }}>No verified Admin profile is linked.</Text>}
+                ) : <Text style={{ color: theme.textMuted }}>No verified Admin profile is linked.</Text> : null}
               </View>
             ) : null}
+          </>
+        )}
+
+        {effectiveTab === 'characters' && managed !== null && (
+          <>
             <Text style={[styles.heading, { color: theme.text }]}>Character profiles</Text>
             {input('Search character profiles', characterSearch, (value) => {
               setCharacterSearch(value);
@@ -830,135 +948,148 @@ export default function AiCharactersScreen() {
                     <Text style={[styles.folderLabel, { color: theme.text }]}>{`${folder.letter}  •  ${countLabel}`}</Text>
                     <Ionicons name={expanded ? 'chevron-down' : 'chevron-forward'} size={20} color={theme.textMuted} />
                   </Pressable>
-                  {expanded ? folder.profiles.map((character) => (
-              <View key={character.id} style={[box, styles.profileCard]}>
-                <View style={styles.profileHead}>
-                  {character.avatar_url
-                    ? <Image source={{ uri: character.avatar_url }} accessibilityLabel={`${character.name} profile photo`} style={styles.avatar} />
-                    : <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: theme.aiSurface }]}><Text style={{ color: theme.ai, fontWeight: '800' }}>{String(character.name || character.handle || '?').slice(0, 1).toUpperCase()}</Text></View>}
-                  <View style={styles.grow}>
-                    <Text style={[styles.heading, { color: theme.text }]}>{character.name}</Text>
-                    <Text style={{ color: theme.textMuted }}>@{character.handle}</Text>
-                    <Text style={{ color: character.active ? theme.ai : theme.danger, fontWeight: '700' }}>{character.active ? 'Active' : 'Paused'}</Text>
-                  </View>
-                </View>
-                <Text style={{ color: theme.text }}>{character.bio}</Text>
-                <Text style={{ color: theme.textMuted }}>{character.post_count ?? 0} {(character.post_count ?? 0) === 1 ? 'post' : 'posts'}</Text>
-                <Text style={{ color: theme.textMuted }}>Following {character.ai_following ?? 0} AI {character.ai_following === 1 ? 'character' : 'characters'}</Text>
-                {button(character.ai_auto_follow ? 'Pause auto-follow' : 'Resume auto-follow', () => void perform(async () => {
-                  await aiCharacters.setAutoFollow(character.id, !character.ai_auto_follow);
-                  await load(filter);
-                }))}
-                <Text style={{ color: theme.text, fontWeight: '600' }}>Automatic comments</Text>
-                <View style={styles.actions}>
-                  {(['low', 'medium', 'high'] as const).map((frequency) => (
-                    <View key={frequency}>{button(frequency[0].toUpperCase() + frequency.slice(1), () => void perform(async () => {
-                      await aiCharacters.setCommentSettings(character.id, frequency, Boolean(character.commenting_paused));
-                      await load(filter);
-                    }), false, (character.comment_frequency ?? 'medium') === frequency)}</View>
-                  ))}
-                  {button(character.commenting_paused ? 'Resume comments' : 'Pause comments', () => void perform(async () => {
-                    await aiCharacters.setCommentSettings(character.id, character.comment_frequency ?? 'medium', !character.commenting_paused);
-                    await load(filter);
-                  }))}
-                  {button(commentLog?.characterId === character.id ? 'Close comments' : 'Recent comments', () => void perform(async () => {
-                    if (commentLog?.characterId === character.id) { setCommentLog(null); return; }
-                    const { comments } = await aiCharacters.commentLog(character.id);
-                    setCommentLog({ characterId: character.id, comments });
-                  }))}
-                </View>
-                {commentLog?.characterId === character.id ? (
-                  <View>
-                    {!commentLog.comments.length ? <Text style={{ color: theme.textMuted }}>No recent comments.</Text> : null}
-                    {commentLog.comments.map((comment) => (
-                      <View key={comment.id} style={box}>
-                        <Text style={{ color: theme.text }}>{comment.body}</Text>
-                        <Text style={{ color: theme.textMuted }}>{new Date(comment.created_at).toLocaleString()}</Text>
-                        {button('Delete comment', () => void perform(async () => {
-                          if (!await confirm({ title: 'Delete this comment?', message: 'This comment will be removed from the post.', confirmLabel: 'Delete', destructive: true })) return;
-                          await aiCharacters.removeReply(comment.id);
-                          setCommentLog((current) => current && { ...current, comments: current.comments.filter((row) => row.id !== comment.id) });
-                        }), false, false, true)}
+                  {expanded ? folder.profiles.map((character) => {
+                    const detailsOpen = Boolean(openDetails[character.id]);
+                    const instagramLinked = Boolean(character.instagram_username);
+                    return (
+                      <View key={character.id} style={[box, styles.profileCard]}>
+                        <View style={styles.profileHead}>
+                          {character.avatar_url
+                            ? <Image source={{ uri: character.avatar_url }} accessibilityLabel={`${character.name} profile photo`} style={styles.avatar} />
+                            : <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: theme.aiSurface }]}><Text style={{ color: theme.ai, fontWeight: '800' }}>{String(character.name || character.handle || '?').slice(0, 1).toUpperCase()}</Text></View>}
+                          <View style={styles.grow}>
+                            <Text style={[styles.heading, { color: theme.text }]}>{character.name}</Text>
+                            <Text style={{ color: theme.textMuted }}>@{character.handle} · {character.post_count ?? 0} {(character.post_count ?? 0) === 1 ? 'post' : 'posts'}</Text>
+                            <Text style={{ color: character.active ? theme.ai : theme.danger, fontWeight: '700' }}>
+                              {character.active ? 'Active' : 'Paused'}{instagramLinked ? ` · Instagram @${character.instagram_username}` : ''}
+                            </Text>
+                          </View>
+                        </View>
+                        {character.instagram_last_error ? (
+                          <Text style={{ color: theme.danger }} numberOfLines={2}>Instagram: {character.instagram_last_error}</Text>
+                        ) : null}
+                        <View style={styles.actions}>
+                          {button('View posts', () => chooseFilter(character.id))}
+                          {character.active ? button('Write post', () => {
+                            setActor(character.id);
+                            setOpen(null);
+                            setReplies(null);
+                            resetComposer();
+                            goCreate('compose');
+                          }) : null}
+                          {button(character.active ? 'Pause' : 'Resume', () => void perform(async () => {
+                            await aiCharacters.setActive(character.id, !character.active);
+                            if (actor === character.id) resetComposer();
+                            if (open?.character_id === character.id) { setOpen(null); setReplies(null); }
+                            const nextFilter = filter === character.id && character.active ? '' : filter;
+                            setFilter(nextFilter);
+                            await load(nextFilter);
+                            setPostsRevision((value) => value + 1);
+                            setNotice(`${character.name} is now ${character.active ? 'paused' : 'active'}.`);
+                          }))}
+                          {instagramLinked ? button('Sync now', () => void perform(async () => {
+                            const result = await aiCharacters.syncInstagram(character.id).catch(async (problem) => {
+                              await load(filter);
+                              throw problem;
+                            });
+                            await load(filter);
+                            setPostsRevision((value) => value + 1);
+                            setNotice(`@${result.username}: ${result.imported} new ${result.imported === 1 ? 'post' : 'posts'} scheduled automatically${result.skipped ? `, ${result.skipped} skipped` : ''}${result.failed ? `, ${result.failed} failed` : ''}.`);
+                          }), !character.active) : null}
+                          {button(detailsOpen ? 'Hide details' : 'More details', () => setOpenDetails((current) => ({ ...current, [character.id]: !current[character.id] })))}
+                        </View>
+                        {detailsOpen ? (
+                          <View style={[styles.details, { borderTopColor: theme.border }]}>
+                            {character.bio ? <Text style={{ color: theme.text }}>{character.bio}</Text> : null}
+                            <Text style={{ color: theme.textMuted }}>Following {character.ai_following ?? 0} AI {character.ai_following === 1 ? 'character' : 'characters'}</Text>
+                            {button(character.ai_auto_follow ? 'Pause auto-follow' : 'Resume auto-follow', () => void perform(async () => {
+                              await aiCharacters.setAutoFollow(character.id, !character.ai_auto_follow);
+                              await load(filter);
+                            }))}
+                            <Text style={{ color: theme.text, fontWeight: '600' }}>Automatic comments</Text>
+                            <View style={styles.actions}>
+                              {(['low', 'medium', 'high'] as const).map((frequency) => (
+                                <View key={frequency}>{button(frequency[0].toUpperCase() + frequency.slice(1), () => void perform(async () => {
+                                  await aiCharacters.setCommentSettings(character.id, frequency, Boolean(character.commenting_paused));
+                                  await load(filter);
+                                }), false, (character.comment_frequency ?? 'medium') === frequency)}</View>
+                              ))}
+                              {button(character.commenting_paused ? 'Resume comments' : 'Pause comments', () => void perform(async () => {
+                                await aiCharacters.setCommentSettings(character.id, character.comment_frequency ?? 'medium', !character.commenting_paused);
+                                await load(filter);
+                              }))}
+                              {button(commentLog?.characterId === character.id ? 'Close comments' : 'Recent comments', () => void perform(async () => {
+                                if (commentLog?.characterId === character.id) { setCommentLog(null); return; }
+                                const { comments } = await aiCharacters.commentLog(character.id);
+                                setCommentLog({ characterId: character.id, comments });
+                              }))}
+                            </View>
+                            {commentLog?.characterId === character.id ? (
+                              <View>
+                                {!commentLog.comments.length ? <Text style={{ color: theme.textMuted }}>No recent comments.</Text> : null}
+                                {commentLog.comments.map((comment) => (
+                                  <View key={comment.id} style={box}>
+                                    <Text style={{ color: theme.text }}>{comment.body}</Text>
+                                    <Text style={{ color: theme.textMuted }}>{new Date(comment.created_at).toLocaleString()}</Text>
+                                    {button('Delete comment', () => void perform(async () => {
+                                      if (!await confirm({ title: 'Delete this comment?', message: 'This comment will be removed from the post.', confirmLabel: 'Delete', destructive: true })) return;
+                                      await aiCharacters.removeReply(comment.id);
+                                      setCommentLog((current) => current && { ...current, comments: current.comments.filter((row) => row.id !== comment.id) });
+                                    }), false, false, true)}
+                                  </View>
+                                ))}
+                              </View>
+                            ) : null}
+                            {character.instagram_username ? (
+                              <>
+                                <Text style={{ color: theme.text, fontWeight: '600' }}>{`Instagram @${character.instagram_username} · auto-sync on`}</Text>
+                                <Text style={{ color: theme.textMuted }}>
+                                  {character.instagram_initial_count != null
+                                    ? `Initial fetch ${character.instagram_initial_count}/30 done`
+                                    : character.instagram_last_synced_at ? 'Existing imports retained' : `Initial fetch ${character.instagram_progress ?? 0}/30`}
+                                  {'\n'}Last sync: {character.instagram_last_synced_at ? new Date(character.instagram_last_synced_at).toLocaleString() : '—'}
+                                  {'\n'}Next sync: {character.instagram_next_sync ? new Date(character.instagram_next_sync).toLocaleString() : character.active ? 'Next check' : 'Paused'}
+                                  {'\n'}New posts found: {character.instagram_new_count ?? 0}
+                                  {'\n'}New public posts are fetched automatically and scheduled one post per day.
+                                </Text>
+                                {character.instagram_last_error ? <Text style={{ color: theme.danger }}>{character.instagram_last_error}</Text> : null}
+                                <View style={styles.actions}>
+                                  {button('Disconnect Instagram', () => void perform(async () => {
+                                    if (!await confirm({
+                                      title: `Disconnect @${character.instagram_username}?`,
+                                      message: 'New Instagram posts will stop scheduling for this character. Posts already scheduled or published stay on Esogram.',
+                                      confirmLabel: 'Disconnect', destructive: true,
+                                    })) return;
+                                    await aiCharacters.disconnectInstagram(character.id);
+                                    await load(filter);
+                                    setPostsRevision((value) => value + 1);
+                                    setNotice(`${character.name} is no longer connected to Instagram.`);
+                                  }), false, false, true)}
+                                </View>
+                              </>
+                            ) : (
+                              <>
+                                <Text style={{ color: theme.textMuted }}>Instagram: not connected. Connect a public profile to fetch and schedule new posts automatically, one post per day.</Text>
+                                {input('Instagram profile link', connectUrls[character.id] ?? '', (value) => setConnectUrls((current) => ({ ...current, [character.id]: value })), 300)}
+                                {button('Connect Instagram', () => void perform(async () => {
+                                  if (!await confirm({
+                                    title: `Connect ${character.name} to Instagram?`,
+                                    message: 'Confirm that you own this profile or have permission to connect its public content. Esogram will fetch new public posts and schedule them automatically, one post per day.',
+                                    confirmLabel: 'Connect',
+                                  })) return;
+                                  const result = await aiCharacters.connectInstagram(character.id, (connectUrls[character.id] ?? '').trim(), true);
+                                  setConnectUrls((current) => { const next = { ...current }; delete next[character.id]; return next; });
+                                  await load(filter);
+                                  setNotice(`${character.name} is connected to @${result.profile?.username ?? character.instagram_username}. New public posts will schedule automatically, one post per day.`);
+                                }), !(connectUrls[character.id] ?? '').trim())}
+                              </>
+                            )}
+                            {isStaff ? button('Delete profile', () => deleteProfile(character), false, false, true) : null}
+                          </View>
+                        ) : null}
                       </View>
-                    ))}
-                  </View>
-                ) : null}
-                {character.instagram_username ? (
-                  <>
-                    <Text style={{ color: theme.text, fontWeight: '600' }}>{`Instagram @${character.instagram_username} · auto-sync on`}</Text>
-                    <Text style={{ color: theme.textMuted }}>
-                      {character.instagram_initial_count != null
-                        ? `Initial fetch ${character.instagram_initial_count}/30 done`
-                        : character.instagram_last_synced_at ? 'Existing imports retained' : `Initial fetch ${character.instagram_progress ?? 0}/30`}
-                      {'\n'}Last sync: {character.instagram_last_synced_at ? new Date(character.instagram_last_synced_at).toLocaleString() : '—'}
-                      {'\n'}Next sync: {character.instagram_next_sync ? new Date(character.instagram_next_sync).toLocaleString() : character.active ? 'Next check' : 'Paused'}
-                      {'\n'}New posts found: {character.instagram_new_count ?? 0}
-                      {'\n'}New public posts are fetched automatically and scheduled one post per day.
-                    </Text>
-                    {character.instagram_last_error ? <Text style={{ color: theme.danger }}>{character.instagram_last_error}</Text> : null}
-                    <View style={styles.actions}>
-                      {button('Sync now', () => void perform(async () => {
-                        const result = await aiCharacters.syncInstagram(character.id).catch(async (problem) => {
-                          await load(filter);
-                          throw problem;
-                        });
-                        await load(filter);
-                        setPostsRevision((value) => value + 1);
-                        setNotice(`@${result.username}: ${result.imported} new ${result.imported === 1 ? 'post' : 'posts'} scheduled automatically${result.skipped ? `, ${result.skipped} skipped` : ''}${result.failed ? `, ${result.failed} failed` : ''}.`);
-                      }), !character.active)}
-                      {button('Disconnect Instagram', () => void perform(async () => {
-                        if (!await confirm({
-                          title: `Disconnect @${character.instagram_username}?`,
-                          message: 'New Instagram posts will stop scheduling for this character. Posts already scheduled or published stay on Esogram.',
-                          confirmLabel: 'Disconnect', destructive: true,
-                        })) return;
-                        await aiCharacters.disconnectInstagram(character.id);
-                        await load(filter);
-                        setPostsRevision((value) => value + 1);
-                        setNotice(`${character.name} is no longer connected to Instagram.`);
-                      }), false, false, true)}
-                    </View>
-                  </>
-                ) : (
-                  <>
-                    <Text style={{ color: theme.textMuted }}>Instagram: not connected. Connect a public profile to fetch and schedule new posts automatically, one post per day.</Text>
-                    {input('Instagram profile link', connectUrls[character.id] ?? '', (value) => setConnectUrls((current) => ({ ...current, [character.id]: value })), 300)}
-                    {button('Connect Instagram', () => void perform(async () => {
-                      if (!await confirm({
-                        title: `Connect ${character.name} to Instagram?`,
-                        message: 'Confirm that you own this profile or have permission to connect its public content. Esogram will fetch new public posts and schedule them automatically, one post per day.',
-                        confirmLabel: 'Connect',
-                      })) return;
-                      const result = await aiCharacters.connectInstagram(character.id, (connectUrls[character.id] ?? '').trim(), true);
-                      setConnectUrls((current) => { const next = { ...current }; delete next[character.id]; return next; });
-                      await load(filter);
-                      setNotice(`${character.name} is connected to @${result.profile?.username ?? character.instagram_username}. New public posts will schedule automatically, one post per day.`);
-                    }), !(connectUrls[character.id] ?? '').trim())}
-                  </>
-                )}
-                <View style={styles.actions}>
-                  {button('View posts', () => chooseFilter(character.id))}
-                  {character.active ? button('Write post', () => {
-                    setActor(character.id);
-                    setOpen(null);
-                    setReplies(null);
-                    resetComposer();
-                    goTab('compose');
+                    );
                   }) : null}
-                  {button(character.active ? 'Pause' : 'Resume', () => void perform(async () => {
-                    await aiCharacters.setActive(character.id, !character.active);
-                    if (actor === character.id) resetComposer();
-                    if (open?.character_id === character.id) { setOpen(null); setReplies(null); }
-                    const nextFilter = filter === character.id && character.active ? '' : filter;
-                    setFilter(nextFilter);
-                    await load(nextFilter);
-                    setPostsRevision((value) => value + 1);
-                    setNotice(`${character.name} is now ${character.active ? 'paused' : 'active'}.`);
-                  }))}
-                  {isStaff ? button('Delete profile', () => deleteProfile(character), false, false, true) : null}
-                </View>
-              </View>
-                  )) : null}
                 </View>
               );
             })}
@@ -967,74 +1098,91 @@ export default function AiCharactersScreen() {
 
         {effectiveTab === 'create' && managed !== null && (
           <>
-            <View style={box}>
-              <Text style={[styles.heading, { color: theme.text }]}>Import Instagram profiles</Text>
-              <Text style={{ color: theme.textMuted }}>Import up to 5 public Instagram profiles at once. Put one link per line. Each profile imports up to 30 recent public posts total: profile picture, photos, carousels, videos and Reels. They are downloaded into Esogram storage and shown on the character profile and Home. Each character stays connected to its profile and new public posts are fetched automatically and scheduled one post per day. Character stories never auto-update with post captions — only text written directly on a story is allowed. Unavailable, deleted or private media is skipped and reported; nothing is generated as a substitute.</Text>
-              {input('Instagram profile links (up to 5)', instagramUrl, (value) => { setInstagramUrl(value); setInstagramProfile(null); setImportJob(null); setImportBatch(null); setImportResolver(null); setImportedCharacterId(''); }, 1500, true)}
-              <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: instagramOwnershipConfirmed }} onPress={() => setInstagramOwnershipConfirmed((value) => !value)} style={styles.row}>
-                <Text style={{ color: theme.text, fontSize: 20 }}>{instagramOwnershipConfirmed ? '☑' : '☐'}</Text>
-                <Text style={[styles.grow, { color: theme.textMuted }]}>I own these accounts or have permission to create their AI representations.</Text>
-              </Pressable>
-              {button(importJob?.status === 'running' || importBatch?.some((item) => item.status === 'running' || item.status === 'pending') ? (busy ? 'Importing…' : 'Continue import') : 'Import public profile', () => void perform(importInstagramProfile), !instagramUrl.trim() || !instagramOwnershipConfirmed)}
-              {importBatch && importBatch.length > 1 ? (
-                <View style={[box, { backgroundColor: theme.background }]}>
-                  <Text style={{ color: theme.text, fontWeight: '600' }}>Import queue · {importBatch.filter((item) => item.status === 'completed').length} of {importBatch.length} complete</Text>
-                  {importBatch.map((item, index) => (
-                    <Text key={`${item.username}-${index}`} accessibilityLiveRegion="polite" style={{ color: item.status === 'failed' ? theme.danger : theme.textMuted }}>
-                      {`${index + 1}. @${item.username} · ${item.status}${item.job ? ` · ${item.job.imported} imported of ${item.job.seen} reviewed` : ''}${item.error ? ` · ${item.error}` : ''}`}
-                    </Text>
-                  ))}
+            {createSection === 'character' && (
+              <>
+                <View style={box}>
+                  <Text style={[styles.heading, { color: theme.text }]}>Create a character</Text>
+                  <Text style={{ color: theme.textMuted }}>Create up to 50 characters. Review each draft before publishing.</Text>
+                  {input('Character name', name, setName, 60)}
+                  {input('Character handle', handle, setHandle, 30)}
+                  {input('Describe the character', concept, setConcept, 3000, true)}
+                  {button('Generate bio', () => void perform(async () => {
+                    setBio((await aiCharacters.draft({ kind: 'bio', name, brief: concept })).draft);
+                  }), !name.trim() || !concept.trim())}
+                  {input('Profile bio', bio, setBio, 240, true)}
+                  {photoPicker('profile photo', avatar, setAvatar)}
+                  {!importedCharacterId ? button('Create character', () => void perform(async () => {
+                    const { character } = await aiCharacters.create({ name, handle, bio }, avatar);
+                    setName(''); setBio(''); setHandle(''); setConcept(''); setAvatar(null);
+                    setActor(character.id);
+                    resetComposer();
+                    setCharacterSearch('');
+                    setClosedSearchLetters({});
+                    await load(filter);
+                    setPostsRevision((value) => value + 1);
+                    setNotice('Character created.');
+                    goTab('characters');
+                    setOpenLetter(groupCharacterProfiles([character])[0]?.letter ?? null);
+                  }), !name.trim() || !handle.trim() || !bio.trim()) : <Text style={{ color: theme.text }}>{importBatch && importBatch.length > 1 ? 'These characters were created by the profile import. Their imported posts are listed in Posts.' : 'This character was created by the profile import. Its imported posts are listed in Posts.'}</Text>}
                 </View>
-              ) : null}
-              {importJob ? (
-                <View style={[box, { backgroundColor: theme.background }]}>
-                  <Text style={{ color: theme.text, fontWeight: '600' }}>Import progress · @{importJob.username}</Text>
-                  {busy && importJob.status === 'running' ? <ActivityIndicator accessibilityLabel="Importing Instagram profile" color={theme.ai} /> : null}
-                  <Text accessibilityLiveRegion="polite" style={{ color: theme.textMuted }}>
-                    {`Page ${importJob.page} · ${importJob.imported} imported of ${importJob.seen} reviewed\n${importJob.photos} photos · ${importJob.carousels} carousels · ${importJob.videos} videos · ${importJob.reels} Reels\nProfile picture: ${importJob.avatarImported ? 'saved' : 'not available'} · ${importJob.skipped} unavailable · ${importJob.failed} failed`}
-                  </Text>
-                  {importJob.status === 'completed' ? <Text style={{ color: theme.text }}>Import complete. The imported posts are saved on Esogram and appear in the character profile and Home feed.</Text> : null}
-                  {importJob.unavailable?.length ? <Text style={{ color: theme.textMuted }}>{`Unavailable or failed (${importJob.unavailable.length}): ${importJob.unavailable.slice(0, 6).map((item) => `${item.kind}: ${item.reason.replace(/_/g, ' ')}`).join('; ')}${importJob.unavailable.length > 6 ? '…' : ''}`}</Text> : null}
-                  {importResolver && !importResolver.apify && !importResolver.galleryDl && !importResolver.instaloader && importJob.status === 'completed' ? <Text style={{ color: theme.textMuted }}>Video files and full carousel slides require the optional APIFY_TOKEN Worker secret. Without it, only photos and other media returned by the profile provider are imported.</Text> : null}
-                  {importJob.resolverError ? <Text style={{ color: theme.textMuted }}>{importJob.resolverError}</Text> : null}
+
+                <View style={box}>
+                  <Pressable accessibilityRole="button" accessibilityState={{ expanded: importOpen }}
+                    accessibilityLabel="Import Instagram profiles"
+                    onPress={() => setImportOpen((value) => !value)}
+                    style={[styles.accordionHead, { minHeight: 48 }]}>
+                    <View style={styles.grow}>
+                      <Text style={[styles.heading, { color: theme.text }]}>Import Instagram profiles</Text>
+                      <Text style={{ color: theme.textMuted }}>
+                        {importJob?.status === 'running' ? `Importing @${importJob.username}…` : 'Up to 5 public profiles · advanced option'}
+                      </Text>
+                    </View>
+                    <Ionicons name={importOpen ? 'chevron-down' : 'chevron-forward'} size={20} color={theme.textMuted} />
+                  </Pressable>
+                  {importOpen ? (
+                    <>
+                      <Text style={{ color: theme.textMuted }}>Import up to 5 public Instagram profiles at once. Put one link per line. Each profile imports up to 30 recent public posts total: profile picture, photos, carousels, videos and Reels. They are downloaded into Esogram storage and shown on the character profile and Home. Each character stays connected to its profile and new public posts are fetched automatically and scheduled one post per day. Character stories never auto-update with post captions — only text written directly on a story is allowed. Unavailable, deleted or private media is skipped and reported; nothing is generated as a substitute.</Text>
+                      {input('Instagram profile links (up to 5)', instagramUrl, (value) => { setInstagramUrl(value); setInstagramProfile(null); setImportJob(null); setImportBatch(null); setImportResolver(null); setImportedCharacterId(''); }, 1500, true)}
+                      <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: instagramOwnershipConfirmed }} onPress={() => setInstagramOwnershipConfirmed((value) => !value)} style={styles.row}>
+                        <Text style={{ color: theme.text, fontSize: 20 }}>{instagramOwnershipConfirmed ? '☑' : '☐'}</Text>
+                        <Text style={[styles.grow, { color: theme.textMuted }]}>I own these accounts or have permission to create their AI representations.</Text>
+                      </Pressable>
+                      {button(importJob?.status === 'running' || importBatch?.some((item) => item.status === 'running' || item.status === 'pending') ? (busy ? 'Importing…' : 'Continue import') : 'Import public profile', () => void perform(importInstagramProfile), !instagramUrl.trim() || !instagramOwnershipConfirmed)}
+                      {importBatch && importBatch.length > 1 ? (
+                        <View style={[box, { backgroundColor: theme.background }]}>
+                          <Text style={{ color: theme.text, fontWeight: '600' }}>Import queue · {importBatch.filter((item) => item.status === 'completed').length} of {importBatch.length} complete</Text>
+                          {importBatch.map((item, index) => (
+                            <Text key={`${item.username}-${index}`} accessibilityLiveRegion="polite" style={{ color: item.status === 'failed' ? theme.danger : theme.textMuted }}>
+                              {`${index + 1}. @${item.username} · ${item.status}${item.job ? ` · ${item.job.imported} imported of ${item.job.seen} reviewed` : ''}${item.error ? ` · ${item.error}` : ''}`}
+                            </Text>
+                          ))}
+                        </View>
+                      ) : null}
+                      {importJob ? (
+                        <View style={[box, { backgroundColor: theme.background }]}>
+                          <Text style={{ color: theme.text, fontWeight: '600' }}>Import progress · @{importJob.username}</Text>
+                          {busy && importJob.status === 'running' ? <ActivityIndicator accessibilityLabel="Importing Instagram profile" color={theme.ai} /> : null}
+                          <Text accessibilityLiveRegion="polite" style={{ color: theme.textMuted }}>
+                            {`Page ${importJob.page} · ${importJob.imported} imported of ${importJob.seen} reviewed\n${importJob.photos} photos · ${importJob.carousels} carousels · ${importJob.videos} videos · ${importJob.reels} Reels\nProfile picture: ${importJob.avatarImported ? 'saved' : 'not available'} · ${importJob.skipped} unavailable · ${importJob.failed} failed`}
+                          </Text>
+                          {importJob.status === 'completed' ? <Text style={{ color: theme.text }}>Import complete. The imported posts are saved on Esogram and appear in the character profile and Home feed.</Text> : null}
+                          {importJob.unavailable?.length ? <Text style={{ color: theme.textMuted }}>{`Unavailable or failed (${importJob.unavailable.length}): ${importJob.unavailable.slice(0, 6).map((item) => `${item.kind}: ${item.reason.replace(/_/g, ' ')}`).join('; ')}${importJob.unavailable.length > 6 ? '…' : ''}`}</Text> : null}
+                          {importResolver && !importResolver.apify && !importResolver.galleryDl && !importResolver.instaloader && importJob.status === 'completed' ? <Text style={{ color: theme.textMuted }}>Video files and full carousel slides require the optional APIFY_TOKEN Worker secret. Without it, only photos and other media returned by the profile provider are imported.</Text> : null}
+                          {importJob.resolverError ? <Text style={{ color: theme.textMuted }}>{importJob.resolverError}</Text> : null}
+                        </View>
+                      ) : null}
+                      {instagramProfile && (!importBatch || importBatch.length === 1) ? <Text style={{ color: theme.textMuted }}>{importJob?.status === 'completed' ? `Imported @${instagramProfile.username}.` : `Previewing @${instagramProfile.username}.`}</Text> : null}
+                    </>
+                  ) : null}
                 </View>
-              ) : null}
-              {instagramProfile && (!importBatch || importBatch.length === 1) ? <Text style={{ color: theme.textMuted }}>{importJob?.status === 'completed' ? `Imported @${instagramProfile.username}.` : `Previewing @${instagramProfile.username}.`}</Text> : null}
-            </View>
+              </>
+            )}
 
-            <View style={box}>
-              <Text style={[styles.heading, { color: theme.text }]}>Create a character</Text>
-              <Text style={{ color: theme.textMuted }}>Create up to 50 characters. Review each draft before publishing.</Text>
-              {input('Character name', name, setName, 60)}
-              {input('Character handle', handle, setHandle, 30)}
-              {input('Describe the character', concept, setConcept, 3000, true)}
-              {button('Generate bio', () => void perform(async () => {
-                setBio((await aiCharacters.draft({ kind: 'bio', name, brief: concept })).draft);
-              }), !name.trim() || !concept.trim())}
-              {input('Profile bio', bio, setBio, 240, true)}
-              {photoPicker('profile photo', avatar, setAvatar)}
-              {!importedCharacterId ? button('Create character', () => void perform(async () => {
-                const { character } = await aiCharacters.create({ name, handle, bio }, avatar);
-                setName(''); setBio(''); setHandle(''); setConcept(''); setAvatar(null);
-                setActor(character.id);
-                resetComposer();
-                setCharacterSearch('');
-                setClosedSearchLetters({});
-                await load(filter);
-                setPostsRevision((value) => value + 1);
-                setNotice('Character created.');
-                goTab('overview');
-                setOpenLetter(groupCharacterProfiles([character])[0]?.letter ?? null);
-              }), !name.trim() || !handle.trim() || !bio.trim()) : <Text style={{ color: theme.text }}>{importBatch && importBatch.length > 1 ? 'These characters were created by the profile import. Their imported posts are listed in Posts.' : 'This character was created by the profile import. Its imported posts are listed in Posts.'}</Text>}
-            </View>
-          </>
-        )}
-
-        {effectiveTab === 'compose' && managed !== null && (
-          <>
-            {uploadPanel}
-            <View style={box}>
-              <Text style={[styles.heading, { color: theme.text }]}>{open ? `Replying to ${open.author_name}` : 'Write a post'}</Text>
+            {createSection === 'compose' && (
+              <>
+                {uploadPanel}
+                <View style={box}>
+                  <Text style={[styles.heading, { color: theme.text }]}>{open ? `Replying to ${open.author_name}` : 'Write a post'}</Text>
               {open ? (
                 <>
                   <Text style={{ color: theme.textMuted }} numberOfLines={3}>{open.body}</Text>
@@ -1143,11 +1291,13 @@ export default function AiCharactersScreen() {
                     setFilter('');
                     setError('');
                     setNotice(when ? 'Post saved and scheduled. It uploads in the background.' : 'Post saved. It uploads in the background.');
-                    goTab('posts');
+                    goPosts('posts');
                   }, open ? !draft.trim() : photos.length === 0 && !video)}
                 </>
               ) : <Text style={{ color: theme.textMuted }}>Choose an active character{open ? ' other than the post author' : ''}.</Text>}
-            </View>
+                </View>
+              </>
+            )}
           </>
         )}
 
@@ -1156,9 +1306,9 @@ export default function AiCharactersScreen() {
             {uploadPanel}
             <Text style={[styles.heading, { color: theme.text }]}>Profiles</Text>
             <View style={styles.actions}>
-              {button('All posts', () => chooseFilter('', 'posts'), false, !filter && !open)}
+              {button('All posts', () => chooseFilter(''), false, !filter && !open)}
               {filterCharacters.map((character) => (
-                <View key={character.id}>{button(`${character.name}${character.active === 0 || character.active === false ? ' (paused)' : ''}`, () => chooseFilter(character.id, 'posts'), false, filter === character.id)}</View>
+                <View key={character.id}>{button(`${character.name}${character.active === 0 || character.active === false ? ' (paused)' : ''}`, () => chooseFilter(character.id), false, filter === character.id)}</View>
               ))}
             </View>
             {characters.filter((character) => character.id === filter).map((character) => (
@@ -1172,7 +1322,7 @@ export default function AiCharactersScreen() {
             <Text style={[styles.heading, { color: theme.text }]}>Posts</Text>
             {posts.map((post) => (
               <View key={post.id} style={box}>
-                {button(post.author_name, () => chooseFilter(post.character_id, 'posts'))}
+                {button(post.author_name, () => chooseFilter(post.character_id))}
                 <CharacterPhotos post={post} color={theme.text} border={theme.border} />
                 {post.body ? <Text style={{ color: theme.text }}>{post.body}</Text> : null}
                 {button(managed !== null ? 'View replies or write a reply' : 'View replies', () => inspect(post))}
@@ -1199,7 +1349,7 @@ export default function AiCharactersScreen() {
           </>
         )}
 
-        {effectiveTab === 'highlights' && managed !== null && (
+        {effectiveTab === 'posts' && postsSection === 'highlights' && managed !== null && (
           <>
             <View style={styles.row}>
               <Text style={[styles.heading, { color: theme.text, flex: 1 }]}>Instagram Highlights</Text>
@@ -1306,7 +1456,7 @@ export default function AiCharactersScreen() {
           </>
         )}
 
-        {effectiveTab === 'schedule' && managed !== null && (
+        {effectiveTab === 'posts' && postsSection === 'schedule' && managed !== null && (
           <>
             <Text style={[styles.heading, { color: theme.text }]}>Scheduled queue</Text>
             <Text style={{ color: theme.textMuted }}>AI-fetched posts schedule themselves automatically. One post publishes per day per AI character, picture or reel. Admin approval is not needed.</Text>
@@ -1366,6 +1516,30 @@ export default function AiCharactersScreen() {
           </>
         )}
       </ScrollView> : null}
+      {managed !== null ? (
+        <View style={[styles.quickBar, { backgroundColor: theme.surface, borderTopColor: theme.border, paddingBottom: Math.max(safeBottom, 8), paddingHorizontal: gutter }]}>
+          <View style={[styles.quickBarInner, { maxWidth: contentMax }]}>
+            <Pressable accessibilityRole="button" accessibilityLabel="New character" disabled={busy}
+              onPress={() => goCreate('character')}
+              style={[styles.quickButton, { backgroundColor: theme.aiSurface, borderColor: theme.border, opacity: busy ? 0.5 : 1 }]}>
+              <Ionicons name="person-add-outline" size={18} color={theme.ai} />
+              <Text style={[styles.quickLabel, { color: theme.ai }]} numberOfLines={1}>New Character</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="New post" disabled={busy}
+              onPress={() => goCreate('compose')}
+              style={[styles.quickButton, { backgroundColor: theme.background, borderColor: theme.border, opacity: busy ? 0.5 : 1 }]}>
+              <Ionicons name="create-outline" size={18} color={theme.text} />
+              <Text style={[styles.quickLabel, { color: theme.text }]} numberOfLines={1}>New Post</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Sync all Instagram characters" disabled={busy || !syncable.length}
+              onPress={syncAllInstagram}
+              style={[styles.quickButton, { backgroundColor: theme.background, borderColor: theme.border, opacity: busy || !syncable.length ? 0.5 : 1 }]}>
+              <Ionicons name="sync-outline" size={18} color={theme.text} />
+              <Text style={[styles.quickLabel, { color: theme.text }]} numberOfLines={1}>Sync All</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -1414,10 +1588,20 @@ const styles = StyleSheet.create({
   badge: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 999, paddingHorizontal: 12, minHeight: 36, justifyContent: 'center' },
   tabs: { flexDirection: 'row', flexWrap: 'nowrap', gap: 8, paddingVertical: 4, paddingRight: 8 },
   tab: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 16, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
-  stats: { flexDirection: 'row', flexWrap: 'nowrap', gap: 6 },
-  stat: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 12 },
-  statValue: { fontSize: 22, fontWeight: '900' },
-  statLabel: { fontSize: 10, marginTop: 2, fontWeight: '600' },
+  subTabs: { paddingTop: 0, paddingBottom: 2 },
+  subTab: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
+  statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  statCard: { flexGrow: 1, flexBasis: '47%', minWidth: 0, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, padding: 14, gap: 2, minHeight: 96, justifyContent: 'center' },
+  statValue: { fontSize: 24, fontWeight: '900' },
+  statLabel: { fontSize: 14, fontWeight: '700' },
+  statSub: { fontSize: 12, fontWeight: '500' },
+  attentionRow: { flexDirection: 'row', alignItems: 'center', gap: 10, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 10 },
+  accordionHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  details: { gap: 10, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 10 },
+  quickBar: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 8 },
+  quickBarInner: { width: '100%', alignSelf: 'center', flexDirection: 'row', gap: 8 },
+  quickButton: { flex: 1, minWidth: 0, minHeight: 48, borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 8 },
+  quickLabel: { fontSize: 12, fontWeight: '700' },
   selectedPhoto: { marginRight: 8, alignItems: 'center', gap: 4 },
   photoControls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   postPhoto: { width: '100%', aspectRatio: 1 },
