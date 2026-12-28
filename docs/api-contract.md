@@ -2227,3 +2227,12 @@ Client: `lib/arEffects.ts`. Runtime: `lib/arEffectsRuntime.ts` + `lib/arRuntimeS
 - `POST /api/feed/seen` — authenticated. Body `{ postIds: string[] }` (deduplicated, max 200 per request). Upserts `last_seen_at` (preserves `first_seen_at`); returns `{ ok, recorded }`.
 - `GET /api/feed/following?cursor=&limit=10&sessionSeed=&excludeIds=` and `POST /api/feed/following` — authenticated. POST body `{ cursor?, limit?, sessionSeed?, excludeIds? }` for long exclude lists (no URL overflow). Followed creators' video posts (`media_type = 'video'`) in strict tiers: `unseen_latest` (not seen, within 72h, `created_at DESC`), `unseen_random` (not seen, older than 72h, deterministic shuffle per viewer + `sessionSeed` + post id, stable across cursor pages), `seen_fallback` (seen, `last_seen_at ASC`, appended only when the unseen tiers cannot fill `limit`). Current-session returned ids travel in `excludeIds`; `cursor` carries seed, tier, offset and the fixed fresh-window cutoff. Returns `{ items, nextCursor, tiersUsed, exhaustedUnseen }`.
 - Client (`lib/feed.ts`, `lib/feedSeen.ts`, `app/(tabs)/home.jsx`): session seed made on cold start and on pull-to-refresh; local AsyncStorage seen cache `esogram.feed.seen.v1:<user>` merged immediately on impression; batches sent to `/api/feed/seen` after a 1 s debounce; impressions recorded after 1.5 s viewport dwell or on scroll-past. Profile Upgrade card injection is unchanged and never replaces video slots.
+
+## Verified (`/api/verified/*`)
+
+- `GET /api/verified/status` — returns the signed-in user's verification status (`none`, `pending`, `approved`, `rejected`), `isVerified`, `verifiedType`, `verifiedAt`, `subscriptionEnd`, and current `request`/`subscription`.
+- `POST /api/verified/request` — body `{ full_name, known_as, category, audience, links }`; creates or updates a verification request (ID documents stay on device).
+- `POST /api/verified/subscribe` — body `{ plan, payment_method, last4? }`; activates a paid verified subscription.
+- `POST /api/verified/cancel` — cancels the active verified subscription.
+- `POST /api/verified/payment` — body `{ payment_method, last4? }`; updates the payment method without a new charge.
+- `POST /api/verified/appeal` — body `{ text }`; submits an appeal after a rejection and returns the request to review.
