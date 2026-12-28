@@ -7175,18 +7175,18 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 onPress={() => openPanel('filters')} />
               <EditorIcon compact={photoRailExpanded} rail railTitle="Crop" label="Crop" icon="crop-outline" disabled={templatesOpen || busy}
                 onPress={() => { closeCanvasSheet(); setPhotoCropOpen(true); }} />
-              <EditorIcon compact={photoRailExpanded} rail railTitle="Add Yours" label="Add Yours"
-                iconNode={<View style={styles.addYoursGlyph}><Ionicons name="add" size={20} color="#FFFFFF" /></View>}
-                disabled={templatesOpen || busy}
-                onPress={() => { closeCanvasSheet(); setReplaceStickerId(null); setDrawerTab('addYours'); openPanel('stickers'); }} />
-              <EditorIcon compact={photoRailExpanded} rail railTitle="Save" label="Save edited photo" icon="download-outline" disabled={templatesOpen || busy}
-                onPress={() => { closeCanvasSheet(); void downloadEdited(); }} />
+              <EditorIcon compact={photoRailExpanded} rail railTitle="Adjust" label="Adjust" icon="options-outline" selected={photoAdjustOpen} disabled={templatesOpen || busy}
+                onPress={() => { const wasOpen = photoAdjustOpen; closeCanvasSheet(); setPhotoAdjustOpen(!wasOpen); }} />
+              <EditorIcon compact={photoRailExpanded} rail railTitle="Retouch" label="Retouch" icon="color-wand-outline" selected={retouchOpen} disabled={templatesOpen || busy}
+                onPress={() => { const wasOpen = retouchOpen; closeCanvasSheet(); setRetouchOpen(!wasOpen); }} />
               {photoRailExpanded ? (
                 <>
-                  <EditorIcon compact={photoRailExpanded} rail railTitle="Adjust" label="Adjust" icon="options-outline" selected={photoAdjustOpen} disabled={templatesOpen || busy}
-                    onPress={() => { const wasOpen = photoAdjustOpen; closeCanvasSheet(); setPhotoAdjustOpen(!wasOpen); }} />
-                  <EditorIcon compact={photoRailExpanded} rail railTitle="Retouch" label="Retouch" icon="color-wand-outline" selected={retouchOpen} disabled={templatesOpen || busy}
-                    onPress={() => { const wasOpen = retouchOpen; closeCanvasSheet(); setRetouchOpen(!wasOpen); }} />
+                  <EditorIcon compact={photoRailExpanded} rail railTitle="Add Yours" label="Add Yours"
+                    iconNode={<View style={styles.addYoursGlyph}><Ionicons name="add" size={20} color="#FFFFFF" /></View>}
+                    disabled={templatesOpen || busy}
+                    onPress={() => { closeCanvasSheet(); setReplaceStickerId(null); setDrawerTab('addYours'); openPanel('stickers'); }} />
+                  <EditorIcon compact={photoRailExpanded} rail railTitle="Save" label="Save edited photo" icon="download-outline" disabled={templatesOpen || busy}
+                    onPress={() => { closeCanvasSheet(); void downloadEdited(); }} />
                   <EditorIcon compact={photoRailExpanded} rail railTitle="Effects" label="Effects" icon="sparkles-outline" selected={panel === 'effects'} disabled={templatesOpen || busy}
                     onPress={() => openPanel('effects')} />
                   <EditorIcon compact={photoRailExpanded} rail railTitle="Templates" label="Templates" icon="albums-outline" selected={templatesOpen} disabled={templatesOpen || busy}
