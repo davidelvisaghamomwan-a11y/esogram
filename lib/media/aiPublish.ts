@@ -157,6 +157,10 @@ export async function uploadPreparedAiPost(
       signal: input.signal,
       onProgress: (fraction, label) => step(fraction, label),
     }, 0, 0.3, 'Compressing video');
+    // Fail closed: never publish the unconverted original when conversion failed.
+    if (optimized.report.fallback) {
+      throw new Error('This video could not be converted to a playable format. Please try again.');
+    }
     checkAbort();
     mediaMetadata = optimized.metadata;
 

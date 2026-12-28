@@ -521,6 +521,8 @@ if (preview) {
   // unavailable media reporting, idempotency and exact counts.
   const originalFetch = globalThis.fetch;
   env.SERPAPI_API_KEY = 'local-test-key';
+  env.STREAM_API_TOKEN = 'stream-test-token';
+  env.CLOUDFLARE_ACCOUNT_ID = 'acct-test';
   const carouselPngA = Uint8Array.from([...png, 7]);
   const carouselPngB = Uint8Array.from([...png, 8]);
   const importedWebp = Uint8Array.from([82, 73, 70, 70, 4, 0, 0, 0, 87, 69, 66, 80]);
@@ -553,6 +555,16 @@ if (preview) {
       assert.equal(params.get('profile_id'), 'test_import');
       if (params.get('next_page_token') === 'tok-2') return Response.json({ profile_results: { ...igProfile, posts: [serpPageTwo, serpVideo] }, serpapi_pagination: {} });
       return Response.json({ profile_results: { ...igProfile, posts: [serpPageOne, serpReel, serpCarouselCoverOnly, serpUnavailablePhoto] }, serpapi_pagination: { next_page_token: 'tok-2' } });
+    }
+    if (url.startsWith('https://api.cloudflare.com/client/v4/accounts/acct-test/stream')) {
+      // Cloudflare Stream: copy the source, return a ready H.264 MP4, then delete the temporary video.
+      const path = new URL(url).pathname.replace('/client/v4/accounts/acct-test/stream', '');
+      const uid = 'a'.repeat(32);
+      if (init?.method === 'DELETE') return Response.json({ success: true, result: {} });
+      if (path === '/copy') return Response.json({ success: true, result: { uid, readyToStream: true } });
+      if (path === `/${uid}`) return Response.json({ success: true, result: { uid, readyToStream: true } });
+      if (path === `/${uid}/downloads/default`) return Response.json({ success: true, result: { default: { status: 'ready', url: 'https://stream.test/encoded.mp4' } } });
+      throw new Error(`unexpected Stream call ${init?.method ?? 'GET'} ${path}`);
     }
     mediaCalls.push(url);
     const type = url.endsWith('.mp4') ? 'video/mp4' : init?.cf?.image ? 'image/webp' : 'image/png';
@@ -631,7 +643,8 @@ if (preview) {
     assert.equal(repeatJob.imported, 0);
     assert.equal((await feed(`?character=${started.character.id}`)).posts.length, 4);
     assert.ok(mediaCalls.includes('https://proxy.test/photo1'));
-    assert.ok(mediaCalls.includes('https://cdn.test/reel1.mp4'));
+    assert.ok(mediaCalls.includes('https://stream.test/encoded.mp4'), 'reels are stored from the Stream MP4, not the raw Instagram file');
+    assert.ok(!mediaCalls.includes('https://cdn.test/reel1.mp4'), 'the raw Instagram video is never downloaded or stored');
 
     // Optional Apify enrichment: full carousel slides and real video files.
     env.APIFY_TOKEN = 'apify-test-token';
@@ -650,6 +663,14 @@ if (preview) {
           { id: '201', shortcode: 'AREEL', is_video: true, product_type: 'clips', display_url: 'https://cdn.test/apify-reel.jpg', media_captions: ['Apify reel caption'] },
           { id: '202', shortcode: 'ACAR', is_video: false, product_type: 'carousel_container', display_url: 'https://cdn.test/acar-a.jpg', media_captions: ['Apify carousel caption'] },
         ] }, serpapi_pagination: {} });
+      }
+      if (url.startsWith('https://api.cloudflare.com/client/v4/accounts/acct-test/stream')) {
+        const path = new URL(url).pathname.replace('/client/v4/accounts/acct-test/stream', '');
+        const uid = 'b'.repeat(32);
+        if (init?.method === 'DELETE') return Response.json({ success: true, result: {} });
+        if (path === '/copy' || path === `/${uid}`) return Response.json({ success: true, result: { uid, readyToStream: true } });
+        if (path === `/${uid}/downloads/default`) return Response.json({ success: true, result: { default: { status: 'ready', url: 'https://stream.test/apify-encoded.mp4' } } });
+        throw new Error(`unexpected Stream call ${init?.method ?? 'GET'} ${path}`);
       }
       const type = url.endsWith('.mp4') ? 'video/mp4' : init?.cf?.image ? 'image/webp' : 'image/png';
       const bytes = type === 'video/mp4' ? videoBytes : init?.cf?.image ? importedWebp : png;

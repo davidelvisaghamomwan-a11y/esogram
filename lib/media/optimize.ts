@@ -71,6 +71,8 @@ export type OptimizedMedia = {
   report: {
     quality: QualityChoice;
     compressed: boolean;
+    /** True when a video could not be converted and the original would have gone up. */
+    fallback?: boolean;
     reason: string;
     savedBytes: number | null;
     savedPercent: number | null;
@@ -270,12 +272,14 @@ async function optimizeVideo(
   const preset = QUALITY_PRESETS[choice];
   let frameRate: number | null = null;
   let warning: string | null = null;
+  let fallback = false;
   let uploaded = media;
   const plan: VideoPlan = planVideo(mediaInfo(media, frameRate), choice);
 
   if (plan.action === 'reencode') {
     const compressor = requireCompressor();
     if (!compressor) {
+      fallback = true;
       warning =
         'On-device video compression is not in this build, so the video was uploaded as it is. Build a new binary (EAS) to turn it on.';
     } else if (options.signal?.aborted) {
@@ -315,6 +319,7 @@ async function optimizeVideo(
       } catch (error) {
         cancellationId = null;
         if (options.signal?.aborted) throw new Error('cancelled');
+        fallback = true;
         warning = `This video could not be compressed (${describeError(error)}). The original was uploaded instead.`;
       }
     }
@@ -350,6 +355,7 @@ async function optimizeVideo(
       savedBytes: sizes.savedBytes,
       savedPercent: sizes.savedPercent,
       warning,
+      fallback,
     },
   };
 }

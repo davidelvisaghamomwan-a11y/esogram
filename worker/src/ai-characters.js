@@ -1028,6 +1028,15 @@ async function transcodeInstagramVideoToMp4(env, sourceUrl, deadline) {
     }
   }
 }
+/** True when the bytes start with a JPEG, PNG or WebP header. */
+export function isImageBytes(bytes) {
+  if (!bytes || bytes.length < 12) return false;
+  const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  const png = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  const webp = bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
+  return jpeg || png || webp;
+}
 function instagramCaption(raw) {
   if (typeof raw?.caption === 'string') return raw.caption.trim();
   if (typeof raw?.caption?.text === 'string') return raw.caption.text.trim();
@@ -1163,11 +1172,12 @@ async function importInstagramPost(env, character, post, timestamp, options = {}
         transcodeInstagramVideoToMp4(env, post.videoUrl, options.deadline),
         downloadMedia(post.images, 'image', options.deadline),
       ]);
-      // Until STREAM_API_TOKEN is configured, preserve the existing import path
-      // rather than breaking character imports. Once configured, only encoded
-      // H.264 MP4 output is written to R2.
-      const video = encodedVideo || await downloadMedia([post.videoUrl], 'video', options.deadline);
-      if (!video) throw new Error('video download or Stream transcode failed.');
+      // Fail closed: only Stream's encoded MP4 is stored. The raw Instagram
+      // download is never saved under an .mp4 name, and a missing or invalid
+      // poster stops the import instead of creating a broken post.
+      if (!encodedVideo) throw new Error('Cloudflare Stream did not return an MP4.');
+      if (!poster || !isImageBytes(poster.bytes)) throw new Error('Instagram poster image is missing or invalid.');
+      const video = encodedVideo;
       const videoKey = `ai-character/imported/${character.id}/instagram/${shortcode}/${crypto.randomUUID()}.mp4`;
       await env.FILES.put(videoKey, video.bytes, { httpMetadata: { contentType: video.type } });
       stored.push(videoKey);
@@ -1183,7 +1193,8 @@ async function importInstagramPost(env, character, post, timestamp, options = {}
         return { status: 'already' };
       }
       return { status: 'imported', kind };
-    } catch {
+    } catch (error) {
+      console.error('Instagram video import failed', String(error?.message ?? error));
       await cleanup();
       return { status: 'failed', kind, reason: 'video_media_download_failed', shortcode, url: post.url };
     }
