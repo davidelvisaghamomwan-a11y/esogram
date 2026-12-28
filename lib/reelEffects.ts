@@ -24,11 +24,11 @@ export type ReelEffectKind =
 export type ReelEffectCategory = 'forYou' | 'glow' | 'retro' | 'fun' | 'nature';
 
 export const REEL_EFFECT_CATEGORIES: { id: ReelEffectCategory; label: string }[] = [
-  { id: 'forYou', label: 'For You' },
-  { id: 'glow', label: 'Glow' },
+  { id: 'forYou', label: 'Trending' },
+  { id: 'glow', label: 'Light' },
   { id: 'retro', label: 'Retro' },
-  { id: 'fun', label: 'Fun' },
-  { id: 'nature', label: 'Nature' },
+  { id: 'fun', label: 'Motion' },
+  { id: 'nature', label: 'Atmosphere' },
 ];
 
 /** The reference's Four effect is enabled in the editor only when supported. */
