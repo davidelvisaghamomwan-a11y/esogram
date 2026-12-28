@@ -57,6 +57,16 @@ CREATE TABLE IF NOT EXISTS follows (
   PRIMARY KEY (follower_id, following_id)
 );
 
+-- Following feed impressions: one row per viewer and post they have seen.
+CREATE TABLE IF NOT EXISTS user_seen_posts (
+  user_id TEXT NOT NULL,
+  post_id TEXT NOT NULL,
+  first_seen_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, post_id)
+);
+CREATE INDEX IF NOT EXISTS idx_user_seen_posts_user_last ON user_seen_posts (user_id, last_seen_at);
+
 CREATE TABLE IF NOT EXISTS subscriptions (
   id TEXT PRIMARY KEY,
   subscriber_id TEXT NOT NULL,

@@ -63,7 +63,8 @@ import {
   fetchDeliveredAds,
   recordAdEvent,
 } from '@/lib/api';
-import { isFeedApiConfigured, loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
+import { createFeedSessionSeed, isFeedApiConfigured, loadFollowingFeedPage, loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
+import { readLocalSeenFeedIds, recordFeedImpressions } from '@/lib/feedSeen';
 import { isHeldByLocalChange, markLocalLikeChange, useLiveCounts } from '@/lib/liveCounts';
 import { fetchAllFollowingRemote } from '@/lib/followApi';
 import { readCachedAi, readCachedHome, syncHomeCache, writeCachedAi, writeCachedHome } from '@/lib/feedCache';
@@ -350,11 +351,31 @@ const Home = () => {
   const feedViewReadyRef = useRef(feedViewReady);
   feedViewReadyRef.current = feedViewReady;
   const refreshHomeOnResume = useRef(() => {});
+  // Following feed seed: new on cold start and on explicit refresh.
+  const followingSeedRef = useRef(createFeedSessionSeed());
+  const [seenFeedIds, setSeenFeedIds] = useState([]);
+  const seenFeedIdsRef = useRef(seenFeedIds);
+  seenFeedIdsRef.current = seenFeedIds;
 
   useEffect(() => { seenHashtagPosts.current = null; setNewHashtagPosts(0); }, [me]);
+  // Local seen cache: keeps seen videos out of the unseen tiers on re-entry.
+  useEffect(() => {
+    let alive = true;
+    if (!me) {
+      setSeenFeedIds([]);
+      return () => { alive = false; };
+    }
+    void readLocalSeenFeedIds(me).then((ids) => {
+      if (!alive || !ids.length) return;
+      setSeenFeedIds((previous) => Array.from(new Set([...ids, ...previous])));
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [me]);
   useEffect(() => {
     if (feedOwner.current.username === me && feedOwner.current.id === suggestionOwnerId) return;
     feedOwner.current = { username: me, id: suggestionOwnerId };
+    followingSeedRef.current = createFeedSessionSeed();
+    setSeenFeedIds([]);
     setPosts([]);
     setStartupPreview(null);
     queuedHome.current = null;
@@ -379,6 +400,15 @@ const Home = () => {
   useEffect(() => {
     if (!visibleId) setStartedVideoId(null);
   }, [visibleId]);
+  // Marks posts as seen locally and queues one batch for the Worker.
+  const recordSeenIds = useCallback((ids) => {
+    if (!me || !ids.length) return;
+    recordFeedImpressions(me, ids);
+    setSeenFeedIds((previous) => {
+      const next = Array.from(new Set([...previous, ...ids]));
+      return next.length === previous.length ? previous : next;
+    });
+  }, [me]);
 
   const showNote = useCallback((message) => {
     setNote(message);
@@ -475,7 +505,9 @@ const Home = () => {
       }).catch(() => {});
     }
     try {
-      const pageRequest = (options?.signal ? null : takeAndroidHomePage(feedView, PAGE_SIZE)) ?? loadHomeFeed(null, PAGE_SIZE, feedView, options?.signal);
+      const pageRequest = feedView === 'following'
+        ? loadFollowingFeedPage({ cursor: null, limit: PAGE_SIZE, sessionSeed: followingSeedRef.current, excludeIds: seenFeedIdsRef.current })
+        : (options?.signal ? null : takeAndroidHomePage(feedView, PAGE_SIZE)) ?? loadHomeFeed(null, PAGE_SIZE, feedView, options?.signal);
       const storySync = options?.signal ? Promise.resolve() : useStoryStore.getState().syncFromServer().catch(() => {});
       if (!options?.signal) {
         void fetchLiveSessions().catch(() => []).then((liveNow) => {
@@ -542,7 +574,7 @@ const Home = () => {
       // Keep the story tray in sync before adding the feed's story rows, but
       // do not hold the posts while that separate request is pending.
       void storySync.then(() => {
-        if (isCurrent()) setStories(safeStories);
+        if (isCurrent() && feedView !== 'following') setStories(safeStories);
       });
       setCursor(page.cursor);
       if (me && page.source === 'd1' && !page.error) {
@@ -779,6 +811,8 @@ const Home = () => {
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     setSuggestedRefresh((value) => value + 1);
+    // A pull-to-refresh is a new session: new random order for Following.
+    followingSeedRef.current = createFeedSessionSeed();
     try {
       await Promise.all([
         loadFirstPage(),
@@ -796,7 +830,15 @@ const Home = () => {
     if (!cursor || loadingMore) return;
     setLoadingMore(true);
     try {
-      const page = await loadHomeFeed(cursor, PAGE_SIZE, feedView);
+      const page = feedView === 'following'
+        ? await loadFollowingFeedPage({
+          cursor,
+          limit: PAGE_SIZE,
+          sessionSeed: followingSeedRef.current,
+          // Skip what was seen and what is already on screen.
+          excludeIds: [...seenFeedIdsRef.current, ...postsOnScreen.current.map((post) => post.id)],
+        })
+        : await loadHomeFeed(cursor, PAGE_SIZE, feedView);
       setPosts((current) => {
         const existing = new Set(current.map((post) => post.id));
         const incoming = page.posts.filter(
@@ -1134,6 +1176,17 @@ const Home = () => {
     }, 60);
     return () => clearTimeout(timer);
   }, [focusTargetId, feedListItems, feedView]);
+  // A post counts as seen after it stays on screen for 1.5 seconds.
+  const visibleFeedPostId = useMemo(() => (
+    feedView === 'following' && visibleId && feedListItems.some((row) => row.type === 'post' && row.post.id === visibleId)
+      ? visibleId
+      : null
+  ), [feedView, feedListItems, visibleId]);
+  useEffect(() => {
+    if (!visibleFeedPostId || !me) return undefined;
+    const timer = setTimeout(() => recordSeenIds([visibleFeedPostId]), 1500);
+    return () => clearTimeout(timer);
+  }, [visibleFeedPostId, me, recordSeenIds]);
   const cachedPhotos = feedView === 'forYou' && startupPreview?.owner === suggestionOwnerId
     ? (startupPreview?.photos ?? []).filter(({ id, username }) =>
         !hiddenPostIds.includes(id) && !pendingDeleteIds.includes(id) && !blockedUsers.includes(username) &&
