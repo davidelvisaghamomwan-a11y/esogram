@@ -7,7 +7,17 @@
  * on top of the filter matrix.
  */
 
-export type FilterCategoryId = 'Classic' | 'Creative' | 'Adjust' | 'Vintage' | 'Cinema';
+export type FilterCategoryId =
+  | 'Classic'
+  | 'Creative'
+  | 'Adjust'
+  | 'Vintage'
+  | 'Cinema'
+  | 'Portrait'
+  | 'Landscape'
+  | 'Food'
+  | 'Vibe'
+  | 'B&W';
 
 export type FilterPreset = {
   id: string;
@@ -19,6 +29,11 @@ export type FilterPreset = {
 
 export const FILTER_CATEGORIES: FilterCategoryId[] = [
   'Classic',
+  'Portrait',
+  'Landscape',
+  'Food',
+  'Vibe',
+  'B&W',
   'Creative',
   'Adjust',
   'Vintage',
@@ -115,6 +130,72 @@ export const FILTER_PRESETS: FilterPreset[] = [
       0, 0, 0, 1, 0,
     ],
     categories: ['Cinema', 'Vintage'],
+  },
+  {
+    id: 'golden',
+    name: 'Golden',
+    matrix: [
+      1.12, 0.04, 0, 0, 0.02,
+      0.02, 1.06, 0, 0, 0.01,
+      0, 0, 0.90, 0, -0.02,
+      0, 0, 0, 1, 0,
+    ],
+    categories: ['Portrait', 'Vibe'],
+  },
+  {
+    id: 'soft-skin',
+    name: 'Soft',
+    matrix: [
+      1.06, 0.02, 0.01, 0, 0.03,
+      0.01, 1.04, 0.01, 0, 0.02,
+      0, 0.01, 1.02, 0, 0.02,
+      0, 0, 0, 1, 0,
+    ],
+    categories: ['Portrait'],
+  },
+  {
+    id: 'crisp-air',
+    name: 'Crisp',
+    matrix: [
+      1.04, 0, 0, 0, -0.01,
+      0, 1.08, 0.02, 0, 0,
+      0, 0.02, 1.14, 0, 0.02,
+      0, 0, 0, 1, 0,
+    ],
+    categories: ['Landscape'],
+  },
+  {
+    id: 'vivid-feast',
+    name: 'Vivid',
+    matrix: [
+      1.20, -0.05, -0.02, 0, 0.02,
+      -0.02, 1.14, -0.04, 0, 0.01,
+      -0.03, -0.05, 1.04, 0, -0.01,
+      0, 0, 0, 1, 0,
+    ],
+    categories: ['Food', 'Vibe'],
+  },
+  {
+    id: 'moody-night',
+    name: 'Moody',
+    matrix: [
+      0.92, 0, 0.02, 0, -0.04,
+      0, 0.95, 0.04, 0, -0.03,
+      0.02, 0.04, 1.10, 0, 0,
+      0, 0, 0, 1, 0,
+    ],
+    categories: ['Vibe', 'Cinema'],
+  },
+  {
+    id: 'classic-bw',
+    name: 'Mono',
+    matrix: [
+      0.30, 0.59, 0.11, 0, 0,
+      0.30, 0.59, 0.11, 0, 0,
+      0.30, 0.59, 0.11, 0, 0,
+      0, 0, 0, 1, 0,
+    ],
+    categories: ['B&W', 'Classic'],
   },
 ];
 
