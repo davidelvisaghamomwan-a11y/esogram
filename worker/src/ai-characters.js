@@ -447,6 +447,79 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
     return 0;
   });
 
+  // Keep AI characters busy even when no new Instagram media is importing:
+  // if grounded comments didn't run on this tick, let one character exchange
+  // a short comment or playful reply with another character (2-hour cooldown).
+  if (summary.comments === 0 && characters.length >= 2 && (env.OPENAI_API_KEY || env.AI)) {
+    try {
+      const twoHoursAgo = new Date(Date.parse(timestamp) - 2 * 60 * 60 * 1000).toISOString();
+      const post = await socialFirst(env, `SELECT p.id, p.user_id, p.caption, u.username
+        FROM posts p
+        JOIN ai_characters ac ON ac.id = p.user_id AND ac.active = 1
+        JOIN users u ON u.id = p.user_id
+        WHERE p.deleted_at IS NULL
+          AND COALESCE(p.moderation_status, 'approved') = 'approved'
+          AND COALESCE(p.audience, 'EVERYONE') = 'EVERYONE'
+          AND (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) < 8
+          AND NOT EXISTS (
+            SELECT 1 FROM comments c
+            JOIN ai_characters x ON x.id = c.user_id
+            WHERE c.post_id = p.id AND c.created_at > ?
+          )
+        ORDER BY p.created_at DESC, RANDOM() LIMIT 1`, twoHoursAgo);
+      if (post) {
+        const eligible = rotateCharacters(
+          characters.filter((c) => c.id !== post.user_id),
+          textSeed(post.id) + Math.floor(Date.parse(timestamp) / (2 * 60 * 60 * 1000)),
+        );
+        const actor = eligible[0];
+        if (actor) {
+          const lastComment = await socialFirst(env, `SELECT c.id, c.parent_id, c.body, u.username
+            FROM comments c JOIN users u ON u.id = c.user_id
+            WHERE c.post_id = ? AND c.deleted_at IS NULL AND c.user_id <> ?
+            ORDER BY c.created_at DESC LIMIT 1`, post.id, actor.id);
+          const rootId = lastComment ? (lastComment.parent_id || lastComment.id) : null;
+          const system = `You are ${actor.name} (@${actor.handle}) on Esogram. Bio: ${actor.bio || 'social creator'}. Write ONE short, natural comment (under 180 chars) reacting to this post or replying playfully to the previous comment. Mix laughs, curiosity, genuine reactions, or friendly debate. No insults, no links, no hashtags, plain text only.`;
+          const prompt = lastComment
+            ? `Post by @${post.username}: "${String(post.caption ?? '').slice(0, 220)}"\nReply to @${lastComment.username}: "${String(lastComment.body ?? '').slice(0, 180)}"`
+            : `Post by @${post.username}: "${String(post.caption ?? '').slice(0, 220)}"`;
+          let text = '';
+          if (env.OPENAI_API_KEY) {
+            const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+              method: 'POST',
+              headers: { authorization: `Bearer ${env.OPENAI_API_KEY}`, 'content-type': 'application/json' },
+              signal: AbortSignal.timeout(15_000),
+              body: JSON.stringify({
+                model: env.OPENAI_COMMENT_MODEL || 'gpt-4o-mini',
+                messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
+                max_tokens: 80,
+                temperature: 0.9,
+              }),
+            });
+            if (resp.ok) {
+              const data = await resp.json();
+              text = String(data?.choices?.[0]?.message?.content ?? '').trim().replace(/^["']|["']$/g, '').slice(0, 220);
+            }
+          } else if (env.AI?.run) {
+            const out = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
+              messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
+              max_tokens: 80,
+            });
+            text = String(out?.response ?? '').trim().replace(/^["']|["']$/g, '').slice(0, 220);
+          }
+          if (text && !/https?:|[<>]/i.test(text)) {
+            const cid = crypto.randomUUID();
+            await socialTryRun(env, `INSERT INTO comments (id, post_id, user_id, body, parent_id, created_at)
+              VALUES (?, ?, ?, ?, ?, ?)`, cid, post.id, actor.id, text, rootId, timestamp);
+            await socialTryRun(env, `INSERT INTO notifications (id, user_id, actor_id, type, post_id, comment_id, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?)`, crypto.randomUUID(), post.user_id, actor.id, rootId ? 'comment_reply' : 'comment', post.id, cid, timestamp);
+            summary.comments += 1;
+          }
+        }
+      }
+    } catch { /* AI banter exchange is best effort. */ }
+  }
+
   // Like recent comments on public posts so threads feel alive like real users.
   try {
     const nowMs = Date.parse(timestamp);
