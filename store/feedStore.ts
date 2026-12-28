@@ -24,6 +24,7 @@ import {
   loadSavedPosts as fetchSavedPosts,
   type FeedComment,
   type FeedPost,
+  setPostReposted,
 } from '@/lib/feed';
 import type { ProfilePost } from '@/lib/profileData';
 import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
@@ -75,6 +76,8 @@ export type FeedState = {
   loadSaved: () => Promise<void>;
   toggleLike: (postId: string) => void;
   toggleSave: (postId: string) => void;
+  /** Create or remove a repost. Updates the count and the home feed at once. */
+  toggleRepost: (postId: string) => void;
   addComment: (postId: string, text: string) => void;
   /** Replace a post's canonical comment list so preview, count and sheet match. */
   setPostComments: (postId: string, comments: FeedComment[]) => void;
@@ -405,6 +408,49 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
       set({ savedIds: before });
       const currentProfile = useProfileStore.getState();
       if (currentProfile.savedPostIds.includes(postId) !== wasSaved) currentProfile.toggleSave(postId);
+    });
+  },
+
+  toggleRepost: (postId) => {
+    const state = get();
+    const target = state.posts.find((post) => post.id === postId);
+    if (!target) return;
+    const profile = useProfileStore.getState();
+    const username = profile.me;
+    const account = profile.users[username];
+    const next = !target.repostedByMe;
+    const before = state.posts;
+
+    set({
+      posts: next
+        ? [
+            {
+              ...target,
+              repostedByMe: true,
+              reposts: (target.reposts ?? 0) + (target.repostedByMe ? 0 : 1),
+              repostedBy: { username, avatar: account?.avatar, repostedAt: new Date().toISOString() },
+            },
+            ...state.posts.map((post) =>
+              post.id === postId
+                ? { ...post, repostedByMe: true, reposts: (post.reposts ?? 0) + (post.repostedByMe ? 0 : 1) }
+                : post
+            ),
+          ]
+        : state.posts
+            .filter((post) => !(post.id === postId && post.repostedBy?.username === username && post.repostedByMe !== false))
+            .map((post) =>
+              post.id === postId
+                ? { ...post, repostedByMe: false, reposts: Math.max(0, (post.reposts ?? 0) - (post.repostedByMe ? 1 : 0)) }
+                : post
+            ),
+      toast: next
+        ? { id: Date.now(), text: 'Reposted! This post is now in your feed.' }
+        : { id: Date.now(), text: 'Repost removed' },
+    });
+
+    if (!isFeedApiConfigured) return;
+    setPostReposted(postId, next).catch(() => {
+      set({ posts: before, toast: { id: Date.now(), text: 'Could not update repost' } });
     });
   },
 
