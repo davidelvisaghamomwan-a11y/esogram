@@ -52,6 +52,8 @@ const objects = new Map();
 const env = {
   SERPAPI_API_KEY: 'test-key',
   APIFY_TOKEN: 'test-token',
+  STREAM_API_TOKEN: 'stream-test-token',
+  CLOUDFLARE_ACCOUNT_ID: 'acct-test',
   DB: {
     prepare(sql) {
       let args = [];
@@ -128,6 +130,18 @@ globalThis.fetch = async (url, init = {}) => {
     providerCalls.apifyLimit = body.resultsLimit;
     providerCalls.apifyUsername = String(body.directUrls?.[0] ?? '');
     return Response.json([apifyReel]);
+  }
+  if (href.startsWith('https://api.cloudflare.com/client/v4/accounts/acct-test/stream')) {
+    // Cloudflare Stream returns an encoded MP4 for every imported video.
+    const path = new URL(href).pathname.replace('/client/v4/accounts/acct-test/stream', '');
+    const uid = 'a'.repeat(32);
+    if (init?.method === 'DELETE') return Response.json({ success: true, result: {} });
+    if (path === '/copy' || path === `/${uid}`) return Response.json({ success: true, result: { uid, readyToStream: true } });
+    if (path === `/${uid}/downloads/default`) return Response.json({ success: true, result: { default: { status: 'ready', url: 'https://stream.test/encoded.mp4' } } });
+    throw new Error(`unexpected Stream call ${init?.method ?? 'GET'} ${path}`);
+  }
+  if (href.startsWith('https://stream.test/')) {
+    return new Response(Uint8Array.from([0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50]), { headers: { 'content-type': 'video/mp4' } });
   }
   if (href.startsWith('https://cdn.test/photo-')) {
     return new Response(Uint8Array.from([255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 0, 1]), { headers: { 'content-type': 'image/jpeg' } });
