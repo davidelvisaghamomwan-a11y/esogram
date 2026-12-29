@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLayout } from '@/lib/layout';
@@ -1054,6 +1055,11 @@ export default function AiCharactersScreen() {
                                 </Text>
                                 {character.instagram_last_error ? <Text style={{ color: theme.danger }}>{character.instagram_last_error}</Text> : null}
                                 <View style={styles.actions}>
+                                  {button('Copy link', () => void (async () => {
+                                    const url = `https://www.instagram.com/${character.instagram_username}/`;
+                                    await Clipboard.setStringAsync(url);
+                                    setNotice(`Copied ${url}`);
+                                  })())}
                                   {button('Disconnect Instagram', () => void perform(async () => {
                                     if (!await confirm({
                                       title: `Disconnect @${character.instagram_username}?`,
