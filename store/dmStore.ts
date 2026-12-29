@@ -390,6 +390,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
     ) {
       const handle = me();
       const myId = useProfileStore.getState().users[handle]?.id;
+      const peerAvatars = new Map<string, string>();
       set((state) => {
         const threads = [...state.threads];
         const latestRequest = new Map<string, { id: string; status: string; createdAt: string; username?: string; avatarUrl?: string }>();
@@ -427,6 +428,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
                 status: incomingRequest.status,
                 createdAt: row.created_at,
                 username: latestRequest.get(row.id)?.username,
+                avatarUrl: latestRequest.get(row.id)?.avatarUrl,
               }
             : null;
           const request = listedRequest ?? latestRequest.get(row.id);
@@ -449,12 +451,15 @@ export const useDmStore = create<DmState>()((set, get) => ({
           };
           const lastPreview = row.last_message ? previewOf(previewMessage, row.last_sender === handle) : undefined;
           const lastPreviewLike = action === 'like';
+          const peerAvatar = row.peer?.avatar_url || request?.avatarUrl || undefined;
+          if (peerAvatar) peerAvatars.set(peer, peerAvatar);
           if (index >= 0) {
             if (fromCache) continue;
             const pending = request?.status === 'pending';
             threads[index] = {
               ...threads[index],
               serverId: row.id,
+              avatar: peerAvatar ?? threads[index].avatar,
               lastActivity: at,
               unread: state.activeThreadId === threads[index].id ? 0 : row.unread_count ?? threads[index].unread,
               lastPreview, lastPreviewLike,
@@ -474,6 +479,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
             requestId: pending ? request?.id : undefined,
             kind: 'direct',
             members: [handle, peer],
+            avatar: peerAvatar,
             createdAt: row.created_at,
             lastActivity: at,
             unread: Math.max(0, row.unread_count ?? 0),
@@ -493,12 +499,14 @@ export const useDmStore = create<DmState>()((set, get) => ({
           for (const [threadId, req] of latestRequest) {
             if (req.status !== 'pending' || !req.username || req.username === handle) continue;
             if (threads.some((item) => item.id === threadId || item.serverId === threadId)) continue;
+            if (req.avatarUrl) peerAvatars.set(req.username, req.avatarUrl);
             threads.push({
               id: threadId,
               serverId: threadId,
               requestId: req.id,
               kind: 'direct',
               members: [handle, req.username],
+              avatar: req.avatarUrl || undefined,
               createdAt: req.createdAt,
               lastActivity: req.createdAt,
               unread: 0,
@@ -514,6 +522,19 @@ export const useDmStore = create<DmState>()((set, get) => ({
         }
         return { threads: sortThreads(threads) };
       });
+      if (peerAvatars.size > 0) {
+        useProfileStore.setState((state) => {
+          let changed = false;
+          const nextUsers = { ...state.users };
+          for (const [username, avatar] of peerAvatars) {
+            const existing = nextUsers[username];
+            if (existing?.avatar === avatar) continue;
+            nextUsers[username] = { ...(existing ?? { username, name: username }), avatar } as typeof existing;
+            changed = true;
+          }
+          return changed ? { users: nextUsers } : state;
+        });
+      }
     }
   },
 

@@ -39,11 +39,13 @@ export function PersonAvatar({
   size = 56,
   online = false,
   ring,
+  avatar,
 }: {
   username: string;
   size?: number;
   online?: boolean;
   ring?: string;
+  avatar?: string;
 }) {
   const users = useProfileStore((state) => state.users);
   const account = users[username];
@@ -53,7 +55,7 @@ export function PersonAvatar({
         style={[
           { borderRadius: size / 2, padding: ring ? 2 : 0, backgroundColor: ring ?? 'transparent' },
         ]}>
-        <Avatar source={account?.avatar} name={account?.username ?? username} size={ring ? size - 4 : size} />
+        <Avatar source={avatar || account?.avatar} name={account?.username ?? username} size={ring ? size - 4 : size} />
       </View>
       {online ? (
         <View style={{ position: 'absolute', right: 0, bottom: 0 }}>
@@ -123,7 +125,7 @@ export function ThreadAvatar({
   const me = useProfileStore((state) => state.me);
   if (thread.kind === 'group') return <GroupAvatar thread={thread} size={size} />;
   const other = thread.members.find((member) => member !== me) ?? me;
-  return <PersonAvatar username={other} size={size} online={online} />;
+  return <PersonAvatar username={other} size={size} online={online} avatar={thread.avatar} />;
 }
 
 /** The prominent inbox search field. It is a button that opens /direct/search. */
