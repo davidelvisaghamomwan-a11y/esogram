@@ -350,20 +350,32 @@ export function PostVideoPlayer({
    * screen is active again and the card is still visible.
    */
   useEffect(() => {
+    let resumeTimer: ReturnType<typeof setTimeout> | null = null;
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'background' || state === 'inactive') {
+        if (resumeTimer) { clearTimeout(resumeTimer); resumeTimer = null; }
         setAppActive(false);
         try { player.pause(); audioPlayer.pause(); } catch { /* Player already released. */ }
         return;
       }
-      if (state === 'active') setAppActive(true);
-      if (state !== 'active' || !active || failed || (!autoplay && !startedByUser)) return;
-      try {
-        if (!player.playing) player.play();
-        if (audioReady && !audioPlayer.playing) audioPlayer.play();
-      } catch { /* The player may still be preparing after resume. */ }
+      if (state === 'active') {
+        // Let the UI paint its first frame before recreating native decoders.
+        if (resumeTimer) clearTimeout(resumeTimer);
+        resumeTimer = setTimeout(() => {
+          resumeTimer = null;
+          setAppActive(true);
+          if (!active || failed || (!autoplay && !startedByUser)) return;
+          try {
+            if (!player.playing) player.play();
+            if (audioReady && !audioPlayer.playing) audioPlayer.play();
+          } catch { /* The player may still be preparing after resume. */ }
+        }, 250);
+      }
     });
-    return () => subscription.remove();
+    return () => {
+      if (resumeTimer) clearTimeout(resumeTimer);
+      subscription.remove();
+    };
   }, [active, audioPlayer, audioReady, autoplay, failed, player, startedByUser]);
 
   // Stop the outgoing media before the next card starts or Expo releases it.
