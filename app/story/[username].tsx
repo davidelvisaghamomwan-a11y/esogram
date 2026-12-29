@@ -587,6 +587,7 @@ export default function StoryViewerScreen() {
   };
 
   if (!story) {
+    const isOtherUser = Boolean(raw) && raw !== me;
     return (
       <View style={[styles.empty, { paddingTop: insets.top + 24 }]}>
         <Ionicons name="albums-outline" size={44} color={STORY.muted} />
@@ -594,8 +595,10 @@ export default function StoryViewerScreen() {
         <Text style={styles.emptyText}>
           {raw ? `@${raw} has no live story.` : 'Open a story from the home rings.'}
         </Text>
-        <Pressable onPress={() => go('/create-flow/gallery?mode=story')} style={styles.primary}>
-          <Text style={styles.primaryText}>Open the camera</Text>
+        <Pressable
+          onPress={() => go(isOtherUser ? `/profile/${encodeURIComponent(raw!)}` : '/create-flow/gallery?mode=story')}
+          style={styles.primary}>
+          <Text style={styles.primaryText}>{isOtherUser ? 'View profile' : 'Open the camera'}</Text>
         </Pressable>
         <Pressable onPress={() => goBack('/home')} style={styles.secondary}>
           <Text style={styles.secondaryText}>Close</Text>
