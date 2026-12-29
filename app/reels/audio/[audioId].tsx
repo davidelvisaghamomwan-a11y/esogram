@@ -516,14 +516,15 @@ export default function ReelAudioScreen() {
         </View>
       </View>
 
-      {/* Blue full-width Use audio button */}
+      {/* TikTok-style Use sound pill button */}
       <Pressable
         onPress={useAudio}
         disabled={!info}
-        style={[styles.useButton, { backgroundColor: theme.accent, opacity: info ? 1 : 0.6 }]}
+        style={[styles.useButton, { backgroundColor: '#FF2856', borderRadius: 999, flexDirection: 'row', gap: 8, opacity: info ? 1 : 0.6 }]}
         accessibilityRole="button"
-        accessibilityLabel="Use audio">
-        <Text style={[styles.useButtonText, { color: theme.onAccent }]}>Use audio</Text>
+        accessibilityLabel="Use this sound">
+        <Ionicons name="videocam" size={18} color="#FFFFFF" />
+        <Text style={[styles.useButtonText, { color: '#FFFFFF' }]}>Use this sound</Text>
       </Pressable>
 
       {/* Player row: play/pause, draggable seek slider, remaining / total time */}
