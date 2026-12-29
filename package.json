@@ -21,6 +21,7 @@
     "@config-plugins/react-native-webrtc": "13.0.0",
     "@esogram/audio-mixer": "file:modules/esogram-audio-mixer",
     "@esogram/background": "file:modules/esogram-background",
+    "@esogram/face-ar": "file:modules/esogram-face-ar",
     "@esogram/inmobi": "file:modules/esogram-inmobi",
     "@esogram/theme": "file:modules/esogram-theme",
     "@expo-google-fonts/caveat": "^0.4.2",

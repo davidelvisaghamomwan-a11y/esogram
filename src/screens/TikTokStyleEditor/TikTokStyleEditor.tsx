@@ -150,6 +150,8 @@ import { useTimelineAudioPreview } from './useTimelineAudioPreview';
 import { useEditHistory } from './useEditHistory';
 import { useCurveSpeedSession } from './useCurveSpeedSession';
 import { EditorPostComposer } from './postComposer';
+import { router } from 'expo-router';
+import { useAiUploadStore } from '@/store/aiUploadStore';
 import { CustomSlider } from '@/components/create/editor/CustomSlider';
 import { FILTER_PRESETS, FILTER_SECTIONS, FILTER_TABS, filterLook, type FilterTab } from '@/src/data/editorPresets';
 import {
@@ -4052,6 +4054,31 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setSelection(null);
     setPanel(null);
     setProgress({ value: 0, label: 'Preparing' });
+    const bgJobId = !unlockClean && !postDetails.scheduledAt
+      ? `editor-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      : null;
+    if (bgJobId) {
+      const now = Date.now();
+      useAiUploadStore.getState().upsertJob({
+        id: bgJobId,
+        characterId: 'me',
+        characterName: 'Post',
+        body: publishedCaption,
+        scheduledAt: null,
+        photos: [],
+        video: null,
+        previewUri: picked[0]?.uri ?? null,
+        status: 'uploading',
+        progress: 10,
+        phase: 'Posting…',
+        error: null,
+        createdAt: now,
+        updatedAt: now,
+        resultId: null,
+        resultScheduledAt: null,
+      });
+      router.replace('/home' as never);
+    }
     try {
       const state = useEditorStore.getState();
       assertNoUnsupportedSpeedCurves(state.clips, supportsSpeedCurve());
@@ -4062,6 +4089,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         taggedUsers: postDetails.taggedUsers,
         highQualityUpload: postDetails.moreOptions.highQualityUpload };
       const finishPost = async (id: string | undefined, files: string[], reel: boolean, scheduled = false, scheduledAt?: string) => {
+        if (bgJobId) {
+          useAiUploadStore.getState().markCompleted(bgJobId, id ?? '', scheduled ? (scheduledAt ?? null) : null);
+          useFeedStore.getState().showToast('Your post was shared');
+          setTimeout(() => {
+            useAiUploadStore.getState().removeJob(bgJobId);
+          }, 2500);
+        }
         if (controller.signal.aborted || !mountedRef.current) return;
         if (unlockClean && !id) throw new Error('Publishing must finish before you can download without a watermark.');
         const warnings: string[] = [];

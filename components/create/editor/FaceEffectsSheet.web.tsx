@@ -113,10 +113,11 @@ export function FaceEffectsSheet({ visible, sourceUri, onClose }: FaceEffectsShe
             <View style={styles.sliderRow}>
               <Text style={styles.sliderLabel}>Intensity {Math.round(strength)}%</Text>
               <CustomSlider
-                minimumValue={0}
-                maximumValue={100}
+                min={0}
+                max={100}
                 value={strength}
-                onValueChange={setStrength}
+                onChange={setStrength}
+                onChangeEnd={setStrength}
               />
             </View>
           ) : null}

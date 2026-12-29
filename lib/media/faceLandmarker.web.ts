@@ -1,4 +1,3 @@
-import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import type { FaceEffectId, NormalizedFacePoint } from './faceLandmarker';
 
 export {
@@ -10,24 +9,58 @@ export {
 
 export const isFaceEffectsSupported = true;
 
+const MEDIAPIPE_ESM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/+esm';
 const WASM_CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm';
 const MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 
-let landmarkerPromise: Promise<FaceLandmarker> | null = null;
+type MediaPipeLandmarker = {
+  detect: (source: HTMLImageElement | HTMLCanvasElement | HTMLVideoElement) => {
+    faceLandmarks?: NormalizedFacePoint[][];
+  };
+};
 
-export async function loadFaceLandmarker(): Promise<FaceLandmarker> {
+let landmarkerPromise: Promise<MediaPipeLandmarker> | null = null;
+
+// Load via runtime import() so Metro does not try to statically bundle
+// @mediapipe/tasks-vision's dynamic import(t.toString()) call.
+const dynamicImport = new Function('url', 'return import(url)') as (url: string) => Promise<{
+  FaceLandmarker: {
+    createFromOptions: (
+      vision: unknown,
+      options: Record<string, unknown>,
+    ) => Promise<MediaPipeLandmarker>;
+  };
+  FilesetResolver: {
+    forVisionTasks: (basePath: string) => Promise<unknown>;
+  };
+}>;
+
+export async function loadFaceLandmarker(): Promise<MediaPipeLandmarker> {
   if (!landmarkerPromise) {
     landmarkerPromise = (async () => {
+      const { FaceLandmarker, FilesetResolver } = await dynamicImport(MEDIAPIPE_ESM_URL);
       const vision = await FilesetResolver.forVisionTasks(WASM_CDN);
-      return FaceLandmarker.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath: MODEL_URL,
-          delegate: 'GPU',
-        },
-        runningMode: 'IMAGE',
-        numFaces: 2,
-      });
+      try {
+        return await FaceLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath: MODEL_URL,
+            delegate: 'GPU',
+          },
+          runningMode: 'IMAGE',
+          numFaces: 2,
+        });
+      } catch {
+        // Backup mode: fall back to CPU when GPU/WebGL is unavailable on mobile browsers.
+        return await FaceLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath: MODEL_URL,
+            delegate: 'CPU',
+          },
+          runningMode: 'IMAGE',
+          numFaces: 2,
+        });
+      }
     })().catch((err) => {
       landmarkerPromise = null;
       throw err;

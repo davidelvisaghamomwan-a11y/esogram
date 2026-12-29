@@ -1267,10 +1267,10 @@ const Home = () => {
             <Ionicons
               name={unreadNotifications > 0 ? 'heart' : 'heart-outline'}
               size={28}
-              color={theme.text}
+              color={theme.heartAccent}
             />
             {unreadNotifications > 0 ? (
-              <View style={[styles.badge, { backgroundColor: theme.dmUnread }]}>
+              <View style={[styles.badge, { backgroundColor: theme.heartAccent }]}>
                 <Text style={[styles.badgeText, { color: theme.onAccent }]}>
                   {unreadNotifications > 9 ? '9+' : unreadNotifications}
                 </Text>
@@ -1284,9 +1284,9 @@ const Home = () => {
             accessibilityLabel={
               unreadMessages > 0 ? `Messages, ${unreadMessages} unread` : 'Messages'
             }>
-            <Ionicons name="paper-plane-outline" size={28} color={theme.text} />
+            <Ionicons name="paper-plane-outline" size={28} color={theme.aiAccent} />
             {unreadMessages > 0 ? (
-              <View style={[styles.badge, { backgroundColor: theme.dmUnread }]}>
+              <View style={[styles.badge, { backgroundColor: theme.heartAccent }]}>
                 <Text style={[styles.badgeText, { color: theme.onAccent }]}>
                   {unreadMessages > 9 ? '9+' : unreadMessages}
                 </Text>
