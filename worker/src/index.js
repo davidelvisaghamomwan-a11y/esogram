@@ -3097,12 +3097,12 @@ async function withMusicPostCounts(env, tracks) {
 }
 
 /** Music embedded in AI character video posts; it works even without an Audius key. */
-async function aiCharacterMusicTracks(env, limit = 25, query = '') {
+async function aiCharacterMusicTracks(request, env, limit = 25, query = '') {
   if (!env?.DB) return [];
   try {
     const q = String(query ?? '').trim().slice(0, 80);
     const rows = await all(env,
-      `SELECT p.id, p.audio_title, p.audio_artist, p.duration_ms, u.username
+      `SELECT p.id, p.audio_title, p.audio_artist, p.duration_ms, u.username, u.avatar_key
          FROM posts p JOIN users u ON u.id = p.user_id
         WHERE p.deleted_at IS NULL AND p.media_type = 'video'
           AND COALESCE(p.image_key, '') <> ''
@@ -3128,7 +3128,7 @@ async function aiCharacterMusicTracks(env, limit = 25, query = '') {
         id,
         name: !title || /^original audio$/i.test(title) ? 'Original audio' : title,
         artist: artist || row.username || 'AI character',
-        artworkUrl: null,
+        artworkUrl: row.avatar_key ? (mediaUrl(request, row.avatar_key, env) ?? null) : null,
         duration: duration > 0 ? Math.max(1, Math.round(duration / 1000)) : 15,
         postsCount: 1,
       });
@@ -3176,7 +3176,7 @@ async function musicTrending(request, env) {
   const genre = String(url.searchParams.get('genre') ?? '').trim().slice(0, 80);
   const rawOffset = Number(url.searchParams.get('offset') ?? 0);
   const offset = Number.isSafeInteger(rawOffset) ? Math.min(Math.max(rawOffset, 0), 10000) : 0;
-  const aiTracks = await aiCharacterMusicTracks(env, limit);
+  const aiTracks = await aiCharacterMusicTracks(request, env, limit);
   if (!env.AUDIUS_API_KEY) {
     return json({ tracks: await withMusicPostCounts(env, aiTracks), audiusConfigured: false });
   }
@@ -3225,7 +3225,7 @@ async function musicTrackSearch(request, env) {
   const limit = Math.max(1, Math.min(Number(url.searchParams.get('limit') ?? 25), 30));
   const rawOffset = Number(url.searchParams.get('offset') ?? 0);
   const offset = Number.isSafeInteger(rawOffset) ? Math.min(Math.max(rawOffset, 0), 10000) : 0;
-  const aiTracks = await aiCharacterMusicTracks(env, limit, query);
+  const aiTracks = await aiCharacterMusicTracks(request, env, limit, query);
   if (!env.AUDIUS_API_KEY) {
     return json({ tracks: await withMusicPostCounts(env, aiTracks), audiusConfigured: false });
   }

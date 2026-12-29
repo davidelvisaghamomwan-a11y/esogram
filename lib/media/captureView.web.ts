@@ -23,6 +23,8 @@ export async function captureView(view: unknown, options: CaptureViewOptions = {
     // Do not enable cacheBust: it appends a query string to blob: image URLs,
     // and browsers reject those fetches. Picker images use blob: URLs on web.
     pixelRatio: 1,
+    // Avoid cross-origin stylesheet/font inlining failures when capturing photos.
+    skipFonts: true,
     ...(options.width ? { width: options.width } : {}),
     ...(options.height ? { height: options.height } : {}),
   };
@@ -33,6 +35,15 @@ export async function captureView(view: unknown, options: CaptureViewOptions = {
       : await toPng(node, captureOptions);
   } catch (cause) {
     if (cause instanceof Error) throw cause;
+    const target = cause && typeof cause === 'object' && 'target' in cause
+      ? (cause as { target?: unknown }).target
+      : null;
+    const failingSrc = target && typeof target === 'object' && 'src' in target
+      ? String((target as { src?: unknown }).src ?? '')
+      : '';
+    if (failingSrc) {
+      throw new Error(`Could not capture this image (failed to load media: ${failingSrc.slice(0, 80)}). Try again.`);
+    }
     throw new Error('Could not capture this image. Try again.');
   }
   if (!dataUrl) throw new Error('Could not capture this image. Try again.');
