@@ -8,11 +8,12 @@ import { resolvePlaybackSpeed } from './playbackSpeed';
 import { makeSpeedCurveExportSchedule, speedCurveBoundsMs } from './speedCurveExport';
 import type { SpeedCurvePoint } from './speedCurve';
 
-export type VideoSize = '1:1' | '3:4' | '4:5' | '9:16' | '16:9';
-export const DEFAULT_VIDEO_SIZE: VideoSize = '9:16';
+export type VideoSize = '1:1' | '3:4' | '4:3' | '4:5' | '9:16' | '16:9';
+export const DEFAULT_VIDEO_SIZE: VideoSize = '3:4';
 export const VIDEO_SIZE_VALUES: Record<VideoSize, number> = {
   '1:1': 1,
   '3:4': 3 / 4,
+  '4:3': 4 / 3,
   '4:5': 4 / 5,
   '9:16': 9 / 16,
   '16:9': 16 / 9,
@@ -20,6 +21,7 @@ export const VIDEO_SIZE_VALUES: Record<VideoSize, number> = {
 export const VIDEO_SIZE_OPTIONS: { id: VideoSize; label: string }[] = [
   { id: '1:1', label: '1:1' },
   { id: '3:4', label: '3:4' },
+  { id: '4:3', label: '4:3' },
   { id: '4:5', label: '4:5' },
   { id: '9:16', label: '9:16' },
   { id: '16:9', label: '16:9' },
@@ -47,7 +49,7 @@ type Timeline = {
   musicFadeOut?: number;
   audio: AudioTrack | null;
   exportSettings: ExportSettings;
-  /** Chosen video frame shape. Defaults to 9:16. */
+  /** Chosen video frame shape. Defaults to 3:4. */
   videoSize?: VideoSize;
   adjustments?: Partial<VideoAdjustments>;
   /** Filter preview tone by clip ID, applied before the clip's adjustments. */

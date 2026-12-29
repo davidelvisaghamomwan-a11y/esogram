@@ -121,7 +121,7 @@ import { removeDraft, useDraftOwner } from './DraftPill';
 import { useNotificationStore } from '@/store/notificationStore';
 import { saveSharedEditorDraft, writeEditorCheckpoint, type DraftAutoMusic, type SharedEditorDraft } from './editorDraft';
 import { clipResumePosition, shouldReleaseEditorMedia } from '@/lib/editorResume';
-import { EditorDock, EditorIcon, EDITOR_PINK } from './editorChrome';
+import { AutoCutRailIcon, EditorDock, EditorIcon, EDITOR_PINK, FilterClusterIcon } from './editorChrome';
 import { EditorWhiteSheet } from './editorSheets';
 import { editorRailLayout } from './editorRailLayout';
 import { attachSheetLayout, filterPanelMaxHeight, PHOTO_RAIL_COLLAPSED_TOOLS, PHOTO_RAIL_EXPANDED_TOOLS, PHOTO_RAIL_TOGGLE_HEIGHT } from './photoSheetLayout';
@@ -143,6 +143,7 @@ import { VideoGrain, VideoSharpenFilter, VideoVignette } from './VideoDetailPrev
 import { TimelineAdjustSheet } from './TimelineAdjustSheet';
 import { GLAM_GLOW_ADJUSTMENTS, hasVideoAdjustments, normalizeVideoAdjustments, videoAdjustmentFilterArray, videoAdjustmentFilterString, videoDetailAdjustments, videoFilterMatrix, type VideoAdjustments } from '@/lib/media/videoAdjustments';
 import { MultiTrackEditor } from './MultiTrackEditor';
+import { VideoCropScreen } from './videoCrop';
 import { VideoOverlayPreview } from './VideoOverlayPreview';
 import { AutoCutSheet } from './AutoCutSheet';
 import { BeatCutPreview } from './BeatCutPreview';
@@ -316,7 +317,7 @@ function TrackTexts({
   return (
     <>
       <View style={styles.musicTitleRow}>
-        {playing ? <PlayingBars color={EDITOR_PINK} /> : null}
+        {playing ? <PlayingBars color={chrome.text} /> : null}
         <Text style={[styles.musicTitle, active && styles.musicTitleActive]} numberOfLines={1}>
           {title}
         </Text>
@@ -462,15 +463,16 @@ function touchMidpoint(touches: readonly { pageX: number; pageY: number }[]) {
 }
 
 /** The colour laid over a picture or video for the chosen filter, or null for Normal. Fixed at 90%. */
-function filterLayer(name: FilterName, _intensity?: number): Layer {
+function filterLayer(name: FilterName, intensity = 90): Layer {
   const preset = FILTER_PRESETS.find((item) => item.name === name);
   if (!preset || preset.tint === 'transparent') return null;
-  return { color: preset.tint, opacity: preset.opacity * 0.9 };
+  const strength = Math.max(0, Math.min(1, intensity / 100));
+  return { color: preset.tint, opacity: preset.opacity * strength };
 }
 
-/** The tone curve style for a picture or video at the fixed 90% strength. */
-function filterLookStyle(name: FilterName, _intensity?: number) {
-  return lookFilterStyle(filterLook(name)) as unknown as ImageStyle;
+/** The tone curve style for a picture or video at the chosen intensity (90% unless a slider changes it). */
+function filterLookStyle(name: FilterName, intensity = 90) {
+  return lookFilterStyle(filterLook(name, intensity)) as unknown as ImageStyle;
 }
 
 /** #RRGGBB with an alpha, as an rgba() string that the capture keeps. */
@@ -487,9 +489,12 @@ const onlineLutParseCache = new Map<string, ParsedCube | null>();
 type SlideFilterEntry = { name: FilterName; intensity: number; online?: { id: string; name: string; lutText: string; licence: string; attribution: string } };
 type OnlineFilterEntry = SlideFilterEntry | undefined;
 
-/** Old drafts and templates can hold any saved intensity; they all load at 90%. */
+/** Old drafts and templates keep their saved intensity; missing or invalid values load at 90%. */
 function normalizeSlideFilters(filters: Record<string, SlideFilterEntry> | undefined): Record<string, SlideFilterEntry> {
-  return Object.fromEntries(Object.entries(filters ?? {}).map(([id, entry]) => [id, { ...entry, intensity: 90 }]));
+  return Object.fromEntries(Object.entries(filters ?? {}).map(([id, entry]): [string, SlideFilterEntry] => [id, {
+    ...entry,
+    intensity: Number.isFinite(entry.intensity) ? Math.max(0, Math.min(100, entry.intensity)) : 90,
+  }]));
 }
 
 /** Parse each downloaded LUT once and keep the cache small. */
@@ -543,14 +548,22 @@ const FilterPickerCard = memo(function FilterPickerCard({ name, cellKey, selecte
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`${label} ${presetLabel}`}
       accessibilityState={{ selected }} hitSlop={FILTER_PICKER_HIT_SLOP}
-      onPress={() => onSelect(name, cellKey)} disabled={busy} style={[styles.tiktokFilterGridCell, rtl && styles.filterRtl]}>
-      <FilterThumbnail
-        presetName={name}
-        size={thumbSize}
-        borderRadius={12}
-        selected={selected}
-        selectedBorderColor="#FFFFFF"
-      />
+      onPress={() => onSelect(name, cellKey)} disabled={busy} style={[styles.tiktokFilterCell, { width: Math.max(48, width) }, rtl && styles.filterRtl]}>
+      <View style={styles.tiktokFilterThumbWrap}>
+        <FilterThumbnail
+          presetName={name}
+          size={thumbSize}
+          borderRadius={10}
+          selected={selected}
+          selectedBorderColor="#FFFFFF"
+        />
+        {selected ? (
+          <View pointerEvents="none" style={styles.tiktokFilterSelectedGlyph}>
+            <Ionicons name="options" size={Math.max(18, Math.round(thumbSize * 0.42))} color="#FFFFFF" />
+          </View>
+        ) : null}
+      </View>
+      <Text numberOfLines={1} style={[styles.tiktokFilterName, selected && styles.tiktokFilterNameSelected]}>{presetLabel}</Text>
     </Pressable>
   );
 });
@@ -1129,6 +1142,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [storyFooterHeight, setStoryFooterHeight] = useState(0);
   const [videoTransform, setVideoTransform] = useState<PhotoTransform>(DEFAULT_PHOTO_TRANSFORM);
   const [videoSizeOpen, setVideoSizeOpen] = useState(false);
+  const [videoCropOpen, setVideoCropOpen] = useState(false);
   const [videoTool, setVideoTool] = useState<VideoTool | null>(null);
   const [freezeDuration, setFreezeDuration] = useState(3);
   const [freezeBusy, setFreezeBusy] = useState(false);
@@ -1158,6 +1172,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [timelineHistoryStarted, setTimelineHistoryStarted] = useState(resumeTimeline);
   const [historyGesture, setHistoryGesture] = useState(false);
   const returnToMultiTrack = useRef(false);
+  const replaceClipIndex = useRef<number | null>(null);
   const returnFromMultiTool = useRef(false);
   const timelineSeekVersion = useRef(0);
   const timelineSeekInFlight = useRef(false);
@@ -1721,7 +1736,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [videoStatus, setVideoStatus] = useState<{ key: string; playing: boolean } | null>(null);
   const videoWaiting = clip?.type === 'video' && (videoStatus?.key !== playbackKey || !videoStatus.playing);
   const filter = clip ? slideFilters[clip.id]?.name ?? 'Normal' : 'Normal';
-  const filterIntensity = 90;
+  const filterIntensity = clip ? slideFilters[clip.id]?.intensity ?? 90 : 90;
   const onlineSelection = clip ? slideFilters[clip.id]?.online : undefined;
   const onlineLook = useMemo(() => onlineLookForEntry(clip ? slideFilters[clip.id] : undefined, filterIntensity), [clip, slideFilters, filterIntensity]);
   const onlineStyle = useMemo(() => (onlineLook ? lookFilterStyle(onlineLook.look) as unknown as ImageStyle : undefined), [onlineLook]);
@@ -1730,6 +1745,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const photoRatio = clip ? photoRatios[clip.id] ?? 'original' : 'original';
   const setFilter = (name: FilterName) => {
     if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { ...previous[clip.id], name, intensity: 90 } }));
+  };
+  const setFilterIntensity = (intensity: number) => {
+    if (!clip) return;
+    setSlideFilters((previous) => ({
+      ...previous,
+      [clip.id]: { ...previous[clip.id], intensity: Math.max(0, Math.min(100, intensity)) },
+    }));
   };
   const selectOnlineFilter = useCallback((nextFilter: OnlineFilter, lutText: string) => {
     if (!clip) return;
@@ -6611,7 +6633,21 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       if (clip) setSlideFilters((previous) => ({ ...previous, [clip.id]: { ...previous[clip.id], name, intensity: 90 } }));
     };
     const motionValue = motionEdit?.clipId === clip.id ? motionEdit.value : clip.motionBlur ?? 0;
-    return <View style={{ flex: 1 }}><MultiTrackEditor clips={clips} currentClip={currentClip} adjustSheetOpen={timelineAdjustOpen} curveSession={curveSession}
+    return <>
+    <View style={{ flex: 1 }}><MultiTrackEditor clips={clips} currentClip={currentClip} adjustSheetOpen={timelineAdjustOpen} curveSession={curveSession}
+      onReplace={() => {
+        replaceClipIndex.current = currentClip;
+        returnToMultiTrack.current = true;
+        leaveMultiTrack(false);
+        setGalleryOpen(true);
+      }}
+      onCrop={() => { pauseVideo(); setVideoCropOpen(true); }}
+      onVolume={() => {
+        returnFromMultiTool.current = true;
+        leaveMultiTrack(false);
+        showSoundPicker();
+        setSoundView('volume');
+      }}
       canAddVideoOverlay={supportsVideoLayers() && videoOverlays.length < 3}
       videoOverlays={videoOverlays} selectedVideoOverlay={selectedVideoOverlay}
       onSelectVideoOverlay={(id) => {
@@ -6820,7 +6856,22 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         filter={filter} enhance={Boolean(clip.enhance)}
         onPreview={setAdjustmentPreview} onCommit={commitClipAdjustments} onApplyAll={applyAdjustmentsToAll}
         onSelectFilter={selectClipFilter} close={closeAdjust} /> : null}
-    </View>;
+    </View>
+    <VideoCropScreen
+      visible={videoCropOpen}
+      thumbnailUri={thumbnails[clip.uri]}
+      value={videoSize}
+      currentTime={playhead}
+      duration={totalSeconds}
+      playing={playing}
+      onPlay={() => { if (videoCropOpen) togglePlay(); }}
+      onCancel={() => setVideoCropOpen(false)}
+      onSave={(ratio) => {
+        if (ratio !== 'freeform') chooseVideoSize(ratio);
+        setVideoCropOpen(false);
+      }}
+    />
+    </>;
   }
 
   return (
@@ -7185,17 +7236,16 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             scrollEnabled={railLayout.scrollEnabled} showsVerticalScrollIndicator={false} nestedScrollEnabled>
           {clip.type === 'video' ? (
             <>
-              <EditorIcon rail iconOnly railTitle="Edit" label="Edit timeline" icon="cut-outline" selected={multiTrackOpen} disabled={templatesOpen || busy}
+              <EditorIcon rail iconOnly railTitle="Edit" label="Edit timeline" icon="scan-outline" selected={multiTrackOpen} disabled={templatesOpen || busy}
                 onPress={() => { closeCanvasSheet(); setPanel(null); setSelection(null); setMultiTrackOpen(true); }} />
+              <EditorIcon rail iconOnly railTitle="AutoCut" label="AutoCut" iconNode={<AutoCutRailIcon />} selected={autoCutOpen} disabled={templatesOpen || busy}
+                onPress={() => { closeCanvasSheet(); openAutoCut(); }} />
               <EditorIcon rail iconOnly railTitle="Text" label="Add text" glyph="Aa" disabled={templatesOpen || busy || !editorFontsReady} onPress={() => { closeCanvasSheet(); onAddText(); }} />
               <EditorIcon rail iconOnly railTitle="Stickers" label="Stickers" icon="happy-outline" selected={panel === 'stickers'} disabled={templatesOpen || busy} onPress={() => { closeCanvasSheet(); setDrawerTab('stickers'); setReplaceStickerId(null); setPanel('stickers'); }} />
               <EditorIcon rail iconOnly railTitle="Effects" label="Effects" icon="sparkles-outline" selected={panel === 'effects'} disabled={templatesOpen || busy} onPress={() => openPanel('effects')} />
-              <EditorIcon rail iconOnly railTitle="Filters" label="Filters" icon="color-filter-outline" selected={panel === 'filters'} disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
-              <EditorIcon rail iconOnly railTitle="Captions" label="Auto captions" glyph="CC" selected={captionsOpen} disabled={templatesOpen || busy}
-                onPress={() => { closeCanvasSheet(); setPanel(null); setSelection(null); setCaptionsOpen(true); }} />
-              <EditorIcon rail iconOnly railTitle="Voiceover" label="Voiceover" icon="mic-outline" selected={voiceOpen} disabled={templatesOpen || busy} onPress={() => openVoiceover()} />
-              <EditorIcon rail iconOnly railTitle="Save" label="Save edited video" icon="download-outline" disabled={templatesOpen || busy}
-                onPress={() => { closeCanvasSheet(); void downloadEdited(); }} />
+              <EditorIcon rail iconOnly railTitle="Filters" label="Filters" iconNode={<FilterClusterIcon />} selected={panel === 'filters'} disabled={templatesOpen || busy} onPress={() => openPanel('filters')} />
+              <EditorIcon rail iconOnly railTitle="Crop" label="Crop" icon="crop-outline" disabled={templatesOpen || busy}
+                onPress={() => { closeCanvasSheet(); pauseVideo(); setVideoCropOpen(true); }} />
               <EditorIcon rail iconOnly railTitle="More" label="Show more video tools" icon="chevron-down" disabled={templatesOpen || busy}
                 onPress={() => { closeCanvasSheet(); setMoreOpen(true); }} />
             </>
@@ -7308,14 +7358,52 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           }} />
       ) : null}
 
+      {clip.type === 'video' ? (
+        <VideoCropScreen
+          visible={videoCropOpen}
+          thumbnailUri={thumbnails[clip.uri]}
+          value={videoSize}
+          currentTime={playhead}
+          duration={totalSeconds}
+          playing={playing}
+          onPlay={() => { if (videoCropOpen) togglePlay(); }}
+          onCancel={() => setVideoCropOpen(false)}
+          onSave={(ratio) => {
+            if (ratio !== 'freeform') chooseVideoSize(ratio);
+            setVideoCropOpen(false);
+          }}
+        />
+      ) : null}
+
       {galleryOpen ? (
-        <Modal visible statusBarTranslucent animationType="slide" onRequestClose={() => { setGalleryOpen(false); if (returnToMultiTrack.current) { returnToMultiTrack.current = false; setMultiTrackOpen(true); } }}>
-          <MediaGalleryPicker maxSelect={Math.max(1, (step === 'post' ? 10 : 20) - clips.length)}
-            onClose={() => { setGalleryOpen(false); if (returnToMultiTrack.current) { returnToMultiTrack.current = false; setMultiTrackOpen(true); } }}
+        <Modal visible statusBarTranslucent animationType="slide" onRequestClose={() => {
+          replaceClipIndex.current = null;
+          setGalleryOpen(false);
+          if (returnToMultiTrack.current) { returnToMultiTrack.current = false; setMultiTrackOpen(true); }
+        }}>
+          <MediaGalleryPicker maxSelect={replaceClipIndex.current !== null ? 1 : Math.max(1, (step === 'post' ? 10 : 20) - clips.length)}
+            onClose={() => {
+              replaceClipIndex.current = null;
+              setGalleryOpen(false);
+              if (returnToMultiTrack.current) { returnToMultiTrack.current = false; setMultiTrackOpen(true); }
+            }}
             validate={(selected) => returnToMultiTrack.current ? (selected.every((item) => item.type === 'video') ? null : 'Choose videos for this timeline.') : (storySelected || (!storyMode && createType === 'post')) || selected.every((item) => item.type === clip.type) ? null :
               clip.type === 'photo' ? 'Choose photos for this carousel.' : 'Choose videos for this timeline.'}
             onPick={(selected) => {
-              if (returnToMultiTrack.current) {
+              const replaceIndex = replaceClipIndex.current;
+              replaceClipIndex.current = null;
+              if (replaceIndex !== null) {
+                const state = useEditorStore.getState();
+                const asset = selected.find((item) => item.type === 'video');
+                const index = Math.max(0, Math.min(state.clips.length - 1, replaceIndex));
+                if (asset && state.clips[index]) {
+                  const duration = Number.isFinite(asset.duration) && asset.duration > 0 ? asset.duration : 15;
+                  state.replaceClip(index, asset.uri, 'video', duration);
+                  const next = useEditorStore.getState();
+                  resumePositionRef.current = next.clips[next.currentClip]?.start ?? null;
+                  resumeWasPlayingRef.current = false;
+                }
+              } else if (returnToMultiTrack.current) {
                 useEditorStore.getState().appendVideos(selected);
                 const state = useEditorStore.getState();
                 resumePositionRef.current = state.clips[state.currentClip]?.start ?? null;
@@ -7353,7 +7441,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 <GridTool styles={styles} label="Import edit" icon="cloud-upload-outline" disabled={busy} onPress={() => { setMoreOpen(false); void importExternalEdit(); }} />
                 <GridTool styles={styles} label="Share" icon="arrow-redo-outline" disabled={busy} onPress={() => { closeCanvasSheet(); setShareQuery(''); setShareSearch(false); setError(null); setNotice(null); setShareOpen(true); }} />
                 <GridTool styles={styles} label={t.editor.rotate.label} icon="refresh-outline" disabled={busy} onPress={rotateVideo} />
-                <GridTool styles={styles} label="Crop" icon="crop-outline" disabled={busy} onPress={() => { closeCanvasSheet(); setVideoSizeOpen(true); }} />
+                <GridTool styles={styles} label="Crop" icon="crop-outline" disabled={busy} onPress={() => { closeCanvasSheet(); pauseVideo(); setVideoCropOpen(true); }} />
                 {supportsVideoBackground() ? <GridTool styles={styles} label="Green screen" icon="images-outline" disabled={busy} onPress={() => { setMoreOpen(false); closeCanvasSheet(); setGreenScreenOpen(true); }} /> : null}
               </>
             ) : null}
@@ -8027,99 +8115,155 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         ? renderEffectsPicker()
         : null}
 
-      {/* TikTok-style filters panel: solid black, tabs with underline, live rounded-square thumbnails. */}
+      {/* TikTok-style filters panel: dark sheet, icon tabs + labels with underline, one horizontal tile row and a strength slider. */}
       {filterPickerVisible ? (
         <View style={[styles.tiktokFilterPanel, { paddingBottom: keyboardOpen ? 8 : filterBottomPadding, maxHeight: filterPanelCap }]}>
-          <ScrollView
-            ref={filterTabRowRef}
-            style={[styles.tiktokFilterTabScroll, pickerRtl && styles.filterRtl]}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            onScroll={onFilterRowScroll}
-            scrollEventThrottle={16}
-            onScrollBeginDrag={beginFilterRowDrag}
-            onMomentumScrollEnd={releaseFilterTabLock}
-            onLayout={(event) => {
-              filterTabViewport.current = event.nativeEvent.layout.width;
-              filterRowViewport.current = event.nativeEvent.layout.width;
-            }}
-            onContentSizeChange={(width) => {
-              filterTabContent.current = width;
-              filterRowContent.current = width;
-            }}
-            contentContainerStyle={styles.tiktokFilterTabs}>
-            <View pointerEvents="none" style={styles.filterTabAnchor} onLayout={(event) => {
-              const { x, width } = event.nativeEvent.layout;
-              filterAnchor.current = x + width;
-            }} />
-            {(['Trending', 'Online', ...FILTER_TABS] as const).map((tab) => {
-              const active = filterTab === tab;
-              const tabLabel = tab === 'Online' ? 'Online Filters' : tab === 'Trending' ? pickerLabels.tabs[0] : pickerLabels.tabs[FILTER_TABS.indexOf(tab) + 1];
-              return (
-                <Pressable
-                  key={tab}
-                  accessibilityRole="tab"
-                  accessibilityLabel={tabLabel}
-                  hitSlop={FILTER_PICKER_HIT_SLOP}
-                  accessibilityState={{ selected: active }}
-                  onPress={() => pickFilterTab(tab)}
-                  onLayout={(event) => {
-                    const { x, width } = event.nativeEvent.layout;
-                    const section = { tab };
-                    filterSections.current[section.tab] = { tab: section.tab, start: x, end: x + width };
-                    setFilterTabBoxes((previous) => previous[tab]?.x === x && previous[tab]?.width === width
-                      ? previous : { ...previous, [tab]: { x, width } });
-                  }}
-                  disabled={busy}
-                  style={[styles.tiktokFilterTab, pickerRtl && styles.filterRtl]}>
-                  <Text style={[styles.tiktokFilterTabText, active && styles.tiktokFilterTabTextActive]}>{tabLabel}</Text>
-                </Pressable>
-              );
-            })}
-            <Animated.View
-              pointerEvents="none"
-              style={[styles.tiktokFilterUnderline, { width: filterTabBoxes[filterTab]?.width ?? 0, transform: [{ translateX: filterUnderlineX }] }]} />
-          </ScrollView>
-          {filterTab === 'Online' ? (
-                          <OnlineFiltersPanel
-              selectedId={onlineSelection?.id}
-              busy={busy}
-              initialSource={clip?.type === 'photo' ? 'open' : undefined}
-              compact={keyboardOpen}
-              onSelect={selectOnlineFilter}
-              onClear={() => { setFilterCell(null); setFilter('Normal'); }}
-            />
-          ) : (
-          <ScrollView
-            style={[styles.tiktokFilterGrid, pickerRtl && styles.filterRtl]}
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.tiktokFilterGridRow}>
+          <View style={styles.tiktokFilterHeader}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={pickerLabels.none}
-              hitSlop={FILTER_PICKER_HIT_SLOP}
               accessibilityState={{ selected: filter === 'Normal' && !onlineSelection }}
-              onPress={() => { setFilterCell(null); setFilter('Normal'); }}
+              hitSlop={FILTER_PICKER_HIT_SLOP}
               disabled={busy}
-              style={[styles.tiktokFilterGridCell, pickerRtl && styles.filterRtl]}>
-              <FilterThumbnail
-                noFilter
-                size={Math.min(72, filterCardWidth)}
-                borderRadius={12}
-                selected={filter === 'Normal' && !onlineSelection}
-                selectedBorderColor="#FFFFFF"
-              />
+              onPress={() => { setFilterCell(null); setFilter('Normal'); }}
+              style={styles.tiktokFilterHeaderIcon}>
+              <Ionicons name="ban-outline" size={24} color={filter === 'Normal' && !onlineSelection ? '#FFFFFF' : 'rgba(255,255,255,0.65)'} />
             </Pressable>
-            {activeFilterSection?.names.filter((name) => name !== 'Fisheye').map((name) => {
-              const cellKey = `${activeFilterSection.tab}:${name}`;
-              const selected = filter === name && (!filterCell || filterCell === cellKey);
-              return (
-                <FilterPickerCard key={cellKey} name={name} cellKey={cellKey} selected={selected}
-                  width={filterCardWidth} busy={busy} rtl={pickerRtl} label={pickerLabels.filter}
-                  onSelect={selectFilterCard} styles={styles} />
-              );
-            })}
-          </ScrollView>
+            <Pressable
+              accessibilityRole="tab"
+              accessibilityLabel="Saved and online filters"
+              accessibilityState={{ selected: filterTab === 'Online' }}
+              hitSlop={FILTER_PICKER_HIT_SLOP}
+              disabled={busy}
+              onPress={() => pickFilterTab('Online')}
+              style={styles.tiktokFilterHeaderIcon}>
+              <Ionicons name={filterTab === 'Online' ? 'bookmark' : 'bookmark-outline'} size={22} color={filterTab === 'Online' ? '#FFFFFF' : 'rgba(255,255,255,0.75)'} />
+            </Pressable>
+            <ScrollView
+              ref={filterTabRowRef}
+              style={[styles.tiktokFilterTabScroll, pickerRtl && styles.filterRtl]}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              onScroll={onFilterRowScroll}
+              scrollEventThrottle={16}
+              onScrollBeginDrag={beginFilterRowDrag}
+              onMomentumScrollEnd={releaseFilterTabLock}
+              onLayout={(event) => {
+                filterTabViewport.current = event.nativeEvent.layout.width;
+                filterRowViewport.current = event.nativeEvent.layout.width;
+              }}
+              onContentSizeChange={(width) => {
+                filterTabContent.current = width;
+                filterRowContent.current = width;
+              }}
+              contentContainerStyle={styles.tiktokFilterTabs}>
+              <View pointerEvents="none" style={styles.filterTabAnchor} onLayout={(event) => {
+                const { x, width } = event.nativeEvent.layout;
+                filterAnchor.current = x + width;
+              }} />
+              {(['Trending', 'Online', ...FILTER_TABS] as const).map((tab) => {
+                const active = filterTab === tab;
+                const tabLabel = tab === 'Online' ? 'Online Filters' : tab === 'Trending' ? pickerLabels.tabs[0] : pickerLabels.tabs[FILTER_TABS.indexOf(tab) + 1];
+                return (
+                  <Pressable
+                    key={tab}
+                    accessibilityRole="tab"
+                    accessibilityLabel={tabLabel}
+                    hitSlop={FILTER_PICKER_HIT_SLOP}
+                    accessibilityState={{ selected: active }}
+                    onPress={() => pickFilterTab(tab)}
+                    onLayout={(event) => {
+                      const { x, width } = event.nativeEvent.layout;
+                      const section = { tab };
+                      filterSections.current[section.tab] = { tab: section.tab, start: x, end: x + width };
+                      setFilterTabBoxes((previous) => previous[tab]?.x === x && previous[tab]?.width === width
+                        ? previous : { ...previous, [tab]: { x, width } });
+                    }}
+                    disabled={busy}
+                    style={[styles.tiktokFilterTab, pickerRtl && styles.filterRtl]}>
+                    <Text style={[styles.tiktokFilterTabText, active && styles.tiktokFilterTabTextActive]}>{tabLabel}</Text>
+                  </Pressable>
+                );
+              })}
+              <Animated.View
+                pointerEvents="none"
+                style={[styles.tiktokFilterUnderline, { width: filterTabBoxes[filterTab]?.width ?? 0, transform: [{ translateX: filterUnderlineX }] }]} />
+            </ScrollView>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close filters"
+              hitSlop={FILTER_PICKER_HIT_SLOP}
+              disabled={busy}
+              onPress={() => { setPanel(null); setFilterCell(null); }}
+              style={styles.tiktokFilterClose}>
+              <Ionicons name="close" size={18} color="#FFFFFF" />
+            </Pressable>
+          </View>
+          {filterTab === 'Online' ? (
+            <>
+              <View style={styles.tiktokFilterDividerLine} />
+              <OnlineFiltersPanel
+                selectedId={onlineSelection?.id}
+                busy={busy}
+                initialSource={clip?.type === 'photo' ? 'open' : undefined}
+                compact={keyboardOpen}
+                onSelect={selectOnlineFilter}
+                onClear={() => { setFilterCell(null); setFilter('Normal'); }}
+              />
+            </>
+          ) : (
+            <>
+              <View style={styles.tiktokFilterDividerLine} />
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={[styles.tiktokFilterRowScroll, pickerRtl && styles.filterRtl]}
+                contentContainerStyle={styles.tiktokFilterRow}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={pickerLabels.none}
+                  hitSlop={FILTER_PICKER_HIT_SLOP}
+                  accessibilityState={{ selected: filter === 'Normal' && !onlineSelection }}
+                  onPress={() => { setFilterCell(null); setFilter('Normal'); }}
+                  disabled={busy}
+                  style={[styles.tiktokFilterCell, { width: Math.max(48, filterCardWidth) }, pickerRtl && styles.filterRtl]}>
+                  <View style={styles.tiktokFilterThumbWrap}>
+                    <FilterThumbnail
+                      noFilter
+                      size={Math.min(72, filterCardWidth)}
+                      borderRadius={10}
+                      selected={filter === 'Normal' && !onlineSelection}
+                      selectedBorderColor="#FFFFFF"
+                    />
+                  </View>
+                  <Text numberOfLines={1} style={[styles.tiktokFilterName, filter === 'Normal' && !onlineSelection && styles.tiktokFilterNameSelected]}>{pickerLabels.none}</Text>
+                </Pressable>
+                {activeFilterSection?.names.filter((name) => name !== 'Fisheye').map((name) => {
+                  const cellKey = `${activeFilterSection.tab}:${name}`;
+                  const selected = filter === name && (!filterCell || filterCell === cellKey);
+                  return (
+                    <FilterPickerCard key={cellKey} name={name} cellKey={cellKey} selected={selected}
+                      width={filterCardWidth} busy={busy} rtl={pickerRtl} label={pickerLabels.filter}
+                      onSelect={selectFilterCard} styles={styles} />
+                  );
+                })}
+              </ScrollView>
+              {filter !== 'Normal' && !onlineSelection ? (
+                <View style={styles.tiktokFilterSlider}>
+                  <CustomSlider
+                    value={filterIntensity}
+                    min={0}
+                    max={100}
+                    label={pickerLabels.filter}
+                    trackColor="rgba(255,255,255,0.28)"
+                    fillColor="#FFFFFF"
+                    thumbColor="#FFFFFF"
+                    onChange={(value) => setFilterIntensity(value)}
+                    onChangeEnd={(value) => setFilterIntensity(value)}
+                  />
+                </View>
+              ) : null}
+            </>
           )}
         </View>
       ) : null}
@@ -8177,26 +8321,34 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                         accessibilityLabel={t.editor.soundTrim.trim}
                         onPress={() => { setTrimOffset(musicSegmentSelection(music.trackDuration, music.startTime, musicSegmentSeconds).startTime); setSoundView('trim'); }}
                         style={styles.musicSearchButton}>
-                        <Ionicons name="cut-outline" size={23} color={SOLID_BLACK} />
+                        <Ionicons name="cut-outline" size={22} color={chrome.text} />
                       </Pressable>
                     ) : null}
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel="Search music"
                       onPress={(event) => {
-                              event.stopPropagation();
+                        event.stopPropagation();
                         setSearchOpen((value) => !value);
                         setSoundQuery('');
                         setSoundLoading(true);
                       }}
                       style={styles.musicSearchButton}>
-                      <Ionicons name="search" size={25} color={SOLID_BLACK} />
+                      <Ionicons name="search" size={24} color={chrome.text} />
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Close music sheet"
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      onPress={(event) => { event.stopPropagation(); Keyboard.dismiss(); commitSounds(); }}
+                      style={styles.musicCloseButton}>
+                      <Ionicons name="close" size={18} color={chrome.text} />
                     </Pressable>
                   </Pressable>
                   </> : (
                     <View style={styles.musicSearchRow}>
                       <View style={[styles.musicSearchBar, { flex: 1 }]}>
-                        <Ionicons name="search" size={18} color={SHEET_MUTED} />
+                        <Ionicons name="search" size={18} color={chrome.panelMuted} />
                         <TextInput
                           value={soundQuery}
                           onChangeText={setSoundQuery}
@@ -8231,7 +8383,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     key={pickerAutoKey}
                     data={visibleRows}
                     keyExtractor={(row) => row.id}
-                    contentContainerStyle={{ paddingBottom: searchOpen ? 16 : musicFooterHeight + 16 }}
+                    contentContainerStyle={{ paddingBottom: searchOpen || musicDetent !== 'expanded' ? 16 : musicFooterHeight + 16 }}
                     onScroll={(event) => { musicScrollOffset.current = event.nativeEvent.contentOffset.y; }}
                     scrollEventThrottle={16}
                     bounces={false}
@@ -8284,7 +8436,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                           accessibilityLabel={favourite ? `Remove ${track.title} from favorites` : `Save ${track.title} to favorites`}
                           onPress={() => useMusicStore.getState().toggleSave(track.id, track)}
                           style={styles.musicSaveButton}>
-                          <Ionicons name={favourite ? 'bookmark' : 'bookmark-outline'} size={24} color={SOLID_BLACK} />
+                          <Ionicons name={favourite ? 'bookmark' : 'bookmark-outline'} size={24} color={chrome.text} />
                         </Pressable>
                       </View>
                     );
@@ -8292,7 +8444,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     }}
                   />
                 </View>
-                {!searchOpen ? <View style={[styles.musicFooter, { paddingBottom: musicFooterInset }]}
+                {!searchOpen && musicDetent === 'expanded' ? <View style={[styles.musicFooter, { paddingBottom: musicFooterInset }]}
                   onLayout={(event) => setMusicFooterHeight(event.nativeEvent.layout.height)}>
                   <Pressable
                     accessibilityRole="button"
@@ -8302,8 +8454,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     style={styles.musicFooterButton}>
                     <MaterialCommunityIcons
                       name={addedSoundMuted ? 'music-off' : 'music-note'}
-                      size={27}
-                      color={SOLID_BLACK}
+                      size={25}
+                      color={chrome.text}
                     />
                     <Text style={styles.musicFooterLabel}>{t.soundPicker.sound}</Text>
                   </Pressable>
@@ -8312,7 +8464,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     accessibilityLabel={t.soundPicker.volume}
                     onPress={() => setSoundView('volume')}
                     style={styles.musicFooterButton}>
-                    <Ionicons name="volume-high-outline" size={26} color={SOLID_BLACK} />
+                    <Ionicons name="volume-high-outline" size={24} color={chrome.text} />
                     <Text style={styles.musicFooterLabel}>{t.soundPicker.volume}</Text>
                   </Pressable>
                   <Pressable
@@ -8320,7 +8472,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                     accessibilityLabel="Music fades"
                     onPress={() => setSoundView('fade')}
                     style={styles.musicFooterButton}>
-                    <Ionicons name="pulse-outline" size={26} color={SOLID_BLACK} />
+                    <Ionicons name="pulse-outline" size={24} color={chrome.text} />
                     <Text style={styles.musicFooterLabel}>Fade</Text>
                   </Pressable>
                 </View> : null}
@@ -8367,7 +8519,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   <Text style={styles.trimHint}>Fade in starts the added music softly. Fade out lowers it at the end of the video.</Text>
                   <View style={styles.volumeRow}>
                     <View style={styles.volumeLabelLeft}>
-                      <Ionicons name="trending-up-outline" size={22} color={SOLID_BLACK} />
+                      <Ionicons name="trending-up-outline" size={22} color={chrome.text} />
                       <Text style={styles.volumeLabel}>Fade in</Text>
                     </View>
                     <View style={styles.fadeOptionsRow}>
@@ -8382,7 +8534,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   </View>
                   <View style={styles.volumeRow}>
                     <View style={styles.volumeLabelLeft}>
-                      <Ionicons name="trending-down-outline" size={22} color={SOLID_BLACK} />
+                      <Ionicons name="trending-down-outline" size={22} color={chrome.text} />
                       <Text style={styles.volumeLabel}>Fade out</Text>
                     </View>
                     <View style={styles.fadeOptionsRow}>
@@ -8409,7 +8561,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   {clip?.type === 'video' ? (
                   <View style={styles.volumeRow}>
                     <View style={styles.volumeLabelLeft}>
-                      <Ionicons name="film-outline" size={22} color={clipVolume > 0 ? SOLID_BLACK : '#808080'} />
+                      <Ionicons name="film-outline" size={22} color={clipVolume > 0 ? chrome.text : chrome.panelMuted} />
                       <Text style={[styles.volumeLabel, clipVolume <= 0 && styles.volumeZero]}>This clip</Text>
                     </View>
                     <CustomSlider
@@ -8431,7 +8583,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   ) : null}
                   <View style={styles.volumeRow}>
                     <View style={styles.volumeLabelLeft}>
-                      <Ionicons name="mic-outline" size={22} color={originalPreviewLevel > 0 ? SOLID_BLACK : '#808080'} />
+                      <Ionicons name="mic-outline" size={22} color={originalPreviewLevel > 0 ? chrome.text : chrome.panelMuted} />
                       <Text style={[styles.volumeLabel, originalPreviewLevel <= 0 && styles.volumeZero]}>{t.soundPicker.original}</Text>
                     </View>
                     <CustomSlider
@@ -8441,7 +8593,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       value={originalPreviewLevel * 100}
                       min={0}
                       max={100}
-                      trackColor={!originalAudioAvailable ? '#F7F7F7' : '#F1F1F1'}
+                      trackColor={!originalAudioAvailable ? chrome.hairline : chrome.panelRaised}
                       fillColor={colors.danger}
                       onChange={(value) => setVideoVolume(Math.round(value) / 100)}
                       onInteractionChange={setHistoryGesture}
@@ -8450,7 +8602,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   </View>
                   <View style={styles.volumeRow}>
                     <View style={styles.volumeLabelLeft}>
-                      <Ionicons name="musical-notes" size={22} color={effectiveMusicVolume > 0 ? SOLID_BLACK : '#808080'} />
+                      <Ionicons name="musical-notes" size={22} color={effectiveMusicVolume > 0 ? chrome.text : chrome.panelMuted} />
                       <Text style={[styles.volumeLabel, effectiveMusicVolume <= 0 && styles.volumeZero]}>{t.soundPicker.sound}</Text>
                     </View>
                     <CustomSlider
@@ -8468,7 +8620,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   {!timelineMusic ? <>
                   <View style={styles.volumeRow}>
                     <View style={styles.volumeLabelLeft}>
-                      <Ionicons name="mic" size={22} color={voiceVolume > 0 ? SOLID_BLACK : '#808080'} />
+                      <Ionicons name="mic" size={22} color={voiceVolume > 0 ? chrome.text : chrome.panelMuted} />
                       <Text style={[styles.volumeLabel, voiceVolume <= 0 && styles.volumeZero]}>{t.editor.volume.voiceover}</Text>
                     </View>
                     <CustomSlider
@@ -8566,7 +8718,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           disabled={!mediaReady} avatar={avatar} transparent={fullPortraitStage} photo={clip.type === 'photo'} bottom={insetBottom} onLayout={setStoryFooterHeight}
           collapseSheet={templatesOpen}
           video={clip.type === 'video'}
-          storyLabel={clip.type === 'video' ? 'Story' : 'Your Story'}
+          storyLabel="Your Story"
           onToggle={() => {
             if (templatesOpen) setTemplatesOpen(false);
             else setTrayExpanded((value) => !value);
@@ -9015,28 +9167,27 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     swatch: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderColor: 'rgba(255,255,255,0.35)' },
     swatchSelected: { borderWidth: 3, borderColor: chrome.accentCyan },
     stickerSheetPosition: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 60, elevation: 60 },
-    tiktokFilterPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 12, paddingTop: 10, backgroundColor: '#1C1C1E', borderTopLeftRadius: 16, borderTopRightRadius: 16, overflow: 'hidden', zIndex: 50, elevation: 50 },
-    tiktokFilterTabScroll: { flexGrow: 0, height: 44 },
+    tiktokFilterPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingTop: 8, backgroundColor: chrome.panel, borderTopLeftRadius: 20, borderTopRightRadius: 20, overflow: 'hidden', zIndex: 50, elevation: 50 },
+    tiktokFilterHeader: { height: 44, flexDirection: 'row', alignItems: 'center', paddingLeft: 8, paddingRight: 10 },
+    tiktokFilterHeaderIcon: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
+    tiktokFilterClose: { width: 32, height: 32, borderRadius: 16, backgroundColor: chrome.panelRaised, alignItems: 'center', justifyContent: 'center', marginLeft: 4 },
+    tiktokFilterTabScroll: { flex: 1, height: 44 },
     tiktokFilterRowScroll: { flexGrow: 0 },
-    tiktokFilterGrid: { flexGrow: 0, maxHeight: 232 },
-    tiktokFilterGridRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', paddingTop: 8, paddingBottom: 4 },
-    tiktokFilterGridCell: { width: '25%', alignItems: 'center', justifyContent: 'center', paddingVertical: 4 },
+    tiktokFilterDividerLine: { height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.14)' },
     filterRtl: { transform: [{ scaleX: -1 }] },
-    tiktokFilterTabs: { direction: 'ltr', height: 44, alignItems: 'center', gap: 20 },
+    tiktokFilterTabs: { direction: 'ltr', height: 44, alignItems: 'center', gap: 18, paddingHorizontal: 4 },
     filterTabAnchor: { position: 'absolute', left: 0, top: 0, width: 1, height: 1 },
     tiktokFilterTab: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },
-    tiktokFilterTabText: { color: 'rgba(255,255,255,0.65)', fontSize: 15, fontWeight: '500' },
+    tiktokFilterTabText: { color: 'rgba(255,255,255,0.55)', fontSize: 15, fontWeight: '500' },
     tiktokFilterTabTextActive: { color: '#FFFFFF', fontWeight: '600' },
-    tiktokFilterUnderline: { position: 'absolute', left: 0, bottom: 0, height: 2, backgroundColor: '#FFFFFF' },
-    tiktokFilterRow: { direction: 'ltr', alignItems: 'flex-start', gap: 10, paddingTop: 6 },
-    tiktokFilterGroup: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-    tiktokFilterCell: { alignItems: 'center' },
-    tiktokFilterThumb: { borderRadius: 10, overflow: 'hidden', backgroundColor: '#1A1A1A', alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent' },
-    tiktokFilterNoneThumb: { width: 64, height: 64, borderRadius: 10, backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent' },
-    tiktokFilterThumbSelected: { borderWidth: 2, borderColor: '#FFFFFF' },
-    tiktokFilterDivider: { width: StyleSheet.hairlineWidth, height: 64, backgroundColor: 'rgba(255,255,255,0.35)', marginHorizontal: 2 },
-    tiktokFilterName: { width: '100%', marginTop: 6, color: 'rgba(255,255,255,0.75)', fontSize: 12, textAlign: 'center' },
-    tiktokFilterNameSelected: { color: '#FFFFFF' },
+    tiktokFilterUnderline: { position: 'absolute', left: 0, bottom: 5, height: 2, borderRadius: 1, backgroundColor: '#FFFFFF' },
+    tiktokFilterRow: { direction: 'ltr', alignItems: 'flex-start', gap: 6, paddingHorizontal: 10, paddingTop: 10, paddingBottom: 4 },
+    tiktokFilterCell: { width: 62, alignItems: 'center', gap: 4 },
+    tiktokFilterThumbWrap: { width: '100%', alignItems: 'center', justifyContent: 'center' },
+    tiktokFilterSelectedGlyph: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+    tiktokFilterName: { maxWidth: '100%', color: 'rgba(255,255,255,0.65)', fontSize: 11, textAlign: 'center' },
+    tiktokFilterNameSelected: { color: '#FFFFFF', fontWeight: '600' },
+    tiktokFilterSlider: { paddingHorizontal: 6, paddingTop: 4 },
     fisheyeThumb: { position: 'absolute', left: 0, top: 0, width: 64, height: 64 },
     filterThumb: { width: TOUCH * 1.5, height: TOUCH * 1.5, borderRadius: TOUCH * 0.75, overflow: 'hidden', backgroundColor: chrome.control, borderWidth: 3, borderColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
     filterThumbSelected: { borderColor: '#428BFF', borderWidth: 4, transform: [{ scale: 1.06 }] },
@@ -9044,59 +9195,60 @@ function makeStyles(colors: ThemeColors, inset: { top: number; bottom: number } 
     // Transparent layout wrapper only. Elevation stays on the bottom sheet so a
     // full-screen elevated view can never cover the picture or video surface.
     musicScrim: { ...StyleSheet.absoluteFillObject, justifyContent: 'flex-end', zIndex: 60 },
-    musicSheet: { backgroundColor: SOLID_WHITE, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 8, overflow: 'hidden' },
-    volumeSheet: { backgroundColor: SOLID_WHITE, borderTopLeftRadius: 12, borderTopRightRadius: 12, paddingBottom: inset.bottom, overflow: 'hidden' },
+    musicSheet: { backgroundColor: chrome.panel, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingTop: 8, overflow: 'hidden' },
+    volumeSheet: { backgroundColor: chrome.panel, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingBottom: inset.bottom, overflow: 'hidden' },
     musicHandleArea: { height: 20, alignItems: 'center', justifyContent: 'center' },
-    musicHandle: { width: 40, height: 4, borderRadius: 2, backgroundColor: '#C7C7CC' },
-    musicHeaderRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E5E5E5' },
+    musicHandle: { width: 38, height: 4, borderRadius: 2, backgroundColor: chrome.panelHandle },
+    musicHeaderRow: { flexDirection: 'row', alignItems: 'center', paddingLeft: 12, paddingRight: 8 },
     musicTabsScroll: { flex: 1 },
-    musicTabRow: { paddingHorizontal: 16, alignItems: 'center', gap: 22 },
+    musicTabRow: { paddingHorizontal: 4, alignItems: 'center', gap: 20 },
     musicTab: { minHeight: TOUCH, paddingHorizontal: 2, justifyContent: 'center', alignItems: 'center' },
-    musicTabLabel: { color: '#8A8A8A', fontSize: 16, fontFamily: fonts2026.sansMedium, fontWeight: 'normal' },
-    musicTabLabelActive: { color: SOLID_BLACK, fontFamily: fonts2026.sansBold },
-    musicTabUnderline: { position: 'absolute', bottom: 4, height: 3, width: 24, borderRadius: 2, backgroundColor: SOLID_BLACK },
-    musicSearchButton: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
+    musicTabLabel: { color: chrome.panelMuted, fontSize: 16, fontFamily: fonts2026.sansMedium, fontWeight: 'normal' },
+    musicTabLabelActive: { color: chrome.text, fontFamily: fonts2026.sansSemiBold },
+    musicTabUnderline: { position: 'absolute', bottom: 3, height: 2, width: '100%', borderRadius: 1, backgroundColor: chrome.text },
+    musicSearchButton: { width: 44, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
+    musicCloseButton: { width: 32, height: 32, borderRadius: 16, backgroundColor: chrome.panelRaised, alignItems: 'center', justifyContent: 'center', marginLeft: 2 },
     musicSearchRow: { flexDirection: 'row', alignItems: 'center', paddingRight: 16, paddingTop: 10 },
-    musicSearchCancel: { minHeight: TOUCH, justifyContent: 'center' },
-    musicSearchBar: { backgroundColor: '#F2F2F2', flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, paddingHorizontal: 12, minHeight: 44, borderRadius: 12 },
-    musicSearchInput: { flex: 1, minHeight: 44, fontSize: 15, color: SOLID_BLACK, fontFamily: fonts2026.sansMedium, fontWeight: 'normal' },
+    musicSearchCancel: { minHeight: TOUCH, justifyContent: 'center', marginLeft: 12 },
+    musicSearchBar: { backgroundColor: chrome.panelRaised, flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, paddingHorizontal: 12, minHeight: 44, borderRadius: 12 },
+    musicSearchInput: { flex: 1, minHeight: 44, fontSize: 15, color: chrome.text, fontFamily: fonts2026.sansMedium, fontWeight: 'normal' },
     musicLoader: { marginTop: 24 },
     musicList: { flex: 1 },
-    musicEmpty: { color: SHEET_MUTED, fontSize: 14, textAlign: 'center', padding: 24, fontFamily: fonts2026.sansMedium, fontWeight: 'normal' },
-    musicRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 6, minHeight: 64, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#EAEAEA', backgroundColor: SOLID_WHITE },
-    musicRowChosen: { backgroundColor: SOLID_WHITE },
+    musicEmpty: { color: chrome.panelMuted, fontSize: 14, textAlign: 'center', padding: 24, fontFamily: fonts2026.sansMedium, fontWeight: 'normal' },
+    musicRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 6, minHeight: 64, borderBottomWidth: 0, backgroundColor: chrome.panel },
+    musicRowChosen: { backgroundColor: chrome.panelRaised },
     musicArtworkButton: { width: 48, height: 48, borderRadius: 8, overflow: 'hidden' },
-    musicArtwork: { width: 48, height: 48, borderRadius: 8, backgroundColor: '#FFE8EE', borderWidth: 2, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-    musicArtworkFallback: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFE8EE' },
-    musicArtworkPlaying: { borderWidth: 2.5, borderColor: EDITOR_PINK },
+    musicArtwork: { width: 48, height: 48, borderRadius: 8, backgroundColor: chrome.panelRaised, borderWidth: 2, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+    musicArtworkFallback: { alignItems: 'center', justifyContent: 'center', backgroundColor: chrome.panelRaised },
+    musicArtworkPlaying: { borderWidth: 2, borderColor: chrome.text },
     musicInfo: { flex: 1, minHeight: TOUCH, justifyContent: 'center', gap: 2 },
     musicTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    musicTitle: { color: SOLID_BLACK, flexShrink: 1, fontSize: 16, fontFamily: fonts2026.sansSemiBold, fontWeight: 'normal' },
-    musicTitleActive: { color: EDITOR_PINK, fontFamily: fonts2026.sansBold },
-    musicMeta: { color: SHEET_MUTED, fontSize: 13, fontFamily: fonts2026.sansMedium, fontWeight: 'normal', fontVariant: ['tabular-nums'] },
+    musicTitle: { color: chrome.text, flexShrink: 1, fontSize: 16, fontFamily: fonts2026.sansMedium, fontWeight: 'normal' },
+    musicTitleActive: { color: chrome.text, fontFamily: fonts2026.sansSemiBold },
+    musicMeta: { color: chrome.panelMuted, fontSize: 12, fontFamily: fonts2026.sansMedium, fontWeight: 'normal', fontVariant: ['tabular-nums'] },
     musicSaveButton: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
-    musicFooter: { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E5E5E5', backgroundColor: SOLID_WHITE },
+    musicFooter: { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: chrome.hairline, backgroundColor: chrome.panel },
     musicFooterButton: { flex: 1, minHeight: 64, alignItems: 'center', justifyContent: 'center', gap: 4 },
-    musicFooterLabel: { color: SOLID_BLACK, fontSize: 14, fontFamily: fonts2026.sansSemiBold, fontWeight: 'normal' },
+    musicFooterLabel: { color: chrome.text, fontSize: 13, fontFamily: fonts2026.sansSemiBold, fontWeight: 'normal' },
     volumeHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', paddingHorizontal: 16, height: 48 },
     volumeDone: { minWidth: TOUCH, minHeight: TOUCH, alignItems: 'flex-end', justifyContent: 'center' },
-    volumeDoneLabel: { color: SOLID_BLACK, fontSize: 16, fontFamily: fonts2026.sansBold, fontWeight: 'normal' },
+    volumeDoneLabel: { color: chrome.text, fontSize: 16, fontFamily: fonts2026.sansBold, fontWeight: 'normal' },
     volumePage: { paddingHorizontal: 16, paddingTop: 8, gap: 22 },
     volumeRow: { gap: 10 },
     fadeOptionsRow: { flexDirection: 'row', gap: 8 },
-    fadeOption: { flex: 1, minHeight: TOUCH, borderRadius: radius.pill, borderWidth: 1, borderColor: '#E5E5E5', backgroundColor: SOLID_WHITE, alignItems: 'center', justifyContent: 'center' },
+    fadeOption: { flex: 1, minHeight: TOUCH, borderRadius: radius.pill, borderWidth: 1, borderColor: chrome.hairline, backgroundColor: chrome.panelRaised, alignItems: 'center', justifyContent: 'center' },
     fadeOptionSelected: { backgroundColor: colors.danger, borderColor: colors.danger },
-    fadeOptionLabel: { color: SOLID_BLACK, fontSize: 13, fontWeight: '700' },
-    fadeOptionLabelSelected: { color: SOLID_WHITE },
+    fadeOptionLabel: { color: chrome.text, fontSize: 13, fontWeight: '700' },
+    fadeOptionLabelSelected: { color: chrome.text },
     volumeLabelLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    volumeLabel: { color: SOLID_BLACK, fontSize: 16, fontFamily: fonts2026.sansSemiBold, fontWeight: 'normal' },
-    trimTitle: { color: SOLID_BLACK, fontSize: 16, fontFamily: fonts2026.sansBold, fontWeight: '700' },
-    trimHint: { color: SHEET_MUTED, fontSize: 13, fontFamily: fonts2026.sansMedium, textAlign: 'center' },
-    trimProgressTrack: { height: 8, borderRadius: 4, backgroundColor: '#E6E6E6', overflow: 'hidden', position: 'relative' },
+    volumeLabel: { color: chrome.text, fontSize: 16, fontFamily: fonts2026.sansSemiBold, fontWeight: 'normal' },
+    trimTitle: { color: chrome.text, fontSize: 16, fontFamily: fonts2026.sansBold, fontWeight: '700' },
+    trimHint: { color: chrome.panelMuted, fontSize: 13, fontFamily: fonts2026.sansMedium, textAlign: 'center' },
+    trimProgressTrack: { height: 8, borderRadius: 4, backgroundColor: chrome.panelRaised, overflow: 'hidden', position: 'relative' },
     trimProgressWindow: { position: 'absolute', top: 0, bottom: 0, backgroundColor: colors.danger, borderRadius: 4 },
-    trimReadout: { color: SOLID_BLACK, fontSize: 13, fontFamily: fonts2026.sansSemiBold, fontWeight: '600', textAlign: 'center', fontVariant: ['tabular-nums'] },
+    trimReadout: { color: chrome.text, fontSize: 13, fontFamily: fonts2026.sansSemiBold, fontWeight: '600', textAlign: 'center', fontVariant: ['tabular-nums'] },
     checkMark: { color: colors.text, fontSize: 16, fontFamily: fonts2026.sansBold, fontWeight: '700' },
-    volumeZero: { color: '#808080' },
+    volumeZero: { color: chrome.panelMuted },
     soundList: { flexShrink: 1 },
     soundListContent: { gap: 8 },
     soundRow: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 6, borderRadius: radius.md },

@@ -485,6 +485,16 @@ export const editorChromeColors = {
   surfaceRaised: '#2C2C2E',
   input: '#1C1C1E',
   accentCyan: '#25F4EE',
+  /** TikTok post/Next action blue. */
+  actionBlue: '#22BCFC',
+  /** Dark sheet surface and raised row used by the music and filter sheets. */
+  panel: '#1B1B1B',
+  panelRaised: '#2C2C2C',
+  panelMuted: '#8E8E8E',
+  panelHandle: '#6B6B6B',
+  /** Audio lane fill and dark label on the multi-track timeline. */
+  audioLane: '#8E9CF2',
+  audioLaneText: '#111A3A',
   subtle: '#A1A1AA',
   dock: '#161618',
   sheet: 'rgba(20, 20, 22, 0.94)',
