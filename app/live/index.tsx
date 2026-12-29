@@ -40,7 +40,7 @@ export default function LiveViewerScreen() {
   const [comment, setComment] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [giftOpen, setGiftOpen] = useState(false);
-  const { hearts, burst } = useFloatingHearts();
+  const { hearts, push, remove } = useFloatingHearts();
 
   const sendComment = () => {
     const text = comment.trim();
@@ -99,7 +99,7 @@ export default function LiveViewerScreen() {
 
       {/* Floating Hearts */}
       <View pointerEvents="none" style={[styles.heartsWrap, { bottom: insets.bottom + 76 }]}>
-        <FloatingHearts hearts={hearts} />
+        <FloatingHearts hearts={hearts} onDone={remove} />
       </View>
 
       {/* Stacked Live Chat */}
@@ -152,7 +152,7 @@ export default function LiveViewerScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Send heart"
-            onPress={() => burst()}
+            onPress={() => push()}
             style={styles.iconBtn}>
             <Ionicons name="heart" size={22} color="#FF2856" />
           </Pressable>

@@ -12,6 +12,8 @@ import { enqueueAiPost } from '@/lib/aiUploadQueue';
 import { TOUCH_TARGET } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import { pickMedia, type PickedMedia } from '@/lib/uploads';
+import * as ImagePicker from 'expo-image-picker';
+import { toPickedMedia } from '@/lib/uploads';
 
 const INTERVAL_OPTIONS = [
   { hours: 24, label: 'Every 1 day' },
@@ -43,7 +45,7 @@ export function BulkScheduleCard({
             [targetChar],
             items.map((m) => ({
               mediaKey: m.uri,
-              mediaType: m.type === 'video' ? 'video' : 'image',
+              mediaType: m.kind === 'video' ? 'video' : 'image',
               caption: defaultCaption || undefined,
             })),
             { intervalHours },
@@ -55,11 +57,18 @@ export function BulkScheduleCard({
   const pickBatch = async () => {
     setNotice('');
     try {
-      const picked = await pickMedia({ allowsMultipleSelection: true, selectionLimit: 20 });
-      if (Array.isArray(picked) && picked.length) {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images', 'videos'],
+        allowsMultipleSelection: true,
+        selectionLimit: 20,
+        quality: 0.9,
+      });
+      if (!result.canceled && result.assets.length) {
+        const picked = result.assets.map((asset) => toPickedMedia(asset));
         setItems((prev) => [...prev, ...picked].slice(0, 20));
-      } else if (picked && !Array.isArray(picked)) {
-        setItems((prev) => [...prev, picked].slice(0, 20));
+      } else {
+        const single = await pickMedia('image');
+        if (single) setItems((prev) => [...prev, single].slice(0, 20));
       }
     } catch {
       setNotice('Could not open gallery picker.');
@@ -82,8 +91,8 @@ export function BulkScheduleCard({
           characterName: character.name,
           body: plan.body,
           scheduledAt: plan.scheduledAt,
-          photos: media.type === 'video' ? [] : [media],
-          video: media.type === 'video' ? media : null,
+          photos: media.kind === 'video' ? [] : [media],
+          video: media.kind === 'video' ? media : null,
         });
         queued += 1;
       }
