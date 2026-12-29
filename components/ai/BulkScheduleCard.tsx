@@ -64,7 +64,7 @@ export function BulkScheduleCard({
         quality: 0.9,
       });
       if (!result.canceled && result.assets.length) {
-        const picked = result.assets.map((asset) => toPickedMedia(asset));
+        const picked = result.assets.map((asset) => toPickedMedia(asset, asset.type === 'video' ? 'video' : 'image'));
         setItems((prev) => [...prev, ...picked].slice(0, 20));
       } else {
         const single = await pickMedia('image');

@@ -105,11 +105,11 @@ export default function VerifiedRequestsScreen() {
             placeholderTextColor={theme.textMuted}
             style={[styles.input, { color: theme.text, borderColor: theme.border }]}
           />
-          <View style={styles.row}>
+          <View style={styles.actions}>
             <Pressable disabled={giftBusy} onPress={() => void giftTick(true)} style={[styles.action, styles.approve]}>
               <Text style={styles.actionText}>{giftBusy ? 'Saving…' : 'Grant tick'}</Text>
             </Pressable>
-            <Pressable disabled={giftBusy} onPress={() => void giftTick(false)} style={[styles.action, styles.reject]}>
+            <Pressable disabled={giftBusy} onPress={() => void giftTick(false)} style={[styles.action, { backgroundColor: theme.danger }]}>
               <Text style={styles.actionText}>Remove tick</Text>
             </Pressable>
           </View>
