@@ -1,5 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { LiveActivities } from '@/components/live/LiveActivities';
+import { LiveFaceArOverlay } from '@/components/live/LiveFaceArOverlay';
+import { FACE_EFFECT_OPTIONS } from '@/lib/media/faceLandmarker';
 import { Sheet, ListRow } from '@/components/profile/ui';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -125,6 +127,8 @@ export default function LiveScreen() {
   const [filterOpen, setFilterOpen] = useState(false);
   const [browseOpen, setBrowseOpen] = useState(false);
   const [filter, setFilter] = useState('Original');
+  const [faceArOpen, setFaceArOpen] = useState(false);
+  const [faceEffect, setFaceEffect] = useState('none');
   const [light, setLight] = useState(false);
   const openedWatch = useRef(null);
   const [title, setTitle] = useState(typeof params.title === 'string' ? params.title : '');
@@ -516,6 +520,7 @@ export default function LiveScreen() {
     { key: 'flip', icon: 'camera-reverse-outline', label: 'Flip', onPress: flipCamera },
     { key: 'light', icon: light ? 'flash' : 'flash-off-outline', label: 'Light', onPress: toggleLight },
     { key: 'filter', icon: 'color-filter-outline', label: 'Filters', onPress: () => setFilterOpen(true) },
+    ...(Platform.OS === 'web' ? [{ key: 'faceAr', icon: 'happy-outline', label: 'Face AR', onPress: () => setFaceArOpen(true) }] : []),
     { key: 'qa', icon: 'help-circle-outline', label: 'Q&A', onPress: () => setActivity('questions') },
     { key: 'games', icon: 'game-controller-outline', label: 'Games', onPress: () => setActivity('games') },
     { key: 'guest', icon: 'person-add-outline', label: 'Guest', onPress: () => router.push(`/live/${selected.id}/invite`) },
@@ -537,6 +542,7 @@ export default function LiveScreen() {
         </View>
       )}
       {isBroadcasting ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: FILTERS[filter] }]} /> : null}
+      {isBroadcasting && Platform.OS === 'web' ? <LiveFaceArOverlay active={isBroadcasting} effect={faceEffect} strength={80} /> : null}
       {isWatching ? (
         <Pressable
           style={StyleSheet.absoluteFill}
@@ -755,6 +761,17 @@ export default function LiveScreen() {
       <Sheet visible={filterOpen && isBroadcasting} title="Preview filters" onClose={() => setFilterOpen(false)}>
         <Text style={{ color: theme.textMuted }}>These filters change your preview only.</Text>
         {Object.keys(FILTERS).map(name => <ListRow key={name} title={name} subtitle={filter === name ? 'Selected' : undefined} onPress={() => { setFilter(name); setFilterOpen(false); }} />)}
+      </Sheet>
+      <Sheet visible={faceArOpen && isBroadcasting && Platform.OS === 'web'} title="Face AR (Live Web Preview)" onClose={() => setFaceArOpen(false)}>
+        <Text style={{ color: theme.textMuted }}>Real-time MediaPipe face effects on your live camera preview.</Text>
+        {FACE_EFFECT_OPTIONS.map((item) => (
+          <ListRow
+            key={item.id}
+            title={item.label}
+            subtitle={faceEffect === item.id ? 'Selected' : undefined}
+            onPress={() => { setFaceEffect(item.id); setFaceArOpen(false); }}
+          />
+        ))}
       </Sheet>
     </View>
   );
