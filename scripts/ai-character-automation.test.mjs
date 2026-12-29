@@ -320,6 +320,15 @@ try {
   insertPost.run('story-new', 'storychar', 'Newest caption', 'ai-character/imported/storychar/new.jpg', '2026-12-11T00:00:00.000Z');
   insertPost.run('paused-post', 'pausedchar', 'Paused caption', 'ai-character/imported/pausedchar/one.jpg', '2026-12-11T00:00:00.000Z');
 
+  // Story fallback only publishes real, non-empty media objects from R2.
+  const validJpeg = new Uint8Array(1024);
+  validJpeg.set([0xff, 0xd8, 0xff, 0xe0]);
+  for (const key of [
+    'ai-character/imported/storychar/old.jpg',
+    'ai-character/imported/storychar/new.jpg',
+    'ai-character/imported/pausedchar/one.jpg',
+    'ai-character/imported/linked/existing.jpg',
+  ]) objects.set(key, { bytes: validJpeg, type: 'image/jpeg' });
   // Both characters with media posts get a story; the active character without posts is skipped.
   assert.deepEqual(await refreshAiCharacterStories(env, NOW), { created: 2, skipped: 2, live: 0, fallback: 2 });
   const stories = () => db.prepare("SELECT * FROM stories WHERE user_id='storychar' ORDER BY created_at").all();
@@ -363,6 +372,9 @@ try {
   assert.equal(rows[2].caption, null, 'video Stories do not inherit the post caption');
   assert.equal(db.prepare("SELECT body FROM ai_character_posts WHERE id='story-video'").get().body, 'Caption stays on the post');
   assert.equal(rows[0].caption, null, 'photo Stories remain without post captions');
+  const validMp4 = new Uint8Array(1024);
+  validMp4.set([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70]);
+  objects.set('ai-character/imported/storychar/video.mp4', { bytes: validMp4, type: 'video/mp4' });
 
   // ---- Admin connect, list, sync-now and disconnect routes ----------------
   const refused = await call('POST', 'admin/ai-characters/routechar/instagram', { profileUrl: 'instagram.com/studio_one', ownershipConfirmed: false });
