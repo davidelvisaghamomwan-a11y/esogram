@@ -10,6 +10,7 @@ import { Image } from 'expo-image';
 import { Asset } from 'expo-asset';
 import { Video, ResizeMode } from 'expo-av';
 import * as ImagePicker from 'expo-image-picker';
+import * as Haptics from 'expo-haptics';
 import * as MediaLibrary from 'expo-media-library';
 import { deleteAsync } from 'expo-file-system/legacy';
 import { createPhotoBackgroundSession, type PhotoBackgroundSession } from '@/lib/media/greenScreenPhoto';
@@ -236,6 +237,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const captureGeneration = useRef(0);
 
   function stopActiveRecording() {
+    if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     if (Platform.OS === 'web' && !arPackageRef.current) {
       webStopRequestedRef.current = true;
       webRecorderRef.current?.stop();
@@ -614,6 +616,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       const limit = Math.min(requestedLimit, 60);
       if (limit < MIN_RECORD_SECONDS) { setHint('Recording limit reached. Review or remove a clip.'); return; }
       recordingRef.current = true;
+      if (Platform.OS !== 'web') void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
       setRecording(true);
       setRecordSeconds(0);
       setHint(null);
