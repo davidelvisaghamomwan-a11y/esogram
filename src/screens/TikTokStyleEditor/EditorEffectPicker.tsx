@@ -6,6 +6,7 @@ import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWind
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useEffectFavorites } from '@/lib/hooks/useEffectFavorites';
 import { CustomSlider } from '@/components/create/editor/CustomSlider';
+import { FaceEffectsSheet } from '@/components/create/editor/FaceEffectsSheet';
 import { TOUCH_TARGET as TOUCH } from '@/lib/layout';
 import { findReelEffect, FOUR_EFFECT, REEL_EFFECT_CATEGORIES, REEL_EFFECTS, type ReelEffectCategory } from '@/lib/reelEffects';
 import { supportsFourEffect } from '@esogram/audio-mixer';
@@ -51,6 +52,7 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
   const [trackWidth, setTrackWidth] = useState(1);
   const [strengthOpen, setStrengthOpen] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [faceArOpen, setFaceArOpen] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [fourError, setFourError] = useState(false);
   const onFourError = useCallback(() => setFourError(true), []);
@@ -202,6 +204,11 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
           <Pressable accessibilityRole="button" accessibilityLabel="Cancel effects" onPress={requestCancel} style={styles.headerButton}>
             <Text style={styles.headerText}>Cancel</Text>
           </Pressable>
+          {Platform.OS === 'web' && thumbnailUri ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Open Face AR" onPress={() => setFaceArOpen(true)} style={styles.headerButton}>
+              <Text style={styles.headerText}>Face AR</Text>
+            </Pressable>
+          ) : null}
           <Pressable accessibilityRole="button" accessibilityLabel="Save effects" disabled={disabled || (choice === 'four' && fourError)}
             onPress={() => onSave(choice, localStrength, choice === 'normal' ? null : range, adding)} style={styles.headerButton}>
             <Text style={styles.headerText}>Save</Text>
@@ -372,6 +379,7 @@ export function EditorEffectPicker({ selected, strength, clip, clipSpeed, thumbn
           </View>
         </View> : null}
       </View>
+      <FaceEffectsSheet visible={faceArOpen} sourceUri={thumbnailUri} onClose={() => setFaceArOpen(false)} />
     </Modal>
   );
 }
