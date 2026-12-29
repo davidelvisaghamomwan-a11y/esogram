@@ -6,7 +6,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { buildBulkSchedule, type BulkCharacterTarget } from '@/lib/aiBulkSchedule';
 import { enqueueAiPost } from '@/lib/aiUploadQueue';
 import { TOUCH_TARGET } from '@/lib/layout';
@@ -27,24 +27,29 @@ export function BulkScheduleCard({
   onQueued?: (count: number) => void;
 }) {
   const theme = useTheme();
+  const [selectedCharId, setSelectedCharId] = useState<string>(characters[0]?.id ?? '');
   const [items, setItems] = useState<PickedMedia[]>([]);
   const [intervalHours, setIntervalHours] = useState(48);
   const [defaultCaption, setDefaultCaption] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
 
+  const targetChar = characters.find((c) => c.id === selectedCharId) ?? characters[0] ?? null;
+
   const preview = useMemo(
     () =>
-      buildBulkSchedule(
-        characters,
-        items.map((m) => ({
-          mediaKey: m.uri,
-          mediaType: m.type === 'video' ? 'video' : 'image',
-          caption: defaultCaption || undefined,
-        })),
-        { intervalHours },
-      ),
-    [characters, items, defaultCaption, intervalHours],
+      targetChar
+        ? buildBulkSchedule(
+            [targetChar],
+            items.map((m) => ({
+              mediaKey: m.uri,
+              mediaType: m.type === 'video' ? 'video' : 'image',
+              caption: defaultCaption || undefined,
+            })),
+            { intervalHours },
+          )
+        : [],
+    [targetChar, items, defaultCaption, intervalHours],
   );
 
   const pickBatch = async () => {
@@ -100,8 +105,26 @@ export function BulkScheduleCard({
         <Text style={[styles.title, { color: theme.text }]}>Bulk auto-schedule</Text>
       </View>
       <Text style={[styles.sub, { color: theme.textMuted }]}>
-        Pick up to 20 photos or videos once. They are spread evenly across your {characters.length} active character{characters.length === 1 ? '' : 's'}.
+        Pick one character and upload up to 20 of their photos or videos. They will be auto-spaced automatically.
       </Text>
+
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.intervals}>
+        {characters.map((c) => {
+          const active = c.id === targetChar?.id;
+          return (
+            <Pressable
+              key={c.id}
+              accessibilityRole="button"
+              onPress={() => setSelectedCharId(c.id)}
+              style={[
+                styles.chip,
+                { borderColor: active ? theme.accent : theme.border, backgroundColor: active ? theme.accent : 'transparent' },
+              ]}>
+              <Text style={[styles.chipText, { color: active ? theme.onAccent : theme.text }]}>{c.name}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
 
       <View style={styles.intervals}>
         {INTERVAL_OPTIONS.map((opt) => {
