@@ -1483,6 +1483,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const libraryTracks = useMusicStore((state) => state.tracks);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const voiceStartPending = useRef(false);
+  const voicePermissionGrace = useRef(0);
   const voiceRequest = useRef(0);
   const [captionsOpen, setCaptionsOpen] = useState(false);
   const [captions, setCaptions] = useState<CaptionItem[]>([]);
@@ -5008,8 +5009,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     try {
       await stopVoicePlayback();
       if (!isCurrent()) return;
-      const permission = await AudioModule.requestRecordingPermissionsAsync();
+      let permission = await AudioModule.getRecordingPermissionsAsync();
       if (!isCurrent()) return;
+      if (!permission.granted) {
+        permission = await AudioModule.requestRecordingPermissionsAsync();
+        // Android pauses the activity while the permission screen closes. Ignore that pause briefly.
+        voicePermissionGrace.current = Date.now() + 3000;
+        if (!isCurrent()) return;
+      }
       if (!permission.granted) {
         setVoiceError('Allow microphone access to record a voiceover.');
         return;
@@ -5053,7 +5060,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     if (appActiveRef.current === nextActive) return;
     // The Android microphone permission dialog briefly pauses the activity.
     // Keep the Voiceover screen open so recording can start once it closes.
-    if (!nextActive && voiceStartPending.current) return;
+    if (!nextActive && (voiceStartPending.current || Date.now() < voicePermissionGrace.current)) return;
     appActiveRef.current = nextActive;
     if (!nextActive) { timelineSeekVersion.current += 1; pendingTimelineSeek.current = null; setVideoStatus(null); }
     setAppActive(nextActive);
