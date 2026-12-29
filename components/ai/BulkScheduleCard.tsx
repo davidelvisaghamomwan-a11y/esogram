@@ -1,0 +1,173 @@
+/**
+ * Bulk auto-scheduler card for AI Studio -> Characters.
+ *
+ * Uses `buildBulkSchedule` to spread a batch of uploaded photos/videos evenly
+ * across active AI characters with automatic captions.
+ */
+import { Ionicons } from '@expo/vector-icons';
+import { useMemo, useState } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { buildBulkSchedule, type BulkCharacterTarget } from '@/lib/aiBulkSchedule';
+import { enqueueAiPost } from '@/lib/aiUploadQueue';
+import { TOUCH_TARGET } from '@/lib/layout';
+import { useTheme } from '@/lib/theme';
+import { pickMedia, type PickedMedia } from '@/lib/uploads';
+
+const INTERVAL_OPTIONS = [
+  { hours: 24, label: 'Every 1 day' },
+  { hours: 48, label: 'Every 2 days' },
+  { hours: 72, label: 'Every 3 days' },
+];
+
+export function BulkScheduleCard({
+  characters,
+  onQueued,
+}: {
+  characters: BulkCharacterTarget[];
+  onQueued?: (count: number) => void;
+}) {
+  const theme = useTheme();
+  const [items, setItems] = useState<PickedMedia[]>([]);
+  const [intervalHours, setIntervalHours] = useState(48);
+  const [defaultCaption, setDefaultCaption] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+
+  const preview = useMemo(
+    () =>
+      buildBulkSchedule(
+        characters,
+        items.map((m) => ({
+          mediaKey: m.uri,
+          mediaType: m.type === 'video' ? 'video' : 'image',
+          caption: defaultCaption || undefined,
+        })),
+        { intervalHours },
+      ),
+    [characters, items, defaultCaption, intervalHours],
+  );
+
+  const pickBatch = async () => {
+    setNotice('');
+    try {
+      const picked = await pickMedia({ allowsMultipleSelection: true, selectionLimit: 20 });
+      if (Array.isArray(picked) && picked.length) {
+        setItems((prev) => [...prev, ...picked].slice(0, 20));
+      } else if (picked && !Array.isArray(picked)) {
+        setItems((prev) => [...prev, picked].slice(0, 20));
+      }
+    } catch {
+      setNotice('Could not open gallery picker.');
+    }
+  };
+
+  const queueAll = async () => {
+    if (!preview.length || busy) return;
+    setBusy(true);
+    setNotice('');
+    let queued = 0;
+    try {
+      for (let i = 0; i < preview.length; i++) {
+        const plan = preview[i];
+        const media = items[i];
+        const character = characters.find((c) => c.id === plan.characterId);
+        if (!media || !character) continue;
+        await enqueueAiPost({
+          characterId: character.id,
+          characterName: character.name,
+          body: plan.body,
+          scheduledAt: plan.scheduledAt,
+          photos: media.type === 'video' ? [] : [media],
+          video: media.type === 'video' ? media : null,
+        });
+        queued += 1;
+      }
+      setItems([]);
+      setDefaultCaption('');
+      setNotice(`Scheduled ${queued} post${queued === 1 ? '' : 's'} across ${characters.length} character${characters.length === 1 ? '' : 's'}.`);
+      onQueued?.(queued);
+    } catch {
+      setNotice(queued > 0 ? `Scheduled ${queued} before an error occurred.` : 'Could not schedule batch.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+      <View style={styles.header}>
+        <Ionicons name="calendar-outline" size={20} color={theme.accent} />
+        <Text style={[styles.title, { color: theme.text }]}>Bulk auto-schedule</Text>
+      </View>
+      <Text style={[styles.sub, { color: theme.textMuted }]}>
+        Pick up to 20 photos or videos once. They are spread evenly across your {characters.length} active character{characters.length === 1 ? '' : 's'}.
+      </Text>
+
+      <View style={styles.intervals}>
+        {INTERVAL_OPTIONS.map((opt) => {
+          const active = intervalHours === opt.hours;
+          return (
+            <Pressable
+              key={opt.hours}
+              accessibilityRole="button"
+              onPress={() => setIntervalHours(opt.hours)}
+              style={[
+                styles.chip,
+                { borderColor: active ? theme.accent : theme.border, backgroundColor: active ? theme.accent : 'transparent' },
+              ]}>
+              <Text style={[styles.chipText, { color: active ? theme.onAccent : theme.text }]}>{opt.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <TextInput
+        value={defaultCaption}
+        onChangeText={setDefaultCaption}
+        placeholder="Optional shared caption (leave blank for auto)"
+        placeholderTextColor={theme.textMuted}
+        style={[styles.input, { color: theme.text, borderColor: theme.border, backgroundColor: theme.background }]}
+      />
+
+      <View style={styles.actions}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => void pickBatch()}
+          disabled={busy || items.length >= 20}
+          style={[styles.btn, { borderColor: theme.border, borderWidth: 1 }]}>
+          <Ionicons name="images-outline" size={18} color={theme.text} />
+          <Text style={[styles.btnText, { color: theme.text }]}>
+            {items.length ? `Add more (${items.length}/20)` : 'Pick media'}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => void queueAll()}
+          disabled={busy || !preview.length}
+          style={[styles.btn, { backgroundColor: theme.accent, opacity: busy || !preview.length ? 0.5 : 1 }]}>
+          <Text style={[styles.btnText, { color: theme.onAccent }]}>
+            {busy ? 'Scheduling…' : `Schedule ${preview.length || ''}`.trim()}
+          </Text>
+        </Pressable>
+      </View>
+
+      {notice ? <Text style={[styles.notice, { color: theme.textMuted }]}>{notice}</Text> : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: { borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, padding: 14, gap: 10, marginVertical: 10 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  title: { fontSize: 16, fontWeight: '700' },
+  sub: { fontSize: 12.5, lineHeight: 18 },
+  intervals: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+  chip: { minHeight: 34, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, justifyContent: 'center' },
+  chipText: { fontSize: 12, fontWeight: '600' },
+  input: { minHeight: 44, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, fontSize: 13 },
+  actions: { flexDirection: 'row', gap: 8 },
+  btn: { flex: 1, minHeight: TOUCH_TARGET, borderRadius: 10, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center' },
+  btnText: { fontSize: 13, fontWeight: '700' },
+  notice: { fontSize: 12 },
+});
