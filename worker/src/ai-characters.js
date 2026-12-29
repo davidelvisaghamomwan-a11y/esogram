@@ -1618,13 +1618,14 @@ export async function refreshAiCharacterStories(env, timestamp = new Date().toIS
             if (isVideo) {
               if (!videoUrl) continue;
               media = await downloadMedia([videoUrl], 'video', instagramTimeout(45000));
-              if (!media) continue;
+              if (!media || !(media.bytes?.byteLength >= 1024)) continue;
               poster = await downloadMedia([story?.posterUrl, story?.poster_url, story?.thumbnailUrl, story?.thumbnail_url,
                 story?.imageUrl, story?.image_url].filter(Boolean), 'image', instagramTimeout(20000));
+              if (poster && !(poster.bytes?.byteLength >= 512)) poster = null;
             } else {
               media = await downloadMedia([story?.imageUrl, story?.image_url, story?.displayUrl, story?.display_url,
-                story?.posterUrl, story?.thumbnailUrl, story?.videoUrl, story?.video_url].filter(Boolean), 'image', instagramTimeout(30000));
-              if (!media) continue;
+                story?.posterUrl, story?.thumbnailUrl].filter(Boolean), 'image', instagramTimeout(30000));
+              if (!media || !(media.bytes?.byteLength >= 1024)) continue;
             }
             if (!media) continue;
             const safeId = storyId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80) || crypto.randomUUID();

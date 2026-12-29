@@ -520,7 +520,7 @@ export default function LiveScreen() {
     { key: 'flip', icon: 'camera-reverse-outline', label: 'Flip', onPress: flipCamera },
     { key: 'light', icon: light ? 'flash' : 'flash-off-outline', label: 'Light', onPress: toggleLight },
     { key: 'filter', icon: 'color-filter-outline', label: 'Filters', onPress: () => setFilterOpen(true) },
-    ...(Platform.OS === 'web' ? [{ key: 'faceAr', icon: 'happy-outline', label: 'Face AR', onPress: () => setFaceArOpen(true) }] : []),
+    { key: 'faceAr', icon: 'happy-outline', label: 'Face AR', onPress: () => setFaceArOpen(true) },
     { key: 'qa', icon: 'help-circle-outline', label: 'Q&A', onPress: () => setActivity('questions') },
     { key: 'games', icon: 'game-controller-outline', label: 'Games', onPress: () => setActivity('games') },
     { key: 'guest', icon: 'person-add-outline', label: 'Guest', onPress: () => router.push(`/live/${selected.id}/invite`) },
@@ -762,8 +762,12 @@ export default function LiveScreen() {
         <Text style={{ color: theme.textMuted }}>These filters change your preview only.</Text>
         {Object.keys(FILTERS).map(name => <ListRow key={name} title={name} subtitle={filter === name ? 'Selected' : undefined} onPress={() => { setFilter(name); setFilterOpen(false); }} />)}
       </Sheet>
-      <Sheet visible={faceArOpen && isBroadcasting && Platform.OS === 'web'} title="Face AR (Live Web Preview)" onClose={() => setFaceArOpen(false)}>
-        <Text style={{ color: theme.textMuted }}>Real-time MediaPipe face effects on your live camera preview.</Text>
+      <Sheet visible={faceArOpen && isBroadcasting} title="Face AR" onClose={() => setFaceArOpen(false)}>
+        <Text style={{ color: theme.textMuted }}>
+          {Platform.OS === 'web'
+            ? 'Real-time MediaPipe face effects on your live camera preview.'
+            : 'Real-time face tracking runs on web; native Android/iOS camera tracking requires a native AR SDK build.'}
+        </Text>
         {FACE_EFFECT_OPTIONS.map((item) => (
           <ListRow
             key={item.id}
