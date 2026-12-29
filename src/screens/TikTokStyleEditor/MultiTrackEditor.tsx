@@ -675,9 +675,9 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
             return;
           }
           setEditMode(false); onTool(item.id);
-        }} style={[styles.tool, { width: toolWidth }, compact && styles.compactTool, item.id === 'edit' && editMode && styles.toolActive, (item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx') && styles.audioTool]}>
-          <Ionicons name={item.icon} color="#FFFFFF" size={item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx' ? 26 : 23} />
-          <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.toolText, (item.id === 'sound' || item.id === 'voiceover' || item.id === 'sfx') && styles.audioToolText]}>{names[index]}</Text>
+        }} style={[styles.tool, { width: toolWidth }, compact && styles.compactTool, item.id === 'edit' && editMode && styles.toolActive]}>
+          <Ionicons name={item.icon} color="#FFFFFF" size={23} />
+          <Text numberOfLines={1} adjustsFontSizeToFit style={styles.toolText}>{names[index]}</Text>
         </Pressable>} />}
   </View>;
 }
@@ -725,10 +725,10 @@ const styles = StyleSheet.create({
   captionClip: { position: 'absolute', top: 0, height: 26, borderRadius: 6, backgroundColor: '#7C3AED', paddingHorizontal: 6, justifyContent: 'center', overflow: 'hidden' },
   captionClipSelected: { backgroundColor: '#A78BFA' },
   captionClipText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
-  playhead: { position: 'absolute', top: 20, bottom: 0, width: 2, backgroundColor: '#FFFFFF' },
+  playhead: { position: 'absolute', top: 20, bottom: 16, width: 2, backgroundColor: '#FFFFFF', borderRadius: 1 },
   trimHandle: { position: 'absolute', width: TRIM_HANDLE_W, height: 58, borderRadius: 9, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', zIndex: 6, elevation: 6, borderWidth: 1, borderColor: 'rgba(0,0,0,0.28)' },
   trimGrip: { width: 4, height: 26, borderRadius: 2, backgroundColor: chrome.primary },
-  trimDuration: { position: 'absolute', top: 2, alignSelf: 'center', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: 'rgba(18,18,18,0.85)' },
+  trimDuration: { position: 'absolute', top: 32, alignSelf: 'center', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: 'rgba(18,18,18,0.85)', zIndex: 7, elevation: 7 },
   trimDurationText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] },
   dock: { flexGrow: 0, maxHeight: 80 },
   dockContent: { gap: 6, paddingHorizontal: 12, paddingTop: 6 },
