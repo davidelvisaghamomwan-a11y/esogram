@@ -41,14 +41,26 @@ export async function loadFaceLandmarker(): Promise<MediaPipeLandmarker> {
     landmarkerPromise = (async () => {
       const { FaceLandmarker, FilesetResolver } = await dynamicImport(MEDIAPIPE_ESM_URL);
       const vision = await FilesetResolver.forVisionTasks(WASM_CDN);
-      return FaceLandmarker.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath: MODEL_URL,
-          delegate: 'GPU',
-        },
-        runningMode: 'IMAGE',
-        numFaces: 2,
-      });
+      try {
+        return await FaceLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath: MODEL_URL,
+            delegate: 'GPU',
+          },
+          runningMode: 'IMAGE',
+          numFaces: 2,
+        });
+      } catch {
+        // Backup mode: fall back to CPU when GPU/WebGL is unavailable on mobile browsers.
+        return await FaceLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath: MODEL_URL,
+            delegate: 'CPU',
+          },
+          runningMode: 'IMAGE',
+          numFaces: 2,
+        });
+      }
     })().catch((err) => {
       landmarkerPromise = null;
       throw err;

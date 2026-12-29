@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { StyleSheet } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import {
   detectFaceLandmarksFromImage,
   drawFaceEffect,
@@ -18,6 +18,7 @@ export function LiveFaceArOverlay({ active, effect, strength = 80 }: LiveFaceArO
   const facesRef = useRef<NormalizedFacePoint[][]>([]);
   const lastDetectRef = useRef(0);
   const detectingRef = useRef(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (!active || effect === 'none') {
@@ -48,9 +49,16 @@ export function LiveFaceArOverlay({ active, effect, strength = 80 }: LiveFaceArO
           lastDetectRef.current = now;
           void detectFaceLandmarksFromImage(video)
             .then((detected) => {
-              if (!cancelled) facesRef.current = detected;
+              if (!cancelled) {
+                facesRef.current = detected;
+                setErrorMsg(null);
+              }
             })
-            .catch(() => {})
+            .catch((err) => {
+              if (!cancelled) {
+                setErrorMsg(err instanceof Error ? err.message : 'Face AR could not load on this browser.');
+              }
+            })
             .finally(() => {
               detectingRef.current = false;
             });
@@ -73,15 +81,40 @@ export function LiveFaceArOverlay({ active, effect, strength = 80 }: LiveFaceArO
   if (!active || effect === 'none') return null;
 
   return (
-    <canvas
-      ref={canvasRef}
-      style={{
-        ...StyleSheet.flatten(StyleSheet.absoluteFillObject),
-        width: '100%',
-        height: '100%',
-        pointerEvents: 'none',
-        objectFit: 'cover',
-      }}
-    />
+    <>
+      <canvas
+        ref={canvasRef}
+        style={{
+          ...StyleSheet.flatten(StyleSheet.absoluteFillObject),
+          width: '100%',
+          height: '100%',
+          pointerEvents: 'none',
+          objectFit: 'cover',
+        }}
+      />
+      {errorMsg ? (
+        <View style={styles.errorBanner} pointerEvents="none">
+          <Text style={styles.errorText}>{errorMsg}</Text>
+        </View>
+      ) : null}
+    </>
   );
 }
+
+const styles = StyleSheet.create({
+  errorBanner: {
+    position: 'absolute',
+    bottom: 96,
+    left: 16,
+    right: 16,
+    backgroundColor: 'rgba(0,0,0,0.72)',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  errorText: {
+    color: '#ff9b9b',
+    fontSize: 12,
+    textAlign: 'center',
+  },
+});
