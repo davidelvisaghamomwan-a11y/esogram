@@ -3114,3 +3114,46 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     })],
   ];
 }
+
+/**
+ * Fetch royalty-free vertical (portrait) videos or photos from the official
+ * Pexels API using `env.PEXELS_API_KEY`. Safe, watermark-free alternative to
+ * scraping social platforms.
+ */
+export async function fetchPexelsVerticalMedia(env, query, { type = 'video', perPage = 10 } = {}) {
+  const apiKey = String(env?.PEXELS_API_KEY ?? '').trim();
+  if (!apiKey) throw new Error('PEXELS_API_KEY is not configured');
+  const q = encodeURIComponent(String(query || 'lifestyle').trim());
+  const limit = Math.max(1, Math.min(30, Number(perPage) || 10));
+  const endpoint = type === 'photo'
+    ? `https://api.pexels.com/v1/search?query=${q}&orientation=portrait&per_page=${limit}`
+    : `https://api.pexels.com/videos/search?query=${q}&orientation=portrait&per_page=${limit}`;
+  const res = await fetch(endpoint, { headers: { Authorization: apiKey } });
+  if (!res.ok) throw new Error(`Pexels API error (${res.status})`);
+  const data = await res.json();
+  if (type === 'photo') {
+    return (Array.isArray(data.photos) ? data.photos : []).map((p) => ({
+      id: `pexels-photo-${p.id}`,
+      type: 'image',
+      url: p.src?.large2x || p.src?.large || p.src?.original || '',
+      width: p.width,
+      height: p.height,
+      alt: p.alt || '',
+      attribution: p.photographer ? `Photo by ${p.photographer} on Pexels` : 'Pexels',
+    })).filter((item) => item.url);
+  }
+  return (Array.isArray(data.videos) ? data.videos : []).map((v) => {
+    const files = Array.isArray(v.video_files) ? v.video_files : [];
+    const best = files.find((f) => f.file_type === 'video/mp4' && f.width >= 720) || files.find((f) => f.file_type === 'video/mp4') || files[0];
+    return {
+      id: `pexels-video-${v.id}`,
+      type: 'video',
+      url: best?.link || '',
+      poster: v.image || '',
+      width: best?.width || v.width,
+      height: best?.height || v.height,
+      duration: v.duration || 0,
+      attribution: v.user?.name ? `Video by ${v.user.name} on Pexels` : 'Pexels',
+    };
+  }).filter((item) => item.url);
+}

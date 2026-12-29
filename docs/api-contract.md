@@ -2236,3 +2236,7 @@ Client: `lib/arEffects.ts`. Runtime: `lib/arEffectsRuntime.ts` + `lib/arRuntimeS
 - `POST /api/verified/cancel` — cancels the active verified subscription.
 - `POST /api/verified/payment` — body `{ payment_method, last4? }`; updates the payment method without a new charge.
 - `POST /api/verified/appeal` — body `{ text }`; submits an appeal after a rejection and returns the request to review.
+
+## Stock media (`PEXELS_API_KEY`)
+
+- Optional Worker secret `PEXELS_API_KEY` enables `fetchPexelsVerticalMedia(env, query, { type, perPage })` in `worker/src/ai-characters.js` for royalty-free portrait videos and photos (with attribution) from the official Pexels API.
