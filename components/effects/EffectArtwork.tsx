@@ -1,17 +1,37 @@
 /**
- * Shared effect thumbnail image for every effect surface.
+ * Shared TikTok-style effect thumbnail badge for every effect surface.
  *
- * The artwork source comes from lib/effectArtwork.ts. Normal has no effect
- * image and keeps a neutral "none" tile.
+ * Renders a crisp, distinct colored icon badge per effect instead of
+ * repeating a single stock photo.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import {
-  effectArtworkSource,
   isNoEffect,
   type EffectArtworkRef,
 } from '@/lib/effectArtwork';
+
+type BadgeSpec = { bg: string; icon: keyof typeof Ionicons.glyphMap };
+
+const EFFECT_BADGES: Record<string, BadgeSpec> = {
+  sparkle: { bg: '#F59E0B', icon: 'sparkles' },
+  glow: { bg: '#EC4899', icon: 'sunny' },
+  vintage: { bg: '#92400E', icon: 'camera-outline' },
+  blur: { bg: '#6366F1', icon: 'water-outline' },
+  neon: { bg: '#06B6D4', icon: 'flash' },
+  dreamy: { bg: '#A855F7', icon: 'cloud-outline' },
+  film: { bg: '#374151', icon: 'film-outline' },
+  sunset: { bg: '#EA580C', icon: 'partly-sunny' },
+  confetti: { bg: '#10B981', icon: 'color-wand-outline' },
+  prism: { bg: '#3B82F6', icon: 'prism-outline' },
+  aurora: { bg: '#14B8A6', icon: 'planet-outline' },
+  four: { bg: '#E11D48', icon: 'grid-outline' },
+};
+
+function effectKey(effect: EffectArtworkRef | string): string {
+  if (typeof effect === 'string') return effect.toLowerCase();
+  return String(effect.id ?? effect.kind ?? '').toLowerCase();
+}
 
 export function EffectArtwork({
   effect,
@@ -24,20 +44,6 @@ export function EffectArtwork({
   iconColor?: string;
   iconSize?: number;
 }) {
-  const source = effectArtworkSource(effect);
-  if (source) {
-    return (
-      <View style={[styles.fill, style]} pointerEvents="none">
-        <Image
-          source={source}
-          style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          cachePolicy="memory-disk"
-          transition={0}
-        />
-      </View>
-    );
-  }
   if (isNoEffect(effect)) {
     return (
       <View style={[styles.fill, styles.normal, style]} pointerEvents="none">
@@ -45,11 +51,17 @@ export function EffectArtwork({
       </View>
     );
   }
-  return <View style={[styles.fill, styles.fallback, style]} pointerEvents="none" />;
+  const key = effectKey(effect);
+  const badge = EFFECT_BADGES[key] ?? { bg: '#2A2A2E', icon: 'sparkles-outline' };
+  return (
+    <View style={[styles.fill, styles.badge, { backgroundColor: badge.bg }, style]} pointerEvents="none">
+      <Ionicons name={badge.icon} size={iconSize} color={iconColor} />
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
   fill: { width: '100%', height: '100%', overflow: 'hidden' },
   normal: { backgroundColor: '#6B7280', alignItems: 'center', justifyContent: 'center' },
-  fallback: { backgroundColor: '#2A2A2E' },
+  badge: { alignItems: 'center', justifyContent: 'center' },
 });
