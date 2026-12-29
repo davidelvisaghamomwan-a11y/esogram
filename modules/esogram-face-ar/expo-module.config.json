@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["EsogramFaceArModule"]
+  },
+  "android": {
+    "modules": ["com.esogram.facear.FaceArModule"]
+  }
+}
