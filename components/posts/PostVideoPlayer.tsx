@@ -132,7 +132,7 @@ export function PostVideoPlayer({
     // Start after a small buffer so the clip plays sooner on mobile data.
     if (Platform.OS !== 'web') {
       try {
-        instance.bufferOptions = { preferredForwardBufferDuration: 10, minBufferForPlayback: 0.4 };
+        instance.bufferOptions = { preferredForwardBufferDuration: 6, minBufferForPlayback: 0.15 };
       } catch {
         // An older native module keeps its own buffer defaults.
       }

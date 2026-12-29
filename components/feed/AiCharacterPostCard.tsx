@@ -49,7 +49,7 @@ export function AiCharacterVideo({ uri, style, loop = true, active, muted = true
     instance.muted = muted;
     if (Platform.OS !== 'web') {
       try {
-        instance.bufferOptions = { preferredForwardBufferDuration: 10, minBufferForPlayback: 0.4 };
+        instance.bufferOptions = { preferredForwardBufferDuration: 6, minBufferForPlayback: 0.15 };
       } catch {
         // An older native module keeps its own buffer defaults.
       }

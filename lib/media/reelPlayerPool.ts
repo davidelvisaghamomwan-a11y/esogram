@@ -29,7 +29,7 @@ function ensureSlots() {
       player.loop = true;
       player.muted = true;
       if (Platform.OS !== 'web') {
-        player.bufferOptions = { preferredForwardBufferDuration: 6, minBufferForPlayback: 0.2 };
+        player.bufferOptions = { preferredForwardBufferDuration: 5, minBufferForPlayback: 0.1 };
       }
     } catch { /* Older native builds use default buffer options. */ }
     return { player, key: null, sourceUri: null, epoch: 0, muted: true };
