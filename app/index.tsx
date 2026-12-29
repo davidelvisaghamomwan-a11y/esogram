@@ -11,7 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Link, useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
@@ -710,25 +710,6 @@ export default function App() {
           />
         </View>
 
-        {Platform.OS === 'web' ? (
-          <View style={styles.publicIntro}>
-            <Text accessibilityRole="header" style={styles.publicTitle}>
-              Esogram — a social network for sharing moments and connecting.
-            </Text>
-            <Text style={styles.publicDescription}>
-              Esogram is an independent social networking platform created by David Elvis Aghamomwan.
-              Share photos and videos, publish Stories and Reels, discover creators, and connect
-              through direct messages and live experiences.
-            </Text>
-            <View style={styles.publicLinks}>
-              <Link href="/about" style={styles.publicLink}>About Esogram</Link>
-              <Link href="/help" style={styles.publicLink}>Help centre</Link>
-              <Link href="/privacy-policy" style={styles.publicLink}>Privacy policy</Link>
-              <Link href="/terms-of-service" style={styles.publicLink}>Terms of service</Link>
-            </View>
-          </View>
-        ) : null}
-
         {!twoFactorPrompt && !linking ? (
           <>
             <View style={styles.field}>
@@ -982,41 +963,7 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
   logo: {
     alignSelf: 'center',
     marginBottom: 26,
-  },
-  publicIntro: {
-    width: '100%',
-    maxWidth: 620,
-    alignSelf: 'center',
-    marginBottom: 24,
-    gap: 10,
-  },
-  publicTitle: {
-    color: theme.text,
-    fontSize: 20,
-    lineHeight: 27,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  publicDescription: {
-    color: theme.textMuted,
-    fontSize: 14,
-    lineHeight: 21,
-    textAlign: 'center',
-  },
-  publicLinks: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    columnGap: 16,
-    rowGap: 8,
-    marginTop: 4,
-  },
-  publicLink: {
-    color: theme.accent,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  field: {
+  },  field: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
