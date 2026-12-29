@@ -305,10 +305,10 @@ const styles = StyleSheet.create({
     width: 13,
     height: 13,
   },
-  followButton: { borderRadius: 6, backgroundColor: '#1877F2', paddingHorizontal: 9, paddingVertical: 4, marginLeft: 2 },
+  followButton: { borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.16)', paddingHorizontal: 14, paddingVertical: 6, marginLeft: 4 },
   followButtonQuiet: { backgroundColor: 'transparent', borderWidth: StyleSheet.hairlineWidth, borderColor: '#8E8E93' },
   followButtonOffline: { backgroundColor: '#9CA3AF', borderColor: '#9CA3AF' },
-  followText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  followText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '600' },
   followTextQuiet: { color: '#8E8E93' },
   closePill: {
     flexDirection: 'row',
