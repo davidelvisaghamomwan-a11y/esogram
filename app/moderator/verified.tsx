@@ -28,6 +28,29 @@ export default function VerifiedRequestsScreen() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [giftUsername, setGiftUsername] = useState('');
+  const [giftNotice, setGiftNotice] = useState('');
+  const [giftBusy, setGiftBusy] = useState(false);
+
+  const giftTick = async (verified: boolean) => {
+    const clean = giftUsername.trim().replace(/^@+/, '');
+    if (!clean) { setError('Enter a username first.'); return; }
+    setGiftBusy(true);
+    setError('');
+    setGiftNotice('');
+    try {
+      const res = await apiRequest<{ username: string; is_verified: boolean }>('/api/admin/verified/grant', {
+        method: 'POST',
+        body: JSON.stringify({ username: clean, verified }),
+      });
+      setGiftNotice(`@${res.username} is now ${res.is_verified ? 'verified' : 'not verified'}.`);
+      setGiftUsername('');
+    } catch (cause: any) {
+      setError(cause?.message || 'Could not update verification');
+    } finally {
+      setGiftBusy(false);
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -72,6 +95,26 @@ export default function VerifiedRequestsScreen() {
         <Text style={[styles.subtitle, { color: theme.textMuted }]}>
           Review applications. An approved account receives its public blue tick only while its verification subscription is active.
         </Text>
+        <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+          <Text style={[styles.name, { color: theme.text }]}>Gift blue tick</Text>
+          <TextInput
+            value={giftUsername}
+            onChangeText={setGiftUsername}
+            autoCapitalize="none"
+            placeholder="@username"
+            placeholderTextColor={theme.textMuted}
+            style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+          />
+          <View style={styles.row}>
+            <Pressable disabled={giftBusy} onPress={() => void giftTick(true)} style={[styles.action, styles.approve]}>
+              <Text style={styles.actionText}>{giftBusy ? 'Saving…' : 'Grant tick'}</Text>
+            </Pressable>
+            <Pressable disabled={giftBusy} onPress={() => void giftTick(false)} style={[styles.action, styles.reject]}>
+              <Text style={styles.actionText}>Remove tick</Text>
+            </Pressable>
+          </View>
+          {Boolean(giftNotice) && <Text style={{ color: theme.accent, marginTop: 8 }}>{giftNotice}</Text>}
+        </View>
         <Pressable onPress={load} style={styles.refresh}>
           <Text style={{ color: theme.accent, fontWeight: '800' }}>Refresh</Text>
         </Pressable>
