@@ -700,6 +700,7 @@ export default function App() {
         contentContainerStyle={[styles.body, { paddingHorizontal: gutter }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
+        <View style={styles.bodyInner}>
         <View style={styles.logo}>
           <EsogramLogo
             markWidth={logoWidth}
@@ -936,6 +937,7 @@ export default function App() {
             </TouchableOpacity>
           </>
         ) : null}
+        </View>
       </ScrollView>
 
       <View style={styles.footer}>
@@ -968,8 +970,14 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
   },
   body: {
     flexGrow: 1,
-    justifyContent: 'center',
     paddingVertical: 16,
+  },
+  // Centre the form only when it fits. Auto margins collapse to zero when the
+  // content is taller than the screen, so the top (the logo) is never cut off.
+  bodyInner: {
+    width: '100%',
+    marginTop: 'auto',
+    marginBottom: 'auto',
   },
   logo: {
     alignSelf: 'center',
