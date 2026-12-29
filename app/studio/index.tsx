@@ -83,7 +83,15 @@ export default function AiStudioScreen() {
       <ScrollView contentContainerStyle={{ padding: gutter, paddingBottom: safeBottom + 40, width: '100%', maxWidth: contentMax, alignSelf: 'center' }}>
         <View style={styles.header}>
           <Pressable
-            onPress={() => (params.from ? goBack('/home') : router.back())}
+            onPress={() => {
+              if (params.from) {
+                goBack('/home');
+              } else if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace('/profile' as never);
+              }
+            }}
             accessibilityRole="button"
             accessibilityLabel="Go back"
             style={styles.back}>
