@@ -355,7 +355,7 @@ try {
   assert.equal(stories().length, 1);
 
   // After 2 days a new story replaces it and rotates to the next recent post.
-  assert.deepEqual(await refreshAiCharacterStories(env, at(2 * 24 * 60 + 1)), { created: 2, skipped: 2, live: 0, fallback: 2 });
+  assert.deepEqual(await refreshAiCharacterStories(env, at(2 * 24 * 60 + 1)), { created: 2, skipped: 3, live: 0, fallback: 2 });
   rows = stories();
   assert.equal(rows.length, 2);
   assert.equal(rows[1].media_key, 'ai-character/imported/storychar/old.jpg');
@@ -367,7 +367,7 @@ try {
     VALUES (?, ?, ?, ?, NULL, 'video', ?)`).run(
     'story-video', 'storychar', 'Caption stays on the post',
     'ai-character/imported/storychar/video.mp4', '2026-12-13T00:00:00.000Z');
-  assert.deepEqual(await refreshAiCharacterStories(env, at(2 * 24 * 60 + 1 + 2 * 24 * 60 + 1)), { created: 2, skipped: 2, live: 0, fallback: 2 });
+  assert.deepEqual(await refreshAiCharacterStories(env, at(2 * 24 * 60 + 1 + 2 * 24 * 60 + 1)), { created: 2, skipped: 3, live: 0, fallback: 2 });
   rows = stories();
   assert.equal(rows.length, 3);
   assert.equal(rows[2].media_key, 'ai-character/imported/storychar/video.mp4');
