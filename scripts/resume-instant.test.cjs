@@ -94,9 +94,13 @@ test('profile retries only failed queries after the screen paints', () => {
 
 test('video players resume the active card only and never re-create the player', () => {
   const feedVideo = read('components/posts/PostVideoPlayer.tsx');
-  const appState = feedVideo.slice(feedVideo.indexOf("const subscription = AppState.addEventListener('change'"), feedVideo.indexOf('// Stop the outgoing media'));
-  assert.match(appState, /if \(state !== 'active' \|\| !active \|\| failed \|\| \(!autoplay && !startedByUser\)\) return;/);
+  const appState = feedVideo.slice(feedVideo.indexOf('let resumeTimer: ReturnType'), feedVideo.indexOf('// Stop the outgoing media'));
+  assert.match(appState, /let resumeTimer: ReturnType<typeof setTimeout> \| null = null;/, 'resume uses a deferral timer');
+  assert.match(appState, /if \(resumeTimer\) \{ clearTimeout\(resumeTimer\); resumeTimer = null; \}\s*setAppActive\(false\);/, 'going to background cancels a pending resume');
+  assert.match(appState, /if \(state === 'active'\) \{[\s\S]*?resumeTimer = setTimeout\(\(\) => \{[\s\S]*?setAppActive\(true\);[\s\S]*?\}, 250\);/, 'resume waits 250 ms for the first painted frame');
+  assert.match(appState, /setAppActive\(true\);\s*if \(!active \|\| failed \|\| \(!autoplay && !startedByUser\)\) return;/, 'resume checks the card is still active before playing');
   assert.match(appState, /if \(!player\.playing\) player\.play\(\);/);
+  assert.match(appState, /if \(resumeTimer\) clearTimeout\(resumeTimer\);\s*subscription\.remove\(\);/, 'unmount clears a pending resume timer');
   assert.ok(!appState.includes('replace'), 'resume does not reload the video source');
   const reel = read('components/reels/ReelVideo.tsx');
   assert.match(reel, /if \(!canPlay\(\)\) \{[\s\S]*?player\.pause\(\);[\s\S]*?player\.play\(\);/);
