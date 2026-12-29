@@ -49,6 +49,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 import { useLayout } from '@/lib/layout';
 import { publishSinglePhotoPost } from '@/lib/media/publishPost';
+import { useAiUploadStore } from '@/store/aiUploadStore';
 import { requestHomePostFocus } from '@/lib/postFocus';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { useCreateStore } from '@/store/createStore';
@@ -124,28 +125,71 @@ export default function PostCaption() {
       Alert.alert('Add a photo first', 'Go back and pick a photo for this post.');
       return;
     }
+    const snapshot = {
+      media: mediaItems,
+      caption: state.caption,
+      tags: state.tags,
+      location: state.location,
+      music: state.music,
+      audience: state.audience,
+      settings: state.settings,
+    };
+    const jobId = `post-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const now = Date.now();
+    const previewUri = mediaItems[0]?.uri ?? null;
+    const uploadStore = useAiUploadStore.getState();
+
+    uploadStore.upsertJob({
+      id: jobId,
+      characterId: 'me',
+      characterName: 'Post',
+      body: snapshot.caption,
+      scheduledAt: null,
+      photos: [],
+      video: null,
+      previewUri,
+      status: 'uploading',
+      progress: 5,
+      phase: 'Posting…',
+      error: null,
+      createdAt: now,
+      updatedAt: now,
+      resultId: null,
+      resultScheduledAt: null,
+    });
+
     setPublishing(true);
     setPostingLabel('Posting...');
-    try {
-      const result = await publishSinglePhotoPost({
-        media: mediaItems,
-        caption: state.caption,
-        tags: state.tags,
-        location: state.location,
-        music: state.music,
-        audience: state.audience,
-        settings: state.settings,
-        onProgress: (_value, label) => setPostingLabel(label || 'Posting...'),
+    clearCreate();
+    router.replace('/home' as never);
+
+    void publishSinglePhotoPost({
+      ...snapshot,
+      onProgress: (value, label) => {
+        const pct = Math.max(5, Math.min(99, Math.round((Number(value) || 0) * 100)));
+        useAiUploadStore.getState().patchJob(jobId, {
+          status: 'uploading',
+          progress: pct,
+          phase: label || 'Posting…',
+        });
+      },
+    })
+      .then((result) => {
+        useAiUploadStore.getState().markCompleted(jobId, result.id, null);
+        void useExploreStore.getState().refresh();
+        useFeedStore.getState().showToast('Your post was shared');
+        requestHomePostFocus(result.id);
+        setTimeout(() => {
+          useAiUploadStore.getState().removeJob(jobId);
+        }, 2500);
+      })
+      .catch((error) => {
+        useAiUploadStore.getState().patchJob(jobId, {
+          status: 'failed',
+          phase: 'Could not share',
+          error: error instanceof Error ? error.message : 'Please try again.',
+        });
       });
-      clearCreate();
-      void useExploreStore.getState().refresh();
-      useFeedStore.getState().showToast('Your post was shared');
-      requestHomePostFocus(result.id);
-      router.replace('/home' as never);
-    } catch (error) {
-      setPublishing(false);
-      Alert.alert('Could not share', error instanceof Error ? error.message : 'Please try again.');
-    }
   }, [clearCreate, publishing]);
 
   const open = (path: string) => {
