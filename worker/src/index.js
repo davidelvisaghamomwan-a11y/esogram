@@ -8742,6 +8742,19 @@ async function liveGiftLeaderboard(request, env, params) {
   return json({ leaderboard: rows.map((r) => ({ user_id: r.user_id, username: r.username, avatar_url: r.avatar_key ? mediaUrl(request, r.avatar_key) : null, gifts_count: Number(r.gifts_count ?? 0), coins_sent: Number(r.coins_sent ?? 0) })) });
 }
 
+/** POST /api/admin/verified/grant — admin grants or revokes a user's blue tick. */
+async function adminGrantVerified(request, env) {
+  await requireAdmin(request, env);
+  const body = await request.json().catch(() => ({}));
+  const username = String(body.username ?? '').trim().replace(/^@+/, '');
+  if (!username) throw new HttpError(400, 'invalid_username', 'Provide a username.');
+  const verified = body.verified === false ? 0 : 1;
+  const target = await one(env, 'SELECT id, username FROM users WHERE lower(username) = lower(?)', username);
+  if (!target) throw new HttpError(404, 'not_found', 'User not found.');
+  await run(env, 'UPDATE users SET is_verified = ? WHERE id = ?', verified, target.id);
+  return json({ ok: true, id: target.id, username: target.username, is_verified: verified === 1 });
+}
+
 /** GET /api/gifts/balance — the signed-in account's coin wallet. */
 async function giftBalance(request, env) {
   const user = await requireUser(request, env);
@@ -17537,6 +17550,7 @@ const ROUTES = [
   ['GET', /^\/api\/gifts\/balance$/, giftBalance],
   ['GET', /^\/api\/gifts\/history$/, giftHistory],
   ['POST', /^\/api\/gifts\/send$/, giftSend],
+  ['POST', /^\/api\/admin\/verified\/grant$/, adminGrantVerified],
   ['POST', /^\/api\/gifts\/buy-coins$/, giftBuyCoins],
   ['DELETE', /^\/api\/live\/history\/(?<id>[^/]+)$/, deleteLiveHistory],
   ['POST', /^\/api\/music\/recommendations$/, autoMusicRecommendations],
