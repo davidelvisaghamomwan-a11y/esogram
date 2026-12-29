@@ -767,14 +767,8 @@ function RootNavigator() {
 
   useEffect(() => {
     if (Platform.OS === 'web' || nativeSplashHidden.current) return;
-    const hide = () => {
-      if (nativeSplashHidden.current) return;
-      nativeSplashHidden.current = true;
-      NativeSplash.hideAsync().catch(() => {});
-    };
-    // Font loading continues in the background; it must not hide the first screen.
-    const frame = requestAnimationFrame(hide);
-    return () => cancelAnimationFrame(frame);
+    nativeSplashHidden.current = true;
+    NativeSplash.hideAsync().catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -785,13 +779,11 @@ function RootNavigator() {
     }
     const animation = Animated.timing(opacity, {
       toValue: 0,
-      duration: 160,
+      duration: 80,
       useNativeDriver: true,
     });
     animation.start(({ finished }) => { if (finished) setSplashVisible(false); });
-    // Web can skip the animation callback in a background tab. The app must
-    // still open, so a second timer removes the splash without the fade.
-    const fallback = setTimeout(() => setSplashVisible(false), 1000);
+    const fallback = setTimeout(() => setSplashVisible(false), 300);
     return () => {
       animation.stop();
       clearTimeout(fallback);
