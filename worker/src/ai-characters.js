@@ -557,44 +557,11 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
     }
   } catch { /* Comment liking is best effort. */ }
 
-  // Repost standout recent public posts occasionally (bounded to 2 per tick),
-  // but never more than one repost per character in a rolling 3-day window.
+  // AI characters are restricted from reposting. Clean up any legacy reposts
+  // created by AI characters so they never appear on the home feed.
   try {
-    const nowMs = Date.parse(timestamp);
-    const repostCutoff = new Date(nowMs - 3 * 24 * 60 * 60 * 1000).toISOString();
-    const recentlyReposted = new Set(
-      (await socialAll(env, `SELECT DISTINCT user_id FROM reposts WHERE created_at>?`, repostCutoff)).map((row) => row.user_id)
-    );
-    const repostCandidates = await socialAll(env, `SELECT p.id, p.user_id
-      FROM posts p JOIN users u ON u.id = p.user_id
-      WHERE p.deleted_at IS NULL
-        AND COALESCE(p.moderation_status, 'approved') = 'approved'
-        AND COALESCE(u.is_private, 0) = 0
-        AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
-        AND COALESCE(p.audience, 'EVERYONE') = 'EVERYONE'
-        AND p.created_at >= ?
-      ORDER BY (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) DESC, p.created_at DESC
-      LIMIT 6`, repostCutoff);
-    let repostBudget = 2;
-    for (const [index, post] of repostCandidates.entries()) {
-      if (repostBudget <= 0) break;
-      const pick = rotateCharacters(
-        characters.filter((character) => character.id !== post.user_id),
-        textSeed(post.id) + Math.floor(nowMs / (30 * 60 * 1000)) + index,
-      )[0];
-      if (!pick) continue;
-      if (recentlyReposted.has(pick.id)) continue;
-      const res = await socialTryRun(env, `INSERT OR IGNORE INTO reposts (post_id, user_id, created_at)
-        SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM user_blocks b
-          WHERE (b.blocker_id=? AND b.blocked_id=?) OR (b.blocker_id=? AND b.blocked_id=?))`,
-      post.id, pick.id, timestamp, pick.id, post.user_id, post.user_id, pick.id);
-      if (changes(res) > 0) {
-        recentlyReposted.add(pick.id);
-        addChanges(res, 'reposts');
-        repostBudget -= 1;
-      }
-    }
-  } catch { /* Reposting is best effort. */ }
+    await socialTryRun(env, `DELETE FROM reposts WHERE user_id IN (SELECT id FROM ai_characters)`);
+  } catch { /* Cleanup is best effort. */ }
 
   // Best-effort R2 maintenance: remove expired temporary data exports (>7d)
   // and stale Instagram import JSON caches (>1d). Bounded to 100 objects per prefix.

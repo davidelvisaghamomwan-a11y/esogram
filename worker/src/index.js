@@ -4436,6 +4436,7 @@ async function home(request, env) {
            JOIN users ru ON ru.id = r.user_id
           WHERE r.user_id != ?
             AND r.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?)
+            AND NOT EXISTS (SELECT 1 FROM ai_characters ac WHERE ac.id = r.user_id)
             AND p.deleted_at IS NULL
             AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')
             AND ru.deactivated_at IS NULL AND ru.deletion_requested_at IS NULL
