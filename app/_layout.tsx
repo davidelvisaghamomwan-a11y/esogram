@@ -767,8 +767,13 @@ function RootNavigator() {
 
   useEffect(() => {
     if (Platform.OS === 'web' || nativeSplashHidden.current) return;
-    nativeSplashHidden.current = true;
-    NativeSplash.hideAsync().catch(() => {});
+    const hide = () => {
+      if (nativeSplashHidden.current) return;
+      nativeSplashHidden.current = true;
+      NativeSplash.hideAsync().catch(() => {});
+    };
+    const frame = requestAnimationFrame(hide);
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   useEffect(() => {
