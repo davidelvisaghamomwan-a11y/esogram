@@ -963,7 +963,8 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
   logo: {
     alignSelf: 'center',
     marginBottom: 26,
-  },  field: {
+  },
+  field: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
