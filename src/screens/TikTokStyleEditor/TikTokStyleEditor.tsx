@@ -150,6 +150,7 @@ import { useTimelineAudioPreview } from './useTimelineAudioPreview';
 import { useEditHistory } from './useEditHistory';
 import { useCurveSpeedSession } from './useCurveSpeedSession';
 import { EditorPostComposer } from './postComposer';
+import { router } from 'expo-router';
 import { useAiUploadStore } from '@/store/aiUploadStore';
 import { CustomSlider } from '@/components/create/editor/CustomSlider';
 import { FILTER_PRESETS, FILTER_SECTIONS, FILTER_TABS, filterLook, type FilterTab } from '@/src/data/editorPresets';
