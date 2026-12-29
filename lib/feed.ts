@@ -521,7 +521,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const cancel = () => controller.abort();
   init?.signal?.addEventListener('abort', cancel, { once: true });
   if (init?.signal?.aborted) cancel();
-  const timeout = setTimeout(cancel, 8000);
+  // The first feed request after login also waits for the session token and a
+  // cold token check on the Worker, so it gets the same budget as apiRequest.
+  // An 8 second limit aborted that first request and Home showed "Aborted"
+  // until the user pressed Reload.
+  const timeout = setTimeout(cancel, 20000);
   try {
     const token = await abortable(loadSession(), controller.signal);
     setMediaAuthToken(token);
