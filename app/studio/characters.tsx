@@ -955,7 +955,7 @@ export default function AiCharactersScreen() {
                 <Text style={styles.dashboardQuickTitle}>Sync Instagram</Text><Text style={styles.dashboardQuickCopy}>{syncable.length ? `${syncable.length} connected` : 'No linked accounts'}</Text>
               </Pressable>
             </View>
-            <View style={styles.dashboardSectionHead}><Text style={styles.dashboardSectionTitle}>Studio overview</Text><Text style={styles.dashboardSectionCaption}>LIVE COUNTS</Text></View>
+            <View style={styles.dashboardSectionHead}><Text style={[styles.dashboardSectionTitle, { color: theme.text }]}>Studio overview</Text><Text style={styles.dashboardSectionCaption}>LIVE COUNTS</Text></View>
             <View style={styles.statsGrid}>
               <Pressable accessibilityRole="button" accessibilityLabel={`${activeCount} active AI characters, ${pausedCount} paused`} onPress={() => goTab('characters')} style={[styles.statCard, styles.dashboardStatCard, { backgroundColor: '#30204F', borderColor: '#5B3D83' }]}>
                 <View style={[styles.dashboardStatIcon, { backgroundColor: '#C4B5FD' }]}><Ionicons name="people" size={17} color="#30204F" /></View>
@@ -2023,7 +2023,7 @@ const styles = StyleSheet.create({
   dashboardQuickTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
   dashboardQuickCopy: { color: '#D8D2E5', fontSize: 11, fontWeight: '600' },
   dashboardSectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 },
-  dashboardSectionTitle: { color: '#FFFFFF', fontSize: 17, fontWeight: '900' },
+  dashboardSectionTitle: { fontSize: 17, fontWeight: '900' },
   dashboardSectionCaption: { color: '#A78BFA', fontSize: 9, fontWeight: '900', letterSpacing: 1.2 },
   dashboardStatCard: { minHeight: 148, justifyContent: 'flex-start', borderRadius: 20, borderWidth: 1, padding: 14 },
   dashboardStatIcon: { width: 30, height: 30, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
