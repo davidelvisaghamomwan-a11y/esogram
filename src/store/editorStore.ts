@@ -47,6 +47,7 @@ import type {
   TextOverlay,
 } from '../types/create';
 import { clamp } from '../utils/format';
+import { mapTime, outputDurationFactor, type TimeEffectId } from '@/lib/effects/timeEffects';
 
 /** A clip can never be trimmed shorter than this. */
 export const MIN_CLIP_SECONDS = 0.5;
@@ -62,6 +63,9 @@ export const BEAT_BPM = 120;
 export const MIN_FREEZE_SECONDS = 0.5;
 export const MAX_FREEZE_SECONDS = 10;
 export const DEFAULT_FREEZE_SECONDS = 3;
+
+/** Every time effect id from lib/effects/timeEffects. */
+const TIME_EFFECT_IDS = ['none', 'reverse', 'boomerang', 'freeze-start', 'freeze-end', 'slow-mo', 'fast-motion', 'speed-ramp-in', 'speed-ramp-out'] as const;
 
 let sequence = 0;
 function nextId(prefix: string): string {
@@ -87,11 +91,20 @@ export function clipOutputDuration(clip: EditorClip, speed: number): number {
   // Reverse playback uses a constant speed. A curve and reverse cannot be active together.
   const curve = clip.reverse ? null : clipCurveClock(clip, speed);
   if (curve) return curve.durationMs / 1000;
-  return (clip.end - clip.start) / effectiveClipSpeed(clip, speed);
+  let base = (clip.end - clip.start) / effectiveClipSpeed(clip, speed);
+  if (clip.timeEffect === 'slow-mo') return base * outputDurationFactor(clip.timeEffect);
+  if (clip.timeEffect === 'fast-motion') return base * outputDurationFactor(clip.timeEffect);
+  return base;
 }
 
 export function sourceForClipTime(clip: EditorClip, localSeconds: number, speed: number): number {
   if (isFreezeFrameClip(clip)) return clip.start;
+  if (clip.timeEffect && clip.timeEffect !== 'none') {
+    const duration = clipOutputDuration(clip, speed);
+    const t = Math.max(0, Math.min(1, localSeconds / duration));
+    const frac = Math.max(0, Math.min(1, mapTime(clip.timeEffect, t, duration)));
+    return clip.start + frac * (clip.end - clip.start);
+  }
   if (clip.reverse) return clip.end - localSeconds * effectiveClipSpeed(clip, speed);
   const curve = clipCurveClock(clip, speed);
   return curve ? curve.sourceAtOutput(localSeconds * 1000) / 1000 : clip.start + localSeconds * effectiveClipSpeed(clip, speed);
@@ -99,6 +112,16 @@ export function sourceForClipTime(clip: EditorClip, localSeconds: number, speed:
 
 function outputForClipSource(clip: EditorClip, sourceSeconds: number, speed: number): number {
   if (isFreezeFrameClip(clip)) return 0;
+  if (clip.timeEffect && clip.timeEffect !== 'none') {
+    const duration = clipOutputDuration(clip, speed);
+    const span = clip.end - clip.start;
+    let frac = span > 0 ? (sourceSeconds - clip.start) / span : 0;
+    frac = Math.max(0, Math.min(1, frac));
+    let t: number;
+    if (clip.timeEffect === 'reverse') t = 1 - frac;
+    else t = frac;
+    return t * duration;
+  }
   if (clip.reverse) return (clip.end - sourceSeconds) / effectiveClipSpeed(clip, speed);
   const curve = clipCurveClock(clip, speed);
   return curve ? curve.atSource(sourceSeconds * 1000).outputMs / 1000 : (sourceSeconds - clip.start) / effectiveClipSpeed(clip, speed);
@@ -222,6 +245,7 @@ export type EditorState = {
   setActiveClipCurve: (clipId: string, points: readonly SpeedCurvePoint[] | null) => boolean;
   /** Turn reverse playback on or off for the active video clip. */
   setActiveClipReverse: (clipId: string, reverse: boolean) => boolean;
+  setActiveClipTimeEffect: (clipId: string, effect: TimeEffectId | null) => boolean;
   /** Set or clear the motion animation for the active video clip. */
   setActiveClipAnimation: (clipId: string, animation: ClipAnimation) => boolean;
   /** Mirror the active video clip on the horizontal or vertical axis. */
@@ -543,6 +567,18 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     const nextClip: EditorClip = { ...clip };
     if (reverse) nextClip.reverse = true;
     else delete nextClip.reverse;
+    const clips = state.clips.map((item, index) => index === state.currentClip ? nextClip : item);
+    set({ clips, isPlaying: false, playhead: clamp(state.playhead, 0, timelineDuration(clips, state.speed)) });
+    return true;
+  },
+
+  setActiveClipTimeEffect: (clipId, effect) => {
+    const state = get();
+    const clip = state.clips[state.currentClip];
+    if (!clip || clip.id !== clipId || clip.type !== 'video' || isFreezeFrameClip(clip) || (effect !== null && !TIME_EFFECT_IDS.includes(effect))) return false;
+    const nextClip: EditorClip = { ...clip };
+    if (effect === null || effect === 'none') delete nextClip.timeEffect;
+    else nextClip.timeEffect = effect;
     const clips = state.clips.map((item, index) => index === state.currentClip ? nextClip : item);
     set({ clips, isPlaying: false, playhead: clamp(state.playhead, 0, timelineDuration(clips, state.speed)) });
     return true;
