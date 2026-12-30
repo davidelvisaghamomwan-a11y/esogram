@@ -11,6 +11,7 @@ import { buildBulkSchedule, buildBulkCarouselSchedule, type BulkCharacterTarget,
 import { enqueueAiPost } from '@/lib/aiUploadQueue';
 import { TOUCH_TARGET } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
+import { defaultLocalSchedule, localScheduleToIso } from '@/lib/aiSchedule';
 import { pickMedia, type PickedMedia } from '@/lib/uploads';
 import * as ImagePicker from 'expo-image-picker';
 import { toPickedMedia } from '@/lib/uploads';
@@ -33,6 +34,8 @@ export function BulkScheduleCard({
   const [items, setItems] = useState<PickedMedia[]>([]);
   const [intervalHours, setIntervalHours] = useState(48);
   const [defaultCaption, setDefaultCaption] = useState('');
+  const [startDate, setStartDate] = useState(defaultLocalSchedule().date);
+  const [startTime, setStartTime] = useState(defaultLocalSchedule().time);
   const [isCarousel, setIsCarousel] = useState(false);
   const [photosPerCarousel, setPhotosPerCarousel] = useState(10);
   const [busy, setBusy] = useState(false);
@@ -41,8 +44,10 @@ export function BulkScheduleCard({
   const targetChar = characters.find((c) => c.id === selectedCharId) ?? characters[0] ?? null;
   const mediaByUri = useMemo(() => new Map(items.map((m) => [m.uri, m])), [items]);
 
+  const startAt = localScheduleToIso(startDate, startTime);
+
   const preview = useMemo(() => {
-    if (!targetChar) return [];
+    if (!targetChar || !startAt) return [];
     if (isCarousel) {
       const imageItems = items.filter((m) => m.kind === 'image');
       if (imageItems.length === 0) return [];
@@ -54,7 +59,7 @@ export function BulkScheduleCard({
           caption: defaultCaption || undefined,
         });
       }
-      return buildBulkCarouselSchedule([targetChar], groups, { intervalHours });
+      return buildBulkCarouselSchedule([targetChar], groups, { startAt: new Date(startAt), intervalHours });
     }
     return buildBulkSchedule(
       [targetChar],
@@ -63,9 +68,9 @@ export function BulkScheduleCard({
         mediaType: m.kind === 'video' ? 'video' : 'image',
         caption: defaultCaption || undefined,
       })),
-      { intervalHours },
+      { startAt: new Date(startAt), intervalHours },
     );
-  }, [targetChar, items, defaultCaption, intervalHours, isCarousel, photosPerCarousel]);
+  }, [targetChar, items, defaultCaption, intervalHours, isCarousel, photosPerCarousel, startAt]);
 
   const pickBatch = async () => {
     setNotice('');
@@ -222,6 +227,31 @@ export function BulkScheduleCard({
         </View>
       ) : null}
 
+      <Text style={[styles.sub, { color: theme.textMuted }]}>Start date and time (local):</Text>
+      <View style={styles.inputs}>
+        <TextInput
+          value={startDate}
+          onChangeText={setStartDate}
+          placeholder="YYYY-MM-DD"
+          placeholderTextColor={theme.textMuted}
+          style={[styles.input, { color: theme.text, borderColor: theme.border, backgroundColor: theme.background, flex: 1 }]}
+        />
+        <TextInput
+          value={startTime}
+          onChangeText={setStartTime}
+          placeholder="HH:MM"
+          placeholderTextColor={theme.textMuted}
+          style={[styles.input, { color: theme.text, borderColor: theme.border, backgroundColor: theme.background, width: 90 }]}
+        />
+      </View>
+      {startAt ? (
+        <Text style={[styles.notice, { color: theme.textMuted }]}>
+          First post: {new Date(startAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+        </Text>
+      ) : (
+        <Text style={[styles.notice, { color: theme.danger }]}>Enter a valid future date and time.</Text>
+      )}
+
       <TextInput
         value={defaultCaption}
         onChangeText={setDefaultCaption}
@@ -267,6 +297,7 @@ const styles = StyleSheet.create({
   chip: { minHeight: 34, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, justifyContent: 'center' },
   chipText: { fontSize: 12, fontWeight: '600' },
   input: { minHeight: 44, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, fontSize: 13 },
+  inputs: { flexDirection: 'row', gap: 8, marginTop: 6 },
   actions: { flexDirection: 'row', gap: 8 },
   btn: { flex: 1, minHeight: TOUCH_TARGET, borderRadius: 10, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center' },
   btnText: { fontSize: 13, fontWeight: '700' },
