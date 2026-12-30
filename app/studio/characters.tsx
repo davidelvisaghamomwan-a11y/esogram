@@ -859,6 +859,11 @@ export default function AiCharactersScreen() {
 
         {effectiveTab === 'home' && managed !== null && (
           <>
+            <View style={styles.actions}>
+              {button('New character', () => goCreate('character'))}
+              {button('New post', () => goCreate('compose'))}
+              {button('Sync Instagram', syncAllInstagram, !syncable.length)}
+            </View>
             <View style={styles.statsGrid}>
               <Pressable accessibilityRole="button" accessibilityLabel={`${activeCount} active AI characters, ${pausedCount} paused`}
                 onPress={() => goTab('characters')} style={[styles.statCard, { borderColor: theme.border, backgroundColor: theme.surface }]}>
