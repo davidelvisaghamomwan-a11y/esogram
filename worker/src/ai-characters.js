@@ -117,6 +117,58 @@ function rotateCharacters(characters, start) {
   return [...characters.slice(offset), ...characters.slice(0, offset)];
 }
 
+async function storedStoryMediaIsUsable(env, key, mediaType) {
+  if (!key) return false;
+  const object = await env.FILES.get(key);
+  if (!object) return false;
+  const size = Number(object.size ?? object.bytes?.byteLength ?? 0);
+  if (size < 1024) return false;
+  const contentType = String(object.httpMetadata?.contentType ?? object.type ?? '').split(';')[0].trim().toLowerCase();
+  const expectedType = mediaType === 'VIDEO' ? 'video/mp4' : /^image\/(?:jpeg|png|webp|gif)$/;
+  if (mediaType === 'VIDEO' ? contentType !== expectedType : !expectedType.test(contentType)) return false;
+
+  let prefix;
+  if (object.bytes) {
+    prefix = object.bytes.slice(0, 32);
+  } else if (object.body?.getReader) {
+    const reader = object.body.getReader();
+    const chunks = [];
+    let length = 0;
+    try {
+      while (length < 32) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        length += value.byteLength;
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+    prefix = new Uint8Array(Math.min(length, 32));
+    let offset = 0;
+    for (const chunk of chunks) {
+      const part = chunk.subarray(0, Math.min(chunk.byteLength, prefix.length - offset));
+      prefix.set(part, offset);
+      offset += part.byteLength;
+      if (offset >= prefix.length) break;
+    }
+  } else {
+    return false;
+  }
+
+  if (mediaType === 'VIDEO') {
+    return prefix.length >= 8 && String.fromCharCode(...prefix.slice(4, 8)) === 'ftyp';
+  }
+  const starts = (...bytes) => bytes.every((byte, index) => prefix[index] === byte);
+  const isJpeg = starts(0xff, 0xd8, 0xff);
+  const isPng = starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+  const isGif = String.fromCharCode(...prefix.slice(0, 6)) === 'GIF87a'
+    || String.fromCharCode(...prefix.slice(0, 6)) === 'GIF89a';
+  const isWebp = String.fromCharCode(...prefix.slice(0, 4)) === 'RIFF'
+    && String.fromCharCode(...prefix.slice(8, 12)) === 'WEBP';
+  return isJpeg || isPng || isGif || isWebp;
+}
+
 function storedKeys(post) {
   try {
     const keys = JSON.parse(post.media_keys || '[]');
@@ -1715,6 +1767,21 @@ export async function refreshAiCharacterStories(env, timestamp = new Date().toIS
           pick = candidates[(lastIndex + 1) % candidates.length];
         }
       }
+      // Validate the actual R2 object, not just its database key. A stale,
+      // empty or malformed object must never be published as a black Story.
+      const orderedCandidates = [pick, ...candidates.filter((post) => post.id !== pick.id)];
+      let usablePick = null;
+      for (const candidate of orderedCandidates) {
+        if (await storedStoryMediaIsUsable(env, candidate.key, candidate.media_type === 'video' ? 'VIDEO' : 'IMAGE')) {
+          usablePick = candidate;
+          break;
+        }
+      }
+      if (!usablePick) {
+        summary.skipped += 1;
+        continue;
+      }
+      pick = usablePick;
       // Stories join the normal users table; make sure the character has a row.
       await socialTryRun(env, `INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
         SELECT id, handle, name, bio, avatar_key, 1, 'user', created_at FROM ai_characters WHERE id=? AND active=1`, character.id);
