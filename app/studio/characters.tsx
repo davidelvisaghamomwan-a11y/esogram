@@ -1444,19 +1444,25 @@ export default function AiCharactersScreen() {
               <Text style={{ color: theme.textMuted }}>AI-fetched posts schedule themselves automatically. One post publishes per day per AI character, picture or reel. Admin approval is not needed.</Text>
             </View>
             {scheduleError ? <Text accessibilityRole="alert" style={{ color: theme.textMuted }}>{scheduleError}</Text> : null}
-            {!scheduledFolders.length && !scheduleError ? <Text style={{ color: theme.textMuted }}>No scheduled posts.</Text> : null}
-            {scheduledFolders.map((folder) => <View key={folder.letter} style={box}>
+            {!scheduledFolders.length && !scheduleError ? (
+              <View style={[box, { borderRadius: 20, padding: 22, alignItems: 'center' }]}>
+                <Ionicons name="calendar-clear-outline" size={36} color={theme.textMuted} />
+                <Text style={[styles.heading, { color: theme.text, textAlign: 'center' }]}>Nothing scheduled yet</Text>
+                <Text style={{ color: theme.textMuted, textAlign: 'center' }}>New scheduled posts will appear here, grouped by character.</Text>
+              </View>
+            ) : null}
+            {scheduledFolders.map((folder) => <View key={folder.letter} style={[box, { borderRadius: 20, padding: 14 }]}>
               <View style={styles.row}>
                 <Text style={[styles.heading, { color: theme.ai }]}>{folder.letter}</Text>
                 <Text style={{ color: theme.textMuted }}>{folder.character_count} {folder.character_count === 1 ? 'character' : 'characters'} · {folder.post_count} queued</Text>
               </View>
-              {folder.characters.map((character) => <View key={character.id} style={[box, styles.profileCard]}>
+              {folder.characters.map((character) => <View key={character.id} style={[box, styles.profileCard, { borderRadius: 16, backgroundColor: theme.background }]}>
                 <Text style={[styles.heading, { color: theme.text }]}>{character.name}</Text>
                 <Text style={{ color: theme.textMuted }}>@{character.handle} · {character.post_count} queued · {character.active ? 'Active' : 'Paused'}</Text>
                 {character.posts.map((post) => {
                   const exactDate = post.scheduled_date ?? post.scheduled_at.slice(0, 10);
                   const editing = scheduleEditId === post.id;
-                  return <View key={post.id} style={[box, { backgroundColor: theme.background }]}>
+                  return <View key={post.id} style={[box, { borderRadius: 14, backgroundColor: theme.surface }]}>
                     <Text style={{ color: theme.text, fontWeight: '700' }}>{`Publishes ${exactDate} · ${post.scheduled_at.slice(11, 16)} UTC`}</Text>
                     <Text style={{ color: theme.textMuted }}>{post.media_type === 'video' ? 'Reel / video' : 'Photo'} · {post.media_count} {post.media_count === 1 ? 'file' : 'files'}{post.character_active ? '' : ' · Character paused'}</Text>
                     {editing ? <>
