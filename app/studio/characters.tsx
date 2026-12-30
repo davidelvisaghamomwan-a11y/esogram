@@ -36,7 +36,7 @@ type InstagramImportBatchItem = {
 
 type CenterTab = 'home' | 'characters' | 'posts' | 'create';
 type PostsSection = 'posts' | 'schedule' | 'highlights';
-type CreateSection = 'character' | 'compose';
+type CreateSection = 'character' | 'compose' | 'import-progress' | 'import-success';
 const STAFF_TABS: { key: CenterTab; label: string }[] = [
   { key: 'home', label: 'Home' },
   { key: 'characters', label: 'Characters' },
@@ -330,6 +330,8 @@ export default function AiCharactersScreen() {
       ? resumable.map((item) => ({ ...item }))
       : (parsed ?? []).map((item) => ({ input: item.input, username: item.username, status: 'pending' as const }));
     if (!batch.length) throw new Error('Enter at least one Instagram profile link.');
+    setCreateSection('import-progress');
+    goTab('create');
     const multi = batch.length > 1;
     const interrupted = (problem: unknown) => {
       if (problem instanceof ApiError && problem.status < 500) return problem;
@@ -489,7 +491,8 @@ export default function AiCharactersScreen() {
       const failureText = failures.length ? ` Failed: ${failures.join(' | ')}` : '';
       setNotice(`${successText}${failureText}`);
     }
-    goPosts('posts');
+    setCreateSection('import-success');
+    goTab('create');
   }
 
   function resetComposer() {
@@ -831,7 +834,7 @@ export default function AiCharactersScreen() {
 
 
         {managed !== null && effectiveTab === 'posts' ? sectionChips(POSTS_SECTIONS, postsSection, goPosts) : null}
-        {managed !== null && effectiveTab === 'create' ? sectionChips(CREATE_SECTIONS, createSection, (key) => goCreate(key)) : null}
+        {managed !== null && effectiveTab === 'create' && (createSection === 'character' || createSection === 'compose') ? sectionChips(CREATE_SECTIONS, createSection, (key) => goCreate(key)) : null}
 
   </>;
 
@@ -1162,6 +1165,88 @@ export default function AiCharactersScreen() {
 
         {effectiveTab === 'create' && managed !== null && (
           <>
+            {createSection === 'import-progress' && (
+              <View style={[box, { borderRadius: 24, padding: 22, minHeight: 470, justifyContent: 'center', alignItems: 'center', gap: 18 }]}>
+                <Text style={[styles.title, { color: theme.text, textAlign: 'center' }]}>Import Progress</Text>
+                <View style={{ width: 154, height: 154, borderRadius: 77, borderWidth: 9, borderColor: theme.ai, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.aiSurface }}>
+                  {busy ? <ActivityIndicator size="large" color={theme.ai} /> : <Ionicons name="cloud-download-outline" size={54} color={theme.ai} />}
+                </View>
+                <View style={{ alignItems: 'center', gap: 5 }}>
+                  <Text style={[styles.heading, { color: theme.text, textAlign: 'center' }]}>
+                    {importJob?.status === 'running' ? 'Importing Instagram media…' : 'Import paused'}
+                  </Text>
+                  <Text style={{ color: theme.textMuted, textAlign: 'center' }}>
+                    {importJob ? `@${importJob.username} · Page ${importJob.page}` : 'Preparing public profile import'}
+                  </Text>
+                </View>
+                {importJob ? (
+                  <View style={{ width: '100%', gap: 10 }}>
+                    <View style={[box, { backgroundColor: theme.background }]}>
+                      <Text style={{ color: theme.text, fontWeight: '700' }}>Media imported</Text>
+                      <Text style={{ color: theme.textMuted }}>{`${importJob.imported} imported of ${importJob.seen} reviewed`}</Text>
+                      <Text style={{ color: theme.textMuted }}>{`${importJob.photos} photos · ${importJob.carousels} carousels · ${importJob.videos} videos · ${importJob.reels} Reels`}</Text>
+                      <Text style={{ color: theme.textMuted }}>{`Profile picture: ${importJob.avatarImported ? 'saved' : 'not available'} · ${importJob.skipped} unavailable · ${importJob.failed} failed`}</Text>
+                    </View>
+                  </View>
+                ) : null}
+                {importBatch && importBatch.length > 1 ? (
+                  <View style={{ width: '100%', gap: 6 }}>
+                    <Text style={{ color: theme.text, fontWeight: '700' }}>{`Profiles · ${importBatch.filter((item) => item.status === 'completed').length} of ${importBatch.length} complete`}</Text>
+                    {importBatch.map((item, index) => (
+                      <Text key={`${item.username}-progress-${index}`} style={{ color: item.status === 'failed' ? theme.danger : theme.textMuted }}>
+                        {`${index + 1}. @${item.username} · ${item.status}${item.job ? ` · ${item.job.imported} imported` : ''}`}
+                      </Text>
+                    ))}
+                  </View>
+                ) : null}
+                {importJob?.unavailable?.length ? (
+                  <Text style={{ color: theme.textMuted, textAlign: 'center' }}>
+                    {`${importJob.unavailable.length} unavailable items: ${importJob.unavailable.slice(0, 4).map((item) => item.reason.replace(/_/g, ' ')).join(', ')}`}
+                  </Text>
+                ) : null}
+                {importJob?.resolverError ? <Text style={{ color: theme.danger, textAlign: 'center' }}>{importJob.resolverError}</Text> : null}
+                {!busy ? button('Continue import', () => void perform(importInstagramProfile), !(importJob?.status === 'running' || importBatch?.some((item) => item.status === 'running' || item.status === 'pending'))) : null}
+                {button('Cancel / Back', () => goCreate('character'))}
+              </View>
+            )}
+            {createSection === 'import-success' && (
+              <View style={[box, { borderRadius: 24, padding: 22, minHeight: 500, justifyContent: 'center', alignItems: 'center', gap: 16 }]}>
+                <View style={{ width: 112, height: 112, borderRadius: 56, borderWidth: 7, borderColor: '#22C979', alignItems: 'center', justifyContent: 'center', backgroundColor: '#22C97922' }}>
+                  <Ionicons name="checkmark" size={64} color="#22C979" />
+                </View>
+                <Text style={[styles.title, { color: theme.text, textAlign: 'center' }]}>Import Successful!</Text>
+                <Text style={{ color: theme.textMuted, textAlign: 'center', lineHeight: 22 }}>
+                  {importBatch && importBatch.length > 1
+                    ? `${importBatch.filter((item) => item.status === 'completed').length} of ${importBatch.length} profiles were imported. Their available content has been added to Esogram.`
+                    : `Public content from @${importJob?.username ?? instagramProfile?.username ?? 'Instagram'} has been added to Esogram.`}
+                </Text>
+                <View style={[box, { width: '100%', backgroundColor: theme.background }]}>
+                  <View style={styles.row}>
+                    {instagramProfile?.avatar ? <Image source={{ uri: instagramProfile.avatar }} accessibilityLabel="Imported Instagram profile" style={styles.avatar} /> : <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: theme.aiSurface }]}><Ionicons name="logo-instagram" size={24} color={theme.ai} /></View>}
+                    <View style={styles.grow}>
+                      <Text style={{ color: theme.text, fontWeight: '700' }}>{instagramProfile?.fullName || instagramProfile?.username || importJob?.username || 'Imported profile'}</Text>
+                      <Text style={{ color: theme.textMuted }}>{`@${instagramProfile?.username || importJob?.username || 'Instagram'}`}</Text>
+                    </View>
+                  </View>
+                  {importJob ? (
+                    <>
+                      <Text style={{ color: theme.textMuted }}>{`${importJob.photos} photos · ${importJob.carousels} carousels`}</Text>
+                      <Text style={{ color: theme.textMuted }}>{`${importJob.videos} videos · ${importJob.reels} Reels`}</Text>
+                      <Text style={{ color: theme.textMuted }}>{`${importJob.skipped} unavailable · ${importJob.failed} failed`}</Text>
+                    </>
+                  ) : null}
+                </View>
+                {importResolver && !importResolver.apify && !importResolver.galleryDl && !importResolver.instaloader ? (
+                  <Text style={{ color: theme.textMuted, textAlign: 'center' }}>Some video files and full carousel slides may not be available with the configured import provider.</Text>
+                ) : null}
+                <Pressable accessibilityRole="button" onPress={() => goPosts('posts')} style={[styles.button, { width: '100%', backgroundColor: theme.ai, borderColor: theme.ai }]}>
+                  <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>View Posts</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" onPress={() => goCreate('character')} style={[styles.button, { width: '100%', borderColor: theme.ai }]}>
+                  <Text style={{ color: theme.text, fontWeight: '700' }}>Done</Text>
+                </Pressable>
+              </View>
+            )}
             {createSection === 'character' && (
               <>
                 <View style={{ gap: 6, paddingHorizontal: 2, paddingBottom: 4 }}>
