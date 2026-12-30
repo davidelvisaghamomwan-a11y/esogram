@@ -932,41 +932,50 @@ export default function AiCharactersScreen() {
 
         {effectiveTab === 'home' && managed !== null && (
           <>
-            <View style={styles.actions}>
-              {button('New character', () => goCreate('character'))}
-              {button('New post', () => goCreate('compose'))}
-              {button('Sync Instagram', syncAllInstagram, !syncable.length)}
+            <View style={styles.dashboardHero}>
+              <View style={styles.dashboardHeroTop}>
+                <View style={styles.dashboardEyebrow}><Ionicons name="sparkles" size={13} color="#FDE68A" /><Text style={styles.dashboardEyebrowText}>ESOGRAM · AI STUDIO</Text></View>
+                <View style={styles.dashboardLive}><View style={styles.dashboardLiveDot} /><Text style={styles.dashboardLiveText}>CONTROL CENTER</Text></View>
+              </View>
+              <Text style={styles.dashboardHeroTitle}>Your creative world,</Text>
+              <Text style={styles.dashboardHeroTitleAccent}>all in one place.</Text>
+              <Text style={styles.dashboardHeroCopy}>Manage characters, organise content and keep your publishing on track.</Text>
+              <Pressable accessibilityRole="button" onPress={() => goCreate('character')} style={styles.dashboardPrimaryAction}>
+                <Ionicons name="add" size={19} color="#25133F" /><Text style={styles.dashboardPrimaryActionText}>Create a character</Text><Ionicons name="arrow-forward" size={16} color="#25133F" />
+              </Pressable>
+              <View pointerEvents="none" style={styles.dashboardOrbOne} /><View pointerEvents="none" style={styles.dashboardOrbTwo} />
             </View>
+            <View style={styles.dashboardQuickActions}>
+              <Pressable accessibilityRole="button" onPress={() => goCreate('compose')} style={[styles.dashboardQuickCard, { backgroundColor: '#29204B' }]}>
+                <View style={[styles.dashboardQuickIcon, { backgroundColor: '#A78BFA' }]}><Ionicons name="create-outline" size={19} color="#21143D" /></View>
+                <Text style={styles.dashboardQuickTitle}>New post</Text><Text style={styles.dashboardQuickCopy}>Create content</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" disabled={!syncable.length} onPress={syncAllInstagram} style={[styles.dashboardQuickCard, { backgroundColor: '#123D46', opacity: syncable.length ? 1 : 0.55 }]}>
+                <View style={[styles.dashboardQuickIcon, { backgroundColor: '#67E8D2' }]}><Ionicons name="sync-outline" size={19} color="#10343B" /></View>
+                <Text style={styles.dashboardQuickTitle}>Sync Instagram</Text><Text style={styles.dashboardQuickCopy}>{syncable.length ? `${syncable.length} connected` : 'No linked accounts'}</Text>
+              </Pressable>
+            </View>
+            <View style={styles.dashboardSectionHead}><Text style={styles.dashboardSectionTitle}>Studio overview</Text><Text style={styles.dashboardSectionCaption}>LIVE COUNTS</Text></View>
             <View style={styles.statsGrid}>
-              <Pressable accessibilityRole="button" accessibilityLabel={`${activeCount} active AI characters, ${pausedCount} paused`}
-                onPress={() => goTab('characters')} style={[styles.statCard, { borderColor: theme.border, backgroundColor: theme.surface }]}>
-                <Text style={[styles.statValue, { color: theme.ai }]}>{activeCount}</Text>
-                <Text style={[styles.statLabel, { color: theme.text }]}>Active AI</Text>
-                <Text style={[styles.statSub, { color: theme.textMuted }]}>{managed.length} total · {pausedCount} paused</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={`${activeCount} active AI characters, ${pausedCount} paused`} onPress={() => goTab('characters')} style={[styles.statCard, styles.dashboardStatCard, { backgroundColor: '#30204F', borderColor: '#5B3D83' }]}>
+                <View style={[styles.dashboardStatIcon, { backgroundColor: '#C4B5FD' }]}><Ionicons name="people" size={17} color="#30204F" /></View>
+                <Text style={[styles.statValue, { color: '#E9D5FF' }]}>{activeCount}</Text><Text style={[styles.statLabel, { color: '#FFFFFF' }]}>Active AI</Text><Text style={[styles.statSub, { color: '#D6C8E8' }]}>{managed.length} total · {pausedCount} paused</Text>
               </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={`${totalPosts} total posts`}
-                onPress={() => goPosts('posts')} style={[styles.statCard, { borderColor: theme.border, backgroundColor: theme.surface }]}>
-                <Text style={[styles.statValue, { color: theme.text }]}>{totalPosts}</Text>
-                <Text style={[styles.statLabel, { color: theme.text }]}>Total posts</Text>
-                <Text style={[styles.statSub, { color: theme.textMuted }]}>On Esogram</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={`${totalPosts} total posts`} onPress={() => goPosts('posts')} style={[styles.statCard, styles.dashboardStatCard, { backgroundColor: '#153D4C', borderColor: '#286477' }]}>
+                <View style={[styles.dashboardStatIcon, { backgroundColor: '#7DD3FC' }]}><Ionicons name="images" size={17} color="#153D4C" /></View>
+                <Text style={[styles.statValue, { color: '#BAE6FD' }]}>{totalPosts}</Text><Text style={[styles.statLabel, { color: '#FFFFFF' }]}>Total posts</Text><Text style={[styles.statSub, { color: '#C3DFE8' }]}>Published on Esogram</Text>
               </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={`${scheduled.length} scheduled posts`}
-                onPress={() => goPosts('schedule')} style={[styles.statCard, { borderColor: theme.border, backgroundColor: theme.surface }]}>
-                <Text style={[styles.statValue, { color: theme.text }]}>{scheduled.length}</Text>
-                <Text style={[styles.statLabel, { color: theme.text }]}>Scheduled</Text>
-                <Text style={[styles.statSub, { color: theme.textMuted }]}>In the publish queue</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={`${scheduled.length} scheduled posts`} onPress={() => goPosts('schedule')} style={[styles.statCard, styles.dashboardStatCard, { backgroundColor: '#49351D', borderColor: '#80602F' }]}>
+                <View style={[styles.dashboardStatIcon, { backgroundColor: '#FCD34D' }]}><Ionicons name="calendar" size={17} color="#49351D" /></View>
+                <Text style={[styles.statValue, { color: '#FDE68A' }]}>{scheduled.length}</Text><Text style={[styles.statLabel, { color: '#FFFFFF' }]}>Scheduled</Text><Text style={[styles.statSub, { color: '#F2DFC0' }]}>In the publish queue</Text>
               </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={importErrors.length ? `${importErrors.length} characters need Instagram sync attention` : `${linkedCount} characters linked to Instagram`}
-                onPress={() => goTab('characters')} style={[styles.statCard, { borderColor: importErrors.length ? theme.danger : theme.border, backgroundColor: theme.surface }]}>
-                <Text style={[styles.statValue, { color: importErrors.length ? theme.danger : theme.text }]}>{importErrors.length ? importErrors.length : linkedCount}</Text>
-                <Text style={[styles.statLabel, { color: theme.text }]}>{importErrors.length ? 'Import issues' : 'Instagram linked'}</Text>
-                <Text style={[styles.statSub, { color: importErrors.length ? theme.danger : theme.textMuted }]}>
-                  {importErrors.length ? 'Check credits or cookies' : `${managed.length} characters`}
-                </Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={importErrors.length ? `${importErrors.length} characters need Instagram sync attention` : `${linkedCount} characters linked to Instagram`} onPress={() => goTab('characters')} style={[styles.statCard, styles.dashboardStatCard, { borderColor: importErrors.length ? '#B45353' : '#27644D', backgroundColor: importErrors.length ? '#4A252D' : '#173E32' }]}>
+                <View style={[styles.dashboardStatIcon, { backgroundColor: importErrors.length ? '#FDA4AF' : '#86EFAC' }]}><Ionicons name={importErrors.length ? 'alert-circle' : 'link'} size={17} color="#173E32" /></View>
+                <Text style={[styles.statValue, { color: importErrors.length ? '#FECDD3' : '#BBF7D0' }]}>{importErrors.length ? importErrors.length : linkedCount}</Text><Text style={[styles.statLabel, { color: '#FFFFFF' }]}>{importErrors.length ? 'Import issues' : 'Instagram linked'}</Text><Text style={[styles.statSub, { color: '#C8E7D7' }]}>{importErrors.length ? 'Check credits or cookies' : `${managed.length} characters`}</Text>
               </Pressable>
             </View>
 
-            {bulkCharacters.length ? (
+                        {bulkCharacters.length ? (
               <BulkScheduleCard characters={bulkCharacters} onQueued={refresh} />
             ) : null}
 
@@ -1994,6 +2003,30 @@ function CharacterPhotos({ post, color, border }: { post: AiCharacterEntry; colo
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  dashboardHero: { position: 'relative', overflow: 'hidden', borderRadius: 26, padding: 22, gap: 7, backgroundColor: '#21143D', minHeight: 248 },
+  dashboardHeroTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 },
+  dashboardEyebrow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  dashboardEyebrowText: { color: '#E9D5FF', fontSize: 10, fontWeight: '900', letterSpacing: 1.5 },
+  dashboardLive: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 6, backgroundColor: '#38245A' },
+  dashboardLiveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#6EE7B7' },
+  dashboardLiveText: { color: '#D9C8F3', fontSize: 9, fontWeight: '800', letterSpacing: 0.8 },
+  dashboardHeroTitle: { color: '#FFFFFF', fontSize: 25, lineHeight: 30, fontWeight: '900' },
+  dashboardHeroTitleAccent: { color: '#D8B4FE', fontSize: 25, lineHeight: 30, fontWeight: '900' },
+  dashboardHeroCopy: { color: '#D6C8E8', fontSize: 13, lineHeight: 19, maxWidth: 270, marginTop: 2 },
+  dashboardPrimaryAction: { alignSelf: 'flex-start', minHeight: 46, marginTop: 10, paddingHorizontal: 14, borderRadius: 14, backgroundColor: '#F0ABFC', flexDirection: 'row', alignItems: 'center', gap: 8 },
+  dashboardPrimaryActionText: { color: '#25133F', fontWeight: '900', fontSize: 13 },
+  dashboardOrbOne: { position: 'absolute', width: 180, height: 180, borderRadius: 90, right: -65, top: 45, backgroundColor: '#7139A6', opacity: 0.28 },
+  dashboardOrbTwo: { position: 'absolute', width: 95, height: 95, borderRadius: 48, right: 45, bottom: -55, backgroundColor: '#D946EF', opacity: 0.2 },
+  dashboardQuickActions: { flexDirection: 'row', gap: 10 },
+  dashboardQuickCard: { flex: 1, minWidth: 0, borderRadius: 18, padding: 14, minHeight: 112, justifyContent: 'space-between', gap: 7 },
+  dashboardQuickIcon: { width: 34, height: 34, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
+  dashboardQuickTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+  dashboardQuickCopy: { color: '#D8D2E5', fontSize: 11, fontWeight: '600' },
+  dashboardSectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 },
+  dashboardSectionTitle: { color: '#FFFFFF', fontSize: 17, fontWeight: '900' },
+  dashboardSectionCaption: { color: '#A78BFA', fontSize: 9, fontWeight: '900', letterSpacing: 1.2 },
+  dashboardStatCard: { minHeight: 148, justifyContent: 'flex-start', borderRadius: 20, borderWidth: 1, padding: 14 },
+  dashboardStatIcon: { width: 30, height: 30, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
   content: { width: '100%', alignSelf: 'center', gap: 12 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, flexWrap: 'wrap' },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
