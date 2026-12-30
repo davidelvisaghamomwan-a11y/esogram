@@ -193,6 +193,10 @@ export const aiCharacters = {
     apiRequest<{ files: GoogleDriveFile[]; nextPageToken: string | null }>(
       `${adminPath}/google-drive/files?${new URLSearchParams({ ...(parentId ? { parentId } : {}) })}`
     ),
+  googleDriveAttach: (fileId: string, characterId: string) =>
+    write<{ attached: boolean; alreadyAttached: boolean; id: string; characterId?: string; fileName?: string; size?: number }>(
+      `${adminPath}/google-drive/attach`, 'POST', { fileId, characterId }, 180000
+    ),
   googleDriveDisconnect: () =>
     write<{ disconnected: boolean }>(`${adminPath}/google-drive/connection`, 'DELETE'),
   startInstagramImport: (profileUrl: string, ownershipConfirmed: boolean, resumeExisting = false) =>
