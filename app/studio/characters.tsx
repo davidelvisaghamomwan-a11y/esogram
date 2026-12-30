@@ -374,7 +374,7 @@ export default function AiCharactersScreen() {
       } else {
         setInstagramProfile(null);
         try {
-          const started = await aiCharacters.startInstagramImport(item.input, true, true);
+          const started = await aiCharacters.startInstagramImport(item.input, true);
           job = started.job;
           profile = started.profile ?? job.profile ?? { username: item.username };
           characterId = started.character.id;
@@ -1083,7 +1083,7 @@ export default function AiCharactersScreen() {
                                     message: 'Confirm that you own this profile or have permission to connect its public content. Esogram will fetch new public posts and schedule them automatically, one post per day.',
                                     confirmLabel: 'Connect',
                                   })) return;
-                                  const result = await aiCharacters.connectInstagram(character.id, (connectUrls[character.id] ?? '').trim(), true);
+                                  const result = await aiCharacters.connectInstagram(character.id, (connectUrls[character.id] ?? '').trim());
                                   setConnectUrls((current) => { const next = { ...current }; delete next[character.id]; return next; });
                                   await load(filter);
                                   setNotice(`${character.name} is connected to @${result.profile?.username ?? character.instagram_username}. New public posts will schedule automatically, one post per day.`);

@@ -1300,11 +1300,11 @@ const Home = () => {
           onPress={() => router.push('/notifications')}
           style={[
             styles.notificationBar,
-            { backgroundColor: theme.surface, borderBottomColor: theme.border },
+            { backgroundColor: theme.background, borderBottomColor: theme.border },
           ]}
           accessibilityRole="button"
           accessibilityLabel={`${unreadNotifications} new notifications. Open activity.`}>
-          <Ionicons name="heart" size={16} color={theme.accent} />
+          <Ionicons name="heart" size={16} color={theme.text} />
           <Text style={[styles.notificationBarText, { color: theme.text }]} numberOfLines={1}>
             {unreadNotifications} new notification{unreadNotifications === 1 ? '' : 's'}
           </Text>

@@ -70,7 +70,7 @@ export function WebGLFilterPreview({
       ) : (
         <canvas
           ref={canvasRef}
-          style={[styles.canvas, { width, height }]}
+          style={{ display: 'block', width, height }}
         />
       )}
     </View>
@@ -80,9 +80,6 @@ export function WebGLFilterPreview({
 const styles = StyleSheet.create({
   container: {
     overflow: 'hidden',
-  },
-  canvas: {
-    display: 'block',
   },
   loading: {
     justifyContent: 'center',

@@ -165,7 +165,7 @@ export function FaceFilterPreview({ uri, onFilterChange }: FaceFilterPreviewProp
         
         {/* Face detection overlay */}
         {faces.map((face, index) => (
-          <View
+          <Pressable
             key={index}
             style={[
               styles.faceOverlay,

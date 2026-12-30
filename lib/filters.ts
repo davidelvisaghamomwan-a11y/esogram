@@ -20,7 +20,15 @@ export type FilterCategory =
   | 'BLACK_WHITE'
   | 'SPARK'
   | 'WIDE_COLOR'
-  | 'CUSTOM';
+  | 'CUSTOM'
+  | 'Develop'
+  | 'Mono'
+  | 'Retro'
+  | 'Glow'
+  | 'Effects'
+  | 'Cinema'
+  | 'LUT'
+  | 'Tune';
 
 export type FilterParams = {
   /** 1 is unchanged; 1.1 is 10% brighter. */
@@ -74,6 +82,7 @@ export type FilterMode = 'story' | 'post' | 'reel';
 
 /** Default strength when none is supplied (90%). Can be overridden per-filter. */
 export const DEFAULT_FILTER_STRENGTH = 0.9;
+export const FILTER_STRENGTH = DEFAULT_FILTER_STRENGTH;
 
 /** Load a saved intensity value; return default if none stored. */
 export function normalizeFilterIntensity(_value?: number | null): number {
@@ -137,6 +146,7 @@ export function scaleParams(params: FilterParams, intensity?: number): FilterPar
     fade: params.fade * k,
     sepia: params.sepia * k,
     grayscale: params.grayscale * k,
+    tintColor: params.tintColor,
     tintIntensity: params.tintIntensity * k,
     skinSmoothness: params.skinSmoothness * k,
     whitening: params.whitening * k,

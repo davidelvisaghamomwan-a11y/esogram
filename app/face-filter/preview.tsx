@@ -2,7 +2,8 @@
  * Face filter test screen - demonstrates native face detection + filters.
  */
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, SafeAreaView, Pressable } from 'react-native';
+import { View, Text, StyleSheet, Pressable } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import { FaceFilterPreview } from '@/components/face/FaceFilterPreview';
