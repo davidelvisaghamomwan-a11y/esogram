@@ -3299,7 +3299,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     })],
     ['POST', /^\/api\/admin\/ai-characters\/google-drive\/connect$/, async (request, env) => {
       const admin = await requireAdmin(request, env);
-      if (!env.GOOGLE_DRIVE_CLIENT_ID || !env.GOOGLE_DRIVE_CLIENT_SECRET || !env.GOOGLE_DRIVE_TOKEN_ENCRYPTION_KEY) {
+      if (!env.GOOGLE_DRIVE_CLIENT_ID || !env.GOOGLE_DRIVE_CLIENT_SECRET || String(env.GOOGLE_DRIVE_TOKEN_ENCRYPTION_KEY || '').length < 32) {
         throw new HttpError(503, 'google_drive_not_configured', 'Google Drive connection is not configured on the server yet.');
       }
       const stateBytes = crypto.getRandomValues(new Uint8Array(32));
@@ -3336,12 +3336,10 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       if (oauthError) return html('Google Drive connection cancelled', 'You can return to Esogram and try again.');
       if (!code || !state) return html('Could not connect Google Drive', 'The authorization response was incomplete.');
       const stateHash = await sha256Hex(state);
-      const pending = await one(env, 'SELECT user_id, expires_at FROM ai_character_google_drive_oauth_states WHERE state_hash = ?', stateHash);
-      if (!pending || Date.parse(pending.expires_at) <= Date.now()) {
-        if (pending) await run(env, 'DELETE FROM ai_character_google_drive_oauth_states WHERE state_hash = ?', stateHash);
+      const pending = await one(env, 'DELETE FROM ai_character_google_drive_oauth_states WHERE state_hash = ? AND expires_at > ? RETURNING user_id, expires_at', stateHash, now());
+      if (!pending) {
         return html('Connection expired', 'Return to Esogram and start the Google Drive connection again.');
       }
-      await run(env, 'DELETE FROM ai_character_google_drive_oauth_states WHERE state_hash = ?', stateHash);
       if (!env.GOOGLE_DRIVE_CLIENT_ID || !env.GOOGLE_DRIVE_CLIENT_SECRET || !env.GOOGLE_DRIVE_TOKEN_ENCRYPTION_KEY) {
         return html('Server configuration missing', 'Google Drive connection is not configured. Contact the Esogram administrator.');
       }
