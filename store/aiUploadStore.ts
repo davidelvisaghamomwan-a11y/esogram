@@ -83,7 +83,7 @@ export const useAiUploadStore = create<AiUploadState>((set) => ({
 function pendingJobs(): AiUploadJob[] {
   return useAiUploadStore
     .getState()
-    .jobs.filter((job) => job.status !== 'done');
+    .jobs.filter((job) => job.status !== 'done' && job.characterId !== 'me');
 }
 
 /** Saves the jobs that still need work; finished rows leave the disk copy. */
@@ -107,6 +107,8 @@ export async function hydrateAiUploadJobs(): Promise<AiUploadJob[]> {
     const restored: AiUploadJob[] = [];
     for (const item of saved) {
       if (!item || typeof item.id !== 'string' || known.has(item.id)) continue;
+      // Regular posts are not AI uploads; never restore them into the AI queue.
+      if (item.characterId === 'me') continue;
       const interrupted = item.status === 'preparing' || item.status === 'uploading' || item.status === 'publishing';
       restored.push({
         ...item,

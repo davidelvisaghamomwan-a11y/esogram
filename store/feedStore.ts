@@ -96,6 +96,8 @@ export type FeedState = {
   removePost: (postId: string) => void;
   /** Show a post the user just made at the top of the feed at once. */
   prependPost: (post: FeedPost) => void;
+  /** Id and time of the last post added with `prependPost`, kept at the top. */
+  lastPrepend: { id: string; at: number } | null;
   showToast: (text: string, savedPostId?: string) => void;
   clearToast: () => void;
 };
@@ -214,6 +216,7 @@ function mergeRemote(posts: FeedPost[], hiddenIds: string[]): FeedPost[] {
 
 export const useFeedStore = create<FeedState>()((set, get) => ({
   posts: [],
+  lastPrepend: null,
   hiddenIds: [],
   pendingDeleteIds: [],
   likedIds: {},
@@ -294,6 +297,7 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
   prependPost: (post) =>
     set((state) => ({
       posts: [post, ...state.posts.filter((item) => item.id !== post.id)],
+      lastPrepend: { id: post.id, at: Date.now() },
     })),
 
   refresh: async () => {

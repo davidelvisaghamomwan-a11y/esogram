@@ -115,6 +115,10 @@ const Home = () => {
   const hiddenPostIds = useFeedStore((state) => state.hiddenIds);
   const pendingDeleteIds = useFeedStore((state) => state.pendingDeleteIds);
   const captionEdits = useFeedStore((state) => state.captions);
+  const newestStorePost = useFeedStore((state) => {
+    const first = state.posts[0];
+    return first && state.lastPrepend?.id === first.id ? first : null;
+  });
   const staffAccess = useStaffStore((state) => state.hasAccess);
   const checkStaff = useStaffStore((state) => state.check);
   useEffect(() => {
@@ -128,6 +132,14 @@ const Home = () => {
   const canShowAds = staffAccess === true || (!isPremium && !adsRemoved);
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
+  // A post published in the background lands in the feed store while Home is
+  // already open. Show it at the top without a full refresh.
+  useEffect(() => {
+    const newest = newestStorePost;
+    if (!newest || newest.author?.username !== me) return;
+    if (hiddenPostIds.includes(newest.id) || pendingDeleteIds.includes(newest.id)) return;
+    setPosts((current) => (current.some((post) => post.id === newest.id) ? current : [newest, ...current]));
+  }, [newestStorePost, me, hiddenPostIds, pendingDeleteIds]);
   const suggestionOwnerId = users[me]?.id;
   useEffect(() => {
     let active = true;
@@ -539,6 +551,15 @@ const Home = () => {
       const safeStories = Array.isArray(storyPage?.stories) ? storyPage.stories.filter((story) => story && typeof story.id === 'string' && story.author && typeof story.author.username === 'string') : [];
       const filtered = safePosts.filter((post) => !hiddenPostIds.includes(post.id));
       let nextPosts = filtered;
+      // A background upload may finish while this page is loading. Keep that
+      // just-published post at the top instead of overwriting it.
+      const lastPrepend = useFeedStore.getState().lastPrepend;
+      const justPosted = lastPrepend
+        ? useFeedStore.getState().posts.find((post) => post.id === lastPrepend.id)
+        : null;
+      if (justPosted && justPosted.author?.username === me && !hiddenPostIds.includes(justPosted.id) && !pendingDeleteIds.includes(justPosted.id) && !nextPosts.some((post) => post.id === justPosted.id)) {
+        nextPosts = [justPosted, ...nextPosts];
+      }
       const focusId = feedView === 'forYou' ? focusTargetRef.current : null;
       let appliedFocus = false;
       if (focusId) {

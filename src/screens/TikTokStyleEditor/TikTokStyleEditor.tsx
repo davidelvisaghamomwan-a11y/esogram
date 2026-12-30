@@ -44,6 +44,7 @@ import * as Sharing from 'expo-sharing';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { publishSinglePhotoPost } from '@/lib/media/publishPost';
+import { startBackgroundPhotoPost, startBackgroundVideoPost } from '@/lib/media/backgroundPost';
 import { buildEditorData, DEFAULT_CAPTION_STYLE, type CaptionItem, type CaptionStyleSettings, type DrawStroke, type MusicChoice } from './editorData';
 import { CaptionSheet } from './CaptionSheet';
 import { activeCaptionWord, applyCaptionStyle, captionDefaultY, captionExportWindows, captionFontStyle, captionWords, removeFillerWords, retimeCaptionText } from './captionModel';
@@ -4093,16 +4094,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       const metadata = { title: '', linkUrl: postDetails.linkUrl, linkedPostId: postDetails.linkedPostId,
         taggedUsers: postDetails.taggedUsers,
         highQualityUpload: postDetails.moreOptions.highQualityUpload };
-      const finishPost = async (id: string | undefined, files: string[], reel: boolean, scheduled = false, scheduledAt?: string) => {
-        if (bgJobId) {
-          useAiUploadStore.getState().markCompleted(bgJobId, id ?? '', scheduled ? (scheduledAt ?? null) : null);
-          useFeedStore.getState().showToast('Your post was shared');
-          setTimeout(() => {
-            useAiUploadStore.getState().removeJob(bgJobId);
-          }, 2500);
-        }
-        if (controller.signal.aborted || !mountedRef.current) return;
-        if (unlockClean && !id) throw new Error('Publishing must finish before you can download without a watermark.');
+      const runAfterPublish = async (id: string | undefined, files: string[], reel: boolean, scheduled = false) => {
         const warnings: string[] = [];
         if (!unlockClean && !scheduled && postDetails.moreOptions.saveToDevice) {
           try { await saveFilesToDevice(files); } catch { warnings.push('Could not save the media to this device.'); }
@@ -4119,13 +4111,25 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
             } else await Share.share({ message: url, url });
           } catch { warnings.push('Could not open the selected sharing option.'); }
         }
+        if (warnings.length) Alert.alert('Post submitted', warnings.join(' '));
+      };
+      // The local file is ready. Leave the editor now; upload and publish run
+      // in the background so the user can keep using the app.
+      const leaveAfterBackgroundHandoff = async () => {
+        setProgress(null);
+        clearCheckpoint();
+        await onPosted(undefined);
+      };
+      const finishPost = async (id: string | undefined, files: string[], reel: boolean, scheduled = false, scheduledAt?: string) => {
+        if (controller.signal.aborted || !mountedRef.current) return;
+        if (unlockClean && !id) throw new Error('Publishing must finish before you can download without a watermark.');
+        await runAfterPublish(id, files, reel, scheduled);
         setProgress(null);
         clearCheckpoint();
         if (scheduled) useFeedStore.getState().showToast(`Post scheduled for ${scheduledAt ? new Date(scheduledAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'later'}`);
         if (mountedRef.current && appActiveRef.current && !controller.signal.aborted) {
           if (unlockClean) unlockClean(files); else await onPosted(scheduled ? undefined : id);
         }
-        if (warnings.length) Alert.alert('Post submitted', warnings.join(' '));
       };
       // An original sound from an audio page is attached by id; the clip keeps
       // its own recorded audio and is not mixed with a catalogue track.
@@ -4180,7 +4184,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           frames.push(media);
         }
         if (controller.signal.aborted) return;
-        const result = await publishSinglePhotoPost({
+        const photoPayload = {
           media: frames.length === 1 ? frames[0] : frames,
           coverUri: customCoverUri,
           ...metadata,
@@ -4222,15 +4226,23 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           aiGenerated: privacy.aiGenerated,
           subscriberPreviewSeconds: privacy.subscriberPreviewSeconds,
           settings: PHOTO_SETTINGS,
-          postKind: state.createType === 'reel' ? 'reel' : 'post',
+          postKind: (state.createType === 'reel' ? 'reel' : 'post') as 'post' | 'reel',
           editorData,
           autoCutPlan: autoCutPlan ?? null,
           editorDraft: draftMetadata,
           publishKey,
-          signal: controller.signal,
-          onProgress: reportProgress,
-        });
-        await finishPost(result.scheduled ? undefined : (result.id ?? result.serverId), frames.map(({ uri }) => uri), state.createType === 'reel', result.scheduled === true, result.scheduledAt ?? postDetails.scheduledAt ?? undefined);
+        };
+        const files = frames.map(({ uri }) => uri);
+        const reel = state.createType === 'reel';
+        if (bgJobId) {
+          startBackgroundPhotoPost(bgJobId, photoPayload, async (id, publishedFiles, scheduled) => {
+            await runAfterPublish(id, publishedFiles, reel, scheduled);
+          });
+          await leaveAfterBackgroundHandoff();
+          return;
+        }
+        const result = await publishSinglePhotoPost({ ...photoPayload, signal: controller.signal, onProgress: reportProgress });
+        await finishPost(result.scheduled ? undefined : (result.id ?? result.serverId), files, reel, result.scheduled === true, result.scheduledAt ?? postDetails.scheduledAt ?? undefined);
         return;
       }
 
@@ -4238,8 +4250,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       const exported = await exportEditedVideo(state, controller, reportProgress);
       if (controller.signal.aborted) return;
       const coverUri = cover ? await captureCoverVideo(<CoverArt uri={cover.uri} text={coverText} color={coverColor} width={CAPTURE_WIDTH} height={CAPTURE_HEIGHT} crop={cover.crop} aspect={cover.aspect} />) : null;
-      let renderedUri = exported.uri;
-      const result = await publishVideoReel({
+      const videoPayload = {
         allowLongVideo: true,
         media: exported,
         cover: coverUri,
@@ -4257,7 +4268,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         musicFadeInMs: Math.round(musicFadeIn * 1000),
         musicFadeOutMs: Math.round(musicFadeOut * 1000),
         soundCues: previewSoundCues,
-        onRenderedMedia: (uri) => { renderedUri = uri; },
         audience,
         allowComments: privacy.allowComments,
         allowReuse: privacy.allowReuse,
@@ -4269,6 +4279,17 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         autoCutPlan: autoCutPlan ?? null,
         editorDraft: draftMetadata,
         publishKey,
+      };
+      if (bgJobId) {
+        startBackgroundVideoPost(bgJobId, videoPayload, exported, async (id, publishedFiles, scheduled) => {
+          await runAfterPublish(id, publishedFiles, true, scheduled);
+        });
+        await leaveAfterBackgroundHandoff();
+        return;
+      }
+      let renderedUri = exported.uri;
+      const result = await publishVideoReel({
+        ...videoPayload,
         signal: controller.signal,
         onProgress: reportProgress,
         onPublish: () => reportProgress(95, 'Publishing'),
