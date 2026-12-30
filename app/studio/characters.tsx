@@ -776,7 +776,7 @@ export default function AiCharactersScreen() {
             <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => goBack('/studio')} style={styles.back}>
               <Text style={{ color: theme.text }}>Back</Text>
             </Pressable>
-            <Text style={[styles.title, { color: theme.text }]}>AI Characters Center</Text>
+            <Text style={[styles.title, { color: theme.text }]}>AI Studio</Text>
           </View>
           <View style={[styles.card, { borderColor: theme.border, backgroundColor: theme.surface, alignItems: 'center', gap: 8, paddingVertical: 32 }]}>
             <Ionicons name="lock-closed-outline" size={32} color={theme.textMuted} />
@@ -831,26 +831,7 @@ export default function AiCharactersScreen() {
         {notice ? <Text accessibilityLiveRegion="polite" style={{ color: theme.text }}>{notice}</Text> : null}
         {!busy && !error && managed === null ? <Text style={{ color: theme.textMuted }}>Only Esogram administrators and moderators can create and manage characters.</Text> : null}
 
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.tabs}
-          accessibilityRole="tablist">
-          {tabs.map((item) => {
-            const chosen = effectiveTab === item.key;
-            return (
-              <Pressable key={item.key} accessibilityRole="tab" accessibilityState={{ selected: chosen }}
-                onPress={() => {
-                  if (item.key === 'create') goCreate(createSection);
-                  else if (item.key === 'posts') goPosts(postsSection);
-                  else goTab(item.key);
-                }}
-                style={[styles.tab, { borderColor: chosen ? theme.ai : theme.border, backgroundColor: chosen ? theme.aiSurface : theme.surface }]}>
-                <Text style={{ color: chosen ? theme.ai : theme.text, fontWeight: '700' }}>{item.label}</Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+
         {managed !== null && effectiveTab === 'posts' ? sectionChips(POSTS_SECTIONS, postsSection, goPosts) : null}
         {managed !== null && effectiveTab === 'create' ? sectionChips(CREATE_SECTIONS, createSection, (key) => goCreate(key)) : null}
 
@@ -1575,24 +1556,30 @@ export default function AiCharactersScreen() {
       {managed !== null ? (
         <View style={[styles.quickBar, { backgroundColor: theme.surface, borderTopColor: theme.border, paddingBottom: Math.max(safeBottom, 8), paddingHorizontal: gutter }]}>
           <View style={[styles.quickBarInner, { maxWidth: contentMax }]}>
-            <Pressable accessibilityRole="button" accessibilityLabel="New character" disabled={busy}
-              onPress={() => goCreate('character')}
-              style={[styles.quickButton, { backgroundColor: theme.aiSurface, borderColor: theme.border, opacity: busy ? 0.5 : 1 }]}>
-              <Ionicons name="person-add-outline" size={18} color={theme.ai} />
-              <Text style={[styles.quickLabel, { color: theme.ai }]} numberOfLines={1}>New Character</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="New post" disabled={busy}
-              onPress={() => goCreate('compose')}
-              style={[styles.quickButton, { backgroundColor: theme.background, borderColor: theme.border, opacity: busy ? 0.5 : 1 }]}>
-              <Ionicons name="create-outline" size={18} color={theme.text} />
-              <Text style={[styles.quickLabel, { color: theme.text }]} numberOfLines={1}>New Post</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="Sync all Instagram characters" disabled={busy || !syncable.length}
-              onPress={syncAllInstagram}
-              style={[styles.quickButton, { backgroundColor: theme.background, borderColor: theme.border, opacity: busy || !syncable.length ? 0.5 : 1 }]}>
-              <Ionicons name="sync-outline" size={18} color={theme.text} />
-              <Text style={[styles.quickLabel, { color: theme.text }]} numberOfLines={1}>Sync All</Text>
-            </Pressable>
+            {([
+              { key: 'home' as CenterTab, label: 'Home', icon: 'grid-outline' as const },
+              { key: 'characters' as CenterTab, label: 'Characters', icon: 'people-outline' as const },
+              { key: 'posts' as CenterTab, label: 'Content', icon: 'albums-outline' as const },
+              { key: 'create' as CenterTab, label: 'Create', icon: 'add-circle-outline' as const },
+            ]).map((item) => {
+              const chosen = effectiveTab === item.key;
+              return (
+                <Pressable key={item.key} accessibilityRole="tab" accessibilityState={{ selected: chosen }}
+                  accessibilityLabel={item.label}
+                  disabled={busy}
+                  onPress={() => {
+                    if (item.key === 'create') goCreate(createSection);
+                    else if (item.key === 'posts') goPosts(postsSection);
+                    else goTab(item.key);
+                  }}
+                  style={[styles.navItem, { opacity: busy ? 0.55 : 1 }]}
+                >
+                  <Ionicons name={item.icon} size={21} color={chosen ? theme.ai : theme.textMuted} />
+                  <Text style={[styles.quickLabel, { color: chosen ? theme.ai : theme.textMuted }]} numberOfLines={1}>{item.label}</Text>
+                  {chosen ? <View style={[styles.navIndicator, { backgroundColor: theme.ai }]} /> : null}
+                </Pressable>
+              );
+            })}
           </View>
         </View>
       ) : null}
@@ -1629,7 +1616,7 @@ const styles = StyleSheet.create({
   back: { minHeight: 48, minWidth: 48, justifyContent: 'center' },
   title: { fontSize: 22, fontWeight: '800', flexShrink: 1 },
   heading: { fontSize: 17, fontWeight: '700' },
-  card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, padding: 12, gap: 8 },
+  card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 14, gap: 10 },
   input: { borderWidth: 1, borderRadius: 8, minHeight: 48, padding: 12 },
   multiline: { minHeight: 72, textAlignVertical: 'top' },
   avatarPreview: { width: 72, height: 72, borderRadius: 36 },
@@ -1647,7 +1634,7 @@ const styles = StyleSheet.create({
   subTabs: { paddingTop: 0, paddingBottom: 2 },
   subTab: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
   statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  statCard: { flexGrow: 1, flexBasis: '47%', minWidth: 0, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, padding: 14, gap: 2, minHeight: 96, justifyContent: 'center' },
+  statCard: { flexGrow: 1, flexBasis: '47%', minWidth: 0, borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 16, gap: 3, minHeight: 104, justifyContent: 'center' },
   statValue: { fontSize: 24, fontWeight: '900' },
   statLabel: { fontSize: 14, fontWeight: '700' },
   statSub: { fontSize: 12, fontWeight: '500' },
@@ -1655,9 +1642,10 @@ const styles = StyleSheet.create({
   accordionHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   details: { gap: 10, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 10 },
   quickBar: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 8 },
-  quickBarInner: { width: '100%', alignSelf: 'center', flexDirection: 'row', gap: 8 },
-  quickButton: { flex: 1, minWidth: 0, minHeight: 48, borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 8 },
-  quickLabel: { fontSize: 12, fontWeight: '700' },
+  quickBarInner: { width: '100%', alignSelf: 'center', flexDirection: 'row', justifyContent: 'space-around', gap: 4 },
+  navItem: { flex: 1, minWidth: 0, minHeight: 56, alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 4 },
+  navIndicator: { position: 'absolute', top: 0, width: 22, height: 3, borderRadius: 2 },
+  quickLabel: { fontSize: 11, fontWeight: '700' },
   selectedPhoto: { marginRight: 8, alignItems: 'center', gap: 4 },
   photoControls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   postPhoto: { width: '100%', aspectRatio: 1 },
