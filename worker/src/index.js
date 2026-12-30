@@ -6933,6 +6933,37 @@ async function createStory(request, env) {
   return json({ id, story: mapStoryRow(request, { ...row, username: user.username, avatar_key: user.avatar_key }, user.id) }, 201);
 }
 
+async function storyMediaKeysStillUsed(env, keys, deletedStoryIds) {
+  if (!keys.length) return new Set();
+  const storyPlaceholders = deletedStoryIds.map(() => '?').join(',');
+  const rows = await all(env,
+    `SELECT value AS media_key FROM json_each(?) AS candidate WHERE
+      EXISTS (SELECT 1 FROM posts p WHERE p.deleted_at IS NULL AND candidate.value IN
+        (p.image_key, p.poster_key, p.thumb_key, p.preview_key, p.low_key, p.original_key))
+      OR EXISTS (SELECT 1 FROM post_media m JOIN posts p ON p.id = m.post_id AND p.deleted_at IS NULL
+        WHERE candidate.value IN (m.image_key, m.poster_key, m.thumb_key, m.preview_key))
+      OR EXISTS (SELECT 1 FROM ai_character_posts a WHERE
+        candidate.value IN (a.media_key, a.poster_key, a.thumb_key, a.preview_key, a.low_key)
+        OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.media_keys) THEN a.media_keys ELSE '[]' END) j WHERE j.value = candidate.value)
+        OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.thumb_keys) THEN a.thumb_keys ELSE '[]' END) j WHERE j.value = candidate.value)
+        OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.preview_keys) THEN a.preview_keys ELSE '[]' END) j WHERE j.value = candidate.value))
+      OR EXISTS (SELECT 1 FROM ai_character_scheduled_posts a WHERE
+        candidate.value IN (a.media_key, a.poster_key, a.thumb_key, a.preview_key, a.low_key)
+        OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.media_keys) THEN a.media_keys ELSE '[]' END) j WHERE j.value = candidate.value)
+        OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.thumb_keys) THEN a.thumb_keys ELSE '[]' END) j WHERE j.value = candidate.value)
+        OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.preview_keys) THEN a.preview_keys ELSE '[]' END) j WHERE j.value = candidate.value))
+      OR EXISTS (SELECT 1 FROM stories s WHERE s.id NOT IN (${storyPlaceholders})
+        AND candidate.value IN (s.media_key, s.poster_key))
+      OR EXISTS (SELECT 1 FROM story_archive a WHERE a.story_id NOT IN (${storyPlaceholders}) AND a.media_key = candidate.value)
+      OR EXISTS (SELECT 1 FROM messages m WHERE candidate.value IN (m.media_key, m.story_thumb_key))
+      OR EXISTS (SELECT 1 FROM users u WHERE u.avatar_key = candidate.value)
+      OR EXISTS (SELECT 1 FROM ai_characters c WHERE c.avatar_key = candidate.value)
+      OR EXISTS (SELECT 1 FROM ads a WHERE candidate.value IN (a.media_key, a.advertiser_avatar_key))`,
+    JSON.stringify(keys), ...deletedStoryIds, ...deletedStoryIds
+  );
+  return new Set(rows.map((row) => row.media_key));
+}
+
 /**
  * Permanently remove owned stories, their R2 files and every dependent row.
  * R2 deletion runs first: if storage fails, the database rows stay so a retry
@@ -6948,10 +6979,19 @@ async function deleteStoriesRigid(env, userId, ids, notice = null) {
   );
   if (!owned.length) return { deleted: 0, ids: [], media_deleted: true };
   const deletedIds = owned.map((row) => row.id);
-  const keys = [...new Set(owned.flatMap((row) => [row.media_key, row.poster_key]).filter(Boolean))];
+  const allKeys = [...new Set(owned.flatMap((row) => [row.media_key, row.poster_key]).filter(Boolean))];
+  // A Story fallback used to share its R2 key with an AI character post. Keep
+  // any key that a post or another live row still uses before deleting.
+  let keys = allKeys;
+  if (allKeys.length) {
+    try {
+      const stillUsed = await storyMediaKeysStillUsed(env, allKeys, deletedIds);
+      keys = allKeys.filter((key) => !stillUsed.has(key));
+    } catch { keys = []; }
+  }
   for (const key of keys) await env.FILES.delete(key);
   const idPlaceholders = deletedIds.map(() => '?').join(',');
-  const keyPlaceholders = keys.map(() => '?').join(',');
+  const keyPlaceholders = allKeys.map(() => '?').join(',');
   const statements = [];
   if (notice) {
     // A staff removal notifies the owner and is written to the audit log in
@@ -6977,8 +7017,8 @@ async function deleteStoriesRigid(env, userId, ids, notice = null) {
     env.DB.prepare(`DELETE FROM notifications WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
     env.DB.prepare(`DELETE FROM stories WHERE user_id = ? AND id IN (${idPlaceholders})`).bind(userId, ...deletedIds),
   );
-  if (keys.length) {
-    statements.push(env.DB.prepare(`UPDATE story_highlights SET cover_key = NULL WHERE user_id = ? AND cover_key IN (${keyPlaceholders})`).bind(userId, ...keys));
+  if (allKeys.length) {
+    statements.push(env.DB.prepare(`UPDATE story_highlights SET cover_key = NULL WHERE user_id = ? AND cover_key IN (${keyPlaceholders})`).bind(userId, ...allKeys));
   }
   statements.push(env.DB.prepare(`DELETE FROM story_highlights WHERE user_id = ? AND NOT EXISTS (
     SELECT 1 FROM story_highlight_items hi WHERE hi.highlight_id = story_highlights.id)`).bind(userId));

@@ -337,7 +337,9 @@ try {
   const stories = () => db.prepare("SELECT * FROM stories WHERE user_id='storychar' ORDER BY created_at").all();
   let rows = stories();
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].media_key, 'ai-character/imported/storychar/new.jpg', 'first story uses the newest post');
+  assert.match(rows[0].media_key, /^story\/storychar\/[^/]+\.jpg$/, 'first story copies the newest post media');
+  assert.equal(objects.get(rows[0].media_key)?.bytes, validJpeg);
+  assert.ok(objects.has('ai-character/imported/storychar/new.jpg'), 'post cover key stays separate from the story');
   assert.equal(rows[0].media_type, 'IMAGE');
   assert.equal(rows[0].duration, 5);
   assert.equal(rows[0].caption, null, 'photo Stories do not inherit post captions');
@@ -358,7 +360,8 @@ try {
   assert.deepEqual(await refreshAiCharacterStories(env, at(2 * 24 * 60 + 1)), { created: 2, skipped: 3, live: 0, fallback: 2 });
   rows = stories();
   assert.equal(rows.length, 2);
-  assert.equal(rows[1].media_key, 'ai-character/imported/storychar/old.jpg');
+  assert.match(rows[1].media_key, /^story\/storychar\/[^/]+\.jpg$/);
+  assert.equal(objects.get(rows[1].media_key)?.bytes, validJpeg);
   assert.equal(rows[1].expires_at, new Date(Date.parse(at(2 * 24 * 60 + 1)) + 86_400_000).toISOString());
 
   // A character's video Story is used when the character has video posts;
@@ -373,7 +376,9 @@ try {
   assert.deepEqual(await refreshAiCharacterStories(env, at(2 * 24 * 60 + 1 + 2 * 24 * 60 + 1)), { created: 2, skipped: 3, live: 0, fallback: 2 });
   rows = stories();
   assert.equal(rows.length, 3);
-  assert.equal(rows[2].media_key, 'ai-character/imported/storychar/video.mp4');
+  assert.match(rows[2].media_key, /^story\/storychar\/[^/]+\.mp4$/);
+  assert.equal(objects.get(rows[2].media_key)?.bytes, validMp4);
+  assert.ok(objects.has('ai-character/imported/storychar/video.mp4'), 'post video key stays separate from the story');
   assert.equal(rows[2].media_type, 'VIDEO');
   assert.equal(rows[2].caption, null, 'video Stories do not inherit the post caption');
   assert.equal(db.prepare("SELECT body FROM ai_character_posts WHERE id='story-video'").get().body, 'Caption stays on the post');

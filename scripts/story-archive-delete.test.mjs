@@ -37,7 +37,13 @@ db.exec(`
   CREATE TABLE thread_members (thread_id TEXT, user_id TEXT);
   CREATE TABLE messages (id TEXT PRIMARY KEY, thread_id TEXT, sender_id TEXT, body TEXT, media_key TEXT, created_at TEXT, kind TEXT, duration_ms INTEGER, story_id TEXT, story_action TEXT, story_highlight_id TEXT, story_thumb_key TEXT);
   CREATE TABLE message_reads (message_id TEXT, user_id TEXT, read_at TEXT, PRIMARY KEY(message_id, user_id));
-  CREATE TABLE user_settings (user_id TEXT, key TEXT, value TEXT, updated_at TEXT, PRIMARY KEY(user_id, key));
+  CREATE TABLE user_settings (user_id TEXT, key TEXT, value TEXT, updated_at TEXT, PRIMARY KEY (user_id, key));
+  CREATE TABLE posts (id TEXT PRIMARY KEY, image_key TEXT, poster_key TEXT, thumb_key TEXT, preview_key TEXT, low_key TEXT, original_key TEXT, deleted_at TEXT);
+  CREATE TABLE post_media (post_id TEXT, image_key TEXT, poster_key TEXT, thumb_key TEXT, preview_key TEXT);
+  CREATE TABLE ai_character_posts (id TEXT PRIMARY KEY, media_key TEXT, media_keys TEXT, poster_key TEXT, thumb_key TEXT, preview_key TEXT, low_key TEXT, thumb_keys TEXT, preview_keys TEXT);
+  CREATE TABLE ai_character_scheduled_posts (id TEXT PRIMARY KEY, media_key TEXT, media_keys TEXT, poster_key TEXT, thumb_key TEXT, preview_key TEXT, low_key TEXT, thumb_keys TEXT, preview_keys TEXT);
+  CREATE TABLE ai_characters (id TEXT PRIMARY KEY, avatar_key TEXT);
+  CREATE TABLE ads (id TEXT PRIMARY KEY, media_key TEXT, advertiser_avatar_key TEXT);
 
   INSERT INTO users VALUES
     ('owner', 'maya', 'Maya', 0, NULL, NULL, 'profile/owner/avatar.jpg', 1, 0, 'owner@test'),
@@ -223,6 +229,17 @@ assert.equal(staffNotice.moderation_content_type, 'story');
 const staffAudit = db.prepare("SELECT * FROM moderation_audit WHERE target_user_id='friend' AND action='story_deleted'").get();
 assert.equal(staffAudit.moderator_id, 'mod');
 assert.match(staffAudit.reason, /Community guidelines/);
+
+// 6c. A story that shares its R2 key with an AI post must not delete that post cover.
+const sharedKey = 'story/owner/shared-cover.jpg';
+files.set(sharedKey, 'image');
+db.prepare(`INSERT INTO stories (id, user_id, audience, media_key, media_type, created_at, expires_at, moderation_status, poster_key, duration, background_color, stickers, text_layers, drawings, caption, save_to_archive, is_highlighted, highlight_id)
+  VALUES ('shared-story', 'owner', 'EVERYONE', ?, 'IMAGE', '2026-12-29T00:00:00.000Z', '2026-12-30T00:00:00.000Z', 'approved', NULL, 5, '#000', '[]', '[]', '[]', NULL, 0, 0, NULL)`).run(sharedKey);
+db.prepare("INSERT INTO ai_character_posts (id, media_key, media_keys) VALUES ('ai-shared-post', ?, ?)").run(sharedKey, JSON.stringify([sharedKey]));
+const sharedDeleted = await data(await handlers.deleteStory(request('owner', 'DELETE'), env, { id: 'shared-story' }));
+assert.equal(sharedDeleted.deleted, true);
+assert.equal(count("SELECT COUNT(*) AS count FROM stories WHERE id='shared-story'"), 0);
+assert.equal(files.has(sharedKey), true, 'shared AI post cover stays in R2');
 
 // 7. Static checks: upload generates a poster frame and server accepts poster_key.
 const storyStore = readFileSync(new URL('../store/storyStore.ts', import.meta.url), 'utf8');

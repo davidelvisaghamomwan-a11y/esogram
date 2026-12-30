@@ -117,6 +117,21 @@ function rotateCharacters(characters, start) {
   return [...characters.slice(offset), ...characters.slice(0, offset)];
 }
 
+async function copyStoryPostMedia(env, characterId, sourceKey, mediaType, poster = false) {
+  if (!sourceKey) return null;
+  const object = await env.FILES.get(sourceKey);
+  if (!object) return null;
+  const body = object.bytes ?? object.body;
+  if (!body) return null;
+  const extMatch = /\.([a-z0-9]{1,8})$/i.exec(sourceKey);
+  const ext = mediaType === 'VIDEO' ? 'mp4' : (extMatch?.[1]?.toLowerCase() ?? 'jpg');
+  const contentType = object.httpMetadata?.contentType ?? object.type
+    ?? (mediaType === 'VIDEO' ? 'video/mp4' : 'image/jpeg');
+  const key = `story/${characterId}/${crypto.randomUUID()}${poster ? '-poster' : ''}.${ext}`;
+  await env.FILES.put(key, body, { httpMetadata: { contentType } });
+  return key;
+}
+
 async function storedStoryMediaIsUsable(env, key, mediaType) {
   if (!key) return false;
   const object = await env.FILES.get(key);
@@ -1804,11 +1819,27 @@ export async function refreshAiCharacterStories(env, timestamp = new Date().toIS
       await socialTryRun(env, `INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
         SELECT id, handle, name, bio, avatar_key, 1, 'user', created_at FROM ai_characters WHERE id=? AND active=1`, character.id);
       const mediaType = pick.media_type === 'video' ? 'VIDEO' : 'IMAGE';
+      // Copy the post media to a separate Story key. Reusing the post key let
+      // the 24h Story cleanup delete the post's cover photo from R2.
+      let storyKey = null;
+      try {
+        storyKey = await copyStoryPostMedia(env, character.id, pick.key, mediaType);
+      } catch { storyKey = null; }
+      if (!storyKey) {
+        summary.skipped += 1;
+        continue;
+      }
+      let storyPosterKey = null;
+      if (pick.poster_key) {
+        try {
+          storyPosterKey = await copyStoryPostMedia(env, character.id, pick.poster_key, 'IMAGE', true);
+        } catch { storyPosterKey = null; }
+      }
       // Never copy post captions onto character stories.
       const expiresAt = new Date(nowMs + AI_CHARACTER_STORY_LIFETIME_MS).toISOString();
       const result = await socialTryRun(env, `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, caption, created_at, expires_at, moderation_status, save_to_archive, audience)
         SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'approved', 0, 'EVERYONE' WHERE EXISTS (SELECT 1 FROM users WHERE id=?)`,
-      crypto.randomUUID(), character.id, pick.key, mediaType, pick.poster_key ?? null, mediaType === 'VIDEO' ? 15 : 5, timestamp, expiresAt, character.id);
+      crypto.randomUUID(), character.id, storyKey, mediaType, storyPosterKey, mediaType === 'VIDEO' ? 15 : 5, timestamp, expiresAt, character.id);
       if (changes(result) > 0) {
         await socialTryRun(env, 'UPDATE ai_characters SET story_post_id=? WHERE id=?', pick.id, character.id);
         summary.created += 1;
