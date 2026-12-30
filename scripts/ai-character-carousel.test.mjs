@@ -10,6 +10,7 @@ const db = new DatabaseSync(':memory:');
 db.exec(`
   CREATE TABLE post_media (post_id TEXT, position INTEGER, image_key TEXT, media_type TEXT, poster_key TEXT, thumb_key TEXT, preview_key TEXT);
   CREATE TABLE post_tags (post_id TEXT, user_id TEXT, x REAL, y REAL, tag_time REAL, tag_track TEXT);
+  CREATE TABLE reposts (post_id TEXT, user_id TEXT, created_at TEXT);
   CREATE TABLE users (id TEXT, username TEXT, display_name TEXT, avatar_key TEXT, is_verified INTEGER, is_private INTEGER);
   CREATE TABLE ai_character_posts (id TEXT, media_keys TEXT);
   INSERT INTO ai_character_posts VALUES

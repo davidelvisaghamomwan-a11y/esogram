@@ -245,7 +245,9 @@ assert.ok(!JSON.stringify(videoEntry).includes('cdnesogram.test/media//'), 'CDN 
 // The mirrored post's thumbnail/preview/low keys are public URLs from the posts mapper too.
 const postsSource = readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8');
 assert.ok(postsSource.includes('low_url: mediaUrl(request, row.low_key, env)'));
-assert.ok(postsSource.includes('thumb_url: mediaUrl(request, row.thumb_key, env)'));
+assert.ok(postsSource.includes('thumb_url: Number(row.is_ai) === 1'));
+assert.ok(postsSource.includes('? `${originOf(request)}/api/ai/character-media/post/${encodeURIComponent(row.id)}/0`'));
+assert.ok(postsSource.includes(': mediaUrl(request, row.thumb_key, env),'));
 env.MEDIA_CDN_URL = '';
 
 // --- 3. Video with only a poster still gets a thumbnail URL (fallback).
@@ -339,7 +341,7 @@ assert.ok(indexSource.includes('p.low_key=?'));
 assert.ok(indexSource.includes("json_valid(p.thumb_keys)"));
 assert.ok(indexSource.includes('low_key: input.lowKey') === false, 'client field lives in lib/api.ts');
 assert.ok(indexSource.includes('lowKey || null'));
-assert.ok(indexSource.includes("new Array(39).fill('?')"));
+assert.ok(indexSource.includes("new Array(51).fill('?')"));
 const schemaSource = readFileSync(new URL('../worker/schema.sql', import.meta.url), 'utf8');
 assert.ok(schemaSource.includes('media_metadata TEXT'));
 assert.ok(schemaSource.includes('low_key TEXT'));
