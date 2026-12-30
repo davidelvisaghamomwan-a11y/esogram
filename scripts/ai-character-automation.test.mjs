@@ -367,6 +367,9 @@ try {
     VALUES (?, ?, ?, ?, NULL, 'video', ?)`).run(
     'story-video', 'storychar', 'Caption stays on the post',
     'ai-character/imported/storychar/video.mp4', '2026-12-13T00:00:00.000Z');
+  const validMp4 = new Uint8Array(1024);
+  validMp4.set([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70]);
+  objects.set('ai-character/imported/storychar/video.mp4', { bytes: validMp4, type: 'video/mp4' });
   assert.deepEqual(await refreshAiCharacterStories(env, at(2 * 24 * 60 + 1 + 2 * 24 * 60 + 1)), { created: 2, skipped: 3, live: 0, fallback: 2 });
   rows = stories();
   assert.equal(rows.length, 3);
@@ -375,9 +378,6 @@ try {
   assert.equal(rows[2].caption, null, 'video Stories do not inherit the post caption');
   assert.equal(db.prepare("SELECT body FROM ai_character_posts WHERE id='story-video'").get().body, 'Caption stays on the post');
   assert.equal(rows[0].caption, null, 'photo Stories remain without post captions');
-  const validMp4 = new Uint8Array(1024);
-  validMp4.set([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70]);
-  objects.set('ai-character/imported/storychar/video.mp4', { bytes: validMp4, type: 'video/mp4' });
 
   // ---- Admin connect, list, sync-now and disconnect routes ----------------
   const refused = await call('POST', 'admin/ai-characters/routechar/instagram', { profileUrl: 'instagram.com/studio_one', ownershipConfirmed: false });
