@@ -318,7 +318,7 @@ export function summarizeThread(state: Pick<DmState, 'messages'>, thread: DmThre
   // A theme-change line is not a message: the row shows the last real one.
   const list = (state.messages[thread.id] ?? []).filter((item) => !item.system);
   const lastMessage = list[list.length - 1];
-  const other = thread.kind === 'direct' ? thread.members.find((member) => member !== handle) : undefined;
+  const other = thread.kind === 'direct' ? thread.members.find((member) => member && member !== handle) : undefined;
   const mine = lastMessage?.senderId === handle;
   const preview = lastMessage
     ? thread.kind === 'group'
@@ -410,6 +410,8 @@ export const useDmStore = create<DmState>()((set, get) => ({
   // The Worker owns the shared threads. Saved device state keeps mute, theme
   // and pin choices; a thread the Worker no longer returns stays until deleted.
   syncThreads: async () => {
+    // Wait for the signed-in handle before naming direct thread members.
+    if (!me()) return;
     const owner = auth?.currentUser?.uid;
     const pendingThreads = fetchThreads();
     const pendingRequests = fetchMessageRequests();
@@ -503,6 +505,9 @@ export const useDmStore = create<DmState>()((set, get) => ({
             threads[index] = {
               ...threads[index],
               serverId: row.id,
+              // Repair direct members when an earlier sync ran before the
+              // signed-in profile handle was ready.
+              members: handle && peer ? [handle, peer] : threads[index].members,
               lastActivity: at,
               unread: state.activeThreadId === threads[index].id ? 0 : row.unread_count ?? threads[index].unread,
               lastPreview, lastPreviewLike,

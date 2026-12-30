@@ -224,7 +224,7 @@ test('DM store sends a local dm- chat through its Worker thread, merges sync row
     '@/lib/restrictedActions': { guardRestrictedAction: () => true },
     '@/lib/launchCleanup': { ensureLaunchCleanup: async () => {} },
   };
-  const { useDmStore } = loadTs('store/dmStore.ts', virtual);
+  const { useDmStore, summarizeThread } = loadTs('store/dmStore.ts', virtual);
   const localId = 'dm-bob-local-1';
   const localThread = {
     id: localId, kind: 'direct', members: ['me', 'bob'], createdAt: iso, lastActivity: iso,
@@ -330,6 +330,16 @@ test('DM store sends a local dm- chat through its Worker thread, merges sync row
   merged = useDmStore.getState().threads;
   assert.equal(merged[0].request, false, 'a reply from bob clears the sender request bar');
   assert.equal(merged[0].requestIncoming, undefined);
+
+  // A thread saved before the profile handle was ready gets repaired on sync.
+  useDmStore.setState({
+    threads: [{ ...localThread, id: 'server-thread-3', serverId: 'server-thread-3', request: false, members: ['', 'bob'] }],
+    messages: {}, drafts: {}, typing: {},
+  });
+  await useDmStore.getState().syncThreads();
+  merged = useDmStore.getState().threads;
+  assert.deepEqual(merged[0].members, ['me', 'bob'], 'sync repairs direct thread members');
+  assert.equal(summarizeThread({ messages: {} }, merged[0]).name, 'bob', 'the inbox row names the peer, not Conversation');
 });
 
 test('accepting a request does not create a fake message bubble; UI keeps the Instagram-style layout', () => {
