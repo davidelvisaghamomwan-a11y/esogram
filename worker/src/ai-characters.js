@@ -5,6 +5,14 @@ import { boundGeneratedCaption, captionIssue } from '../../lib/textLimits.js';
 import { adminHighlightsPayload, HIGHLIGHT_MIN_STORY_DATE, HIGHLIGHT_CHECK_INTERVAL_MS, normalizeInstagramHighlights, purgePreCutoffAiHighlights, syncAiCharacterHighlights, syncDueAiCharacterHighlights } from './ai-highlights.js';
 export { HIGHLIGHT_MIN_STORY_DATE, HIGHLIGHT_CHECK_INTERVAL_MS, normalizeInstagramHighlights, purgePreCutoffAiHighlights, syncAiCharacterHighlights, syncDueAiCharacterHighlights };
 export const AI_CHARACTER_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS ai_character_google_drive_connections (
+    user_id TEXT PRIMARY KEY, encrypted_refresh_token TEXT NOT NULL, google_email TEXT,
+    connected_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS ai_character_google_drive_oauth_states (
+    state_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_character_drive_oauth_expiry ON ai_character_google_drive_oauth_states(expires_at)`,
   `CREATE TABLE IF NOT EXISTS ai_characters (
     id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, name TEXT NOT NULL, bio TEXT NOT NULL, avatar_key TEXT,
     active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL,
@@ -71,6 +79,43 @@ export const AI_CHARACTER_SCHEMA = [
 ];
 
 // Plain words only: no markup, links or media tokens.
+function base64Url(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/g, '');
+}
+
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function googleDriveRedirectUri(env) {
+  const origin = String(env.GOOGLE_DRIVE_REDIRECT_ORIGIN || 'https://esogram-api.davidelvisaghamomwan.workers.dev').replace(/\\/$/, '');
+  return `${origin}/api/ai-characters/google-drive/callback`;
+}
+
+async function googleDriveAesKey(secret) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(secret)));
+  return crypto.subtle.importKey('raw', digest, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+
+async function encryptGoogleDriveToken(token, secret) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await googleDriveAesKey(secret);
+  const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(token));
+  return `${base64Url(iv)}.${base64Url(new Uint8Array(encrypted))}`;
+}
+
+async function decryptGoogleDriveToken(value, secret) {
+  const [ivPart, dataPart] = String(value || '').split('.');
+  if (!ivPart || !dataPart) throw new Error('Stored Google Drive token is malformed');
+  const decode = (part) => Uint8Array.from(atob(part.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - part.length % 4) % 4)), (char) => char.charCodeAt(0));
+  const key = await googleDriveAesKey(secret);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: decode(ivPart) }, key, decode(dataPart));
+  return new TextDecoder().decode(plain);
+}
+
 function validatePostCaption(value, HttpError) {
   const caption = typeof value === 'string' ? value : '';
   const issue = captionIssue(caption);
@@ -3252,5 +3297,134 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       }
       return json({ ok: true, deleted: storyId, blocklisted: true });
     })],
+    ['POST', /^\/api\/admin\/ai-characters\/google-drive\/connect$/, async (request, env) => {
+      const admin = await requireAdmin(request, env);
+      if (!env.GOOGLE_DRIVE_CLIENT_ID || !env.GOOGLE_DRIVE_CLIENT_SECRET || !env.GOOGLE_DRIVE_TOKEN_ENCRYPTION_KEY) {
+        throw new HttpError(503, 'google_drive_not_configured', 'Google Drive connection is not configured on the server yet.');
+      }
+      const stateBytes = crypto.getRandomValues(new Uint8Array(32));
+      const state = base64Url(stateBytes);
+      const stateHash = await sha256Hex(state);
+      const createdAt = now();
+      const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+      await run(env, 'DELETE FROM ai_character_google_drive_oauth_states WHERE expires_at <= ?', createdAt);
+      await run(env, 'INSERT INTO ai_character_google_drive_oauth_states (state_hash,user_id,expires_at,created_at) VALUES (?,?,?,?)',
+        stateHash, admin.id, expiresAt, createdAt);
+      const redirectUri = googleDriveRedirectUri(env);
+      const authorization = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+      authorization.search = new URLSearchParams({
+        client_id: env.GOOGLE_DRIVE_CLIENT_ID,
+        redirect_uri: redirectUri,
+        response_type: 'code',
+        scope: 'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/userinfo.email',
+        access_type: 'offline',
+        prompt: 'consent',
+        include_granted_scopes: 'true',
+        state,
+      }).toString();
+      return json({ authorizationUrl: authorization.toString(), redirectUri });
+    }],
+    ['GET', /^\/api\/ai-characters\/google-drive\/callback$/, async (request, env) => {
+      const url = new URL(request.url);
+      const code = url.searchParams.get('code') || '';
+      const state = url.searchParams.get('state') || '';
+      const oauthError = url.searchParams.get('error');
+      const html = (title, message, deepLink = '') => new Response(
+        `<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><body style="font:16px system-ui;background:#100b19;color:#fff;padding:32px;max-width:520px;margin:10vh auto"><h1>${title}</h1><p>${message}</p>${deepLink ? `<p><a style="color:#d7a8ff" href="${deepLink}">Return to Esogram</a></p>` : ''}</body></html>`,
+        { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } }
+      );
+      if (oauthError) return html('Google Drive connection cancelled', 'You can return to Esogram and try again.');
+      if (!code || !state) return html('Could not connect Google Drive', 'The authorization response was incomplete.');
+      const stateHash = await sha256Hex(state);
+      const pending = await one(env, 'SELECT user_id, expires_at FROM ai_character_google_drive_oauth_states WHERE state_hash = ?', stateHash);
+      if (!pending || Date.parse(pending.expires_at) <= Date.now()) {
+        if (pending) await run(env, 'DELETE FROM ai_character_google_drive_oauth_states WHERE state_hash = ?', stateHash);
+        return html('Connection expired', 'Return to Esogram and start the Google Drive connection again.');
+      }
+      await run(env, 'DELETE FROM ai_character_google_drive_oauth_states WHERE state_hash = ?', stateHash);
+      if (!env.GOOGLE_DRIVE_CLIENT_ID || !env.GOOGLE_DRIVE_CLIENT_SECRET || !env.GOOGLE_DRIVE_TOKEN_ENCRYPTION_KEY) {
+        return html('Server configuration missing', 'Google Drive connection is not configured. Contact the Esogram administrator.');
+      }
+      const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: env.GOOGLE_DRIVE_CLIENT_ID,
+          client_secret: env.GOOGLE_DRIVE_CLIENT_SECRET,
+          redirect_uri: googleDriveRedirectUri(env),
+          grant_type: 'authorization_code',
+        }),
+      });
+      const tokenData = await tokenResponse.json().catch(() => ({}));
+      if (!tokenResponse.ok || !tokenData.refresh_token) {
+        console.error('Google Drive OAuth token exchange failed', tokenResponse.status, tokenData.error || 'refresh_token_missing');
+        return html('Google Drive connection failed', 'Google did not return a refresh token. Check the OAuth client and try connecting again.');
+      }
+      const userResponse = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+        headers: { authorization: `Bearer ${tokenData.access_token}` },
+      });
+      const userData = await userResponse.json().catch(() => ({}));
+      const encrypted = await encryptGoogleDriveToken(tokenData.refresh_token, env.GOOGLE_DRIVE_TOKEN_ENCRYPTION_KEY);
+      const timestamp = now();
+      await run(env, `INSERT INTO ai_character_google_drive_connections (user_id,encrypted_refresh_token,google_email,connected_at,updated_at)
+        VALUES (?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET encrypted_refresh_token=excluded.encrypted_refresh_token,
+        google_email=excluded.google_email, connected_at=excluded.connected_at, updated_at=excluded.updated_at`,
+      pending.user_id, encrypted, String(userData.email || ''), timestamp, timestamp);
+      const deepLink = 'esogram://studio/characters?drive=connected';
+      return html('Google Drive connected', 'Your Google Drive account is now connected to Esogram.', deepLink);
+    }],
+    ['GET', /^\/api\/admin\/ai-characters\/google-drive\/status$/, async (request, env) => {
+      const admin = await requireAdmin(request, env);
+      const connection = await one(env, 'SELECT google_email, connected_at FROM ai_character_google_drive_connections WHERE user_id = ?', admin.id);
+      return json({ connected: Boolean(connection), email: connection?.google_email || null, connectedAt: connection?.connected_at || null });
+    }],
+    ['GET', /^\/api\/admin\/ai-characters\/google-drive\/folders$/, async (request, env) => {
+      const admin = await requireAdmin(request, env);
+      const connection = await one(env, 'SELECT encrypted_refresh_token FROM ai_character_google_drive_connections WHERE user_id = ?', admin.id);
+      if (!connection) throw new HttpError(404, 'google_drive_not_connected', 'Connect Google Drive first.');
+      const secret = env.GOOGLE_DRIVE_TOKEN_ENCRYPTION_KEY;
+      if (!secret) throw new HttpError(503, 'google_drive_not_configured', 'Google Drive token encryption is not configured.');
+      const refreshToken = await decryptGoogleDriveToken(connection.encrypted_refresh_token, secret);
+      const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          client_id: env.GOOGLE_DRIVE_CLIENT_ID || '',
+          client_secret: env.GOOGLE_DRIVE_CLIENT_SECRET || '',
+          refresh_token: refreshToken,
+          grant_type: 'refresh_token',
+        }),
+      });
+      const tokenData = await tokenResponse.json().catch(() => ({}));
+      if (!tokenResponse.ok || !tokenData.access_token) {
+        console.error('Google Drive access-token refresh failed', tokenResponse.status, tokenData.error || 'unknown');
+        throw new HttpError(502, 'google_drive_token_refresh_failed', 'Google Drive authorization expired. Disconnect and connect the account again.');
+      }
+      const query = new URL(request.url).searchParams;
+      const parentId = query.get('parentId');
+      if (parentId && !/^[a-zA-Z0-9_-]{1,200}$/.test(parentId)) throw new HttpError(400, 'invalid_folder', 'The folder ID is invalid.');
+      const pageToken = query.get('pageToken') || '';
+      const driveUrl = new URL('https://www.googleapis.com/drive/v3/files');
+      driveUrl.search = new URLSearchParams({
+        q: parentId ? `'${parentId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false` : "mimeType='application/vnd.google-apps.folder' and 'root' in parents and trashed=false",
+        pageSize: '100',
+        orderBy: 'name',
+        fields: 'nextPageToken,files(id,name,mimeType,parents)',
+        ...(pageToken ? { pageToken } : {}),
+      }).toString();
+      const folderResponse = await fetch(driveUrl, { headers: { authorization: `Bearer ${tokenData.access_token}` } });
+      const folderData = await folderResponse.json().catch(() => ({}));
+      if (!folderResponse.ok) {
+        console.error('Google Drive folder listing failed', folderResponse.status, folderData.error?.status || 'unknown');
+        throw new HttpError(502, 'google_drive_folder_list_failed', 'Google Drive could not list folders. Check the connected account permissions.');
+      }
+      return json({ folders: folderData.files || [], nextPageToken: folderData.nextPageToken || null });
+    }],
+    ['DELETE', /^\/api\/admin\/ai-characters\/google-drive\/connection$/, async (request, env) => {
+      const admin = await requireAdmin(request, env);
+      await run(env, 'DELETE FROM ai_character_google_drive_connections WHERE user_id = ?', admin.id);
+      return json({ disconnected: true });
+    }],
   ];
 }
