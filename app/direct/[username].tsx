@@ -8,7 +8,7 @@
  */
 import { Redirect, useLocalSearchParams, type Href } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { StyleSheet, Text } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useDmStore } from '@/store/dmStore';
@@ -31,21 +31,34 @@ export default function DirectUserScreen() {
   const blocked = useProfileStore((state) => state.blocked);
   const openChatWith = useDmStore((state) => state.openChatWith);
   const [threadId, setThreadId] = useState<string | null>(null);
+  const [resolving, setResolving] = useState<boolean>(
+    () => Boolean(username && username !== me && users[username] && !blocked.includes(username))
+  );
 
   // The resolver runs in an effect: creating a thread writes to the store, and
   // a store write during render would update another component mid-render.
   useEffect(() => {
     if (!username || username === me || !users[username] || blocked.includes(username)) {
       setThreadId(null);
+      setResolving(false);
       return;
     }
     // Load the Worker threads first, so a chat that already exists is reused
     // and the new chat gets its real Worker thread id.
     let alive = true;
+    setResolving(true);
     void useDmStore.getState().syncThreads()
       .then(() => openChatWith(username))
-      .then((id) => { if (alive) setThreadId(id); })
-      .catch(() => { if (alive) setThreadId(null); });
+      .then((id) => {
+        if (!alive) return;
+        setThreadId(id);
+        setResolving(false);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setThreadId(null);
+        setResolving(false);
+      });
     return () => {
       alive = false;
     };
@@ -61,6 +74,17 @@ export default function DirectUserScreen() {
       <Redirect
         href={(('/direct/t/' + threadId + query) as Href)}
       />
+    );
+  }
+
+  if (resolving) {
+    return (
+      <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
+        <ScreenHeader title="Message" />
+        <View style={styles.loading}>
+          <ActivityIndicator size="small" color={theme.textMuted} />
+        </View>
+      </SafeAreaView>
     );
   }
 
@@ -88,4 +112,5 @@ export default function DirectUserScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   name: { fontSize: 13, textAlign: 'center', paddingVertical: 10 },
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
 });
