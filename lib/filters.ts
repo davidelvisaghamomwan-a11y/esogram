@@ -43,6 +43,15 @@ export type FilterParams = {
   tintColor: string;
   /** 0 to 1 opacity of `tintColor`. */
   tintIntensity: number;
+  // Beauty retouching params (0 to 1)
+  /** 0 to 1, skin smoothing intensity. */
+  skinSmoothness: number;
+  /** 0 to 1, skin whitening/brightening. */
+  whitening: number;
+  /** 0 to 1, subtle eye enlargement. */
+  eyeEnlargement: number;
+  /** 0 to 1, face slimming effect. */
+  faceSlimming: number;
 };
 
 export type Filter = {
@@ -63,13 +72,12 @@ export type Filter = {
 
 export type FilterMode = 'story' | 'post' | 'reel';
 
-/** Every filter in the app uses this fixed strength. The UI has no slider. */
-export const FILTER_STRENGTH_PERCENT = 90;
-export const FILTER_STRENGTH = 0.9;
+/** Default strength when none is supplied (90%). Can be overridden per-filter. */
+export const DEFAULT_FILTER_STRENGTH = 0.9;
 
-/** Old drafts and stories may store any value; they all load at the fixed strength. */
+/** Load a saved intensity value; return default if none stored. */
 export function normalizeFilterIntensity(_value?: number | null): number {
-  return FILTER_STRENGTH_PERCENT;
+  return _value !== undefined && _value !== null ? Math.max(0, Math.min(1, Number(_value))) : DEFAULT_FILTER_STRENGTH;
 }
 
 export const NEUTRAL_PARAMS: FilterParams = {
@@ -84,6 +92,10 @@ export const NEUTRAL_PARAMS: FilterParams = {
   grayscale: 0,
   tintColor: '#FFFFFF',
   tintIntensity: 0,
+  skinSmoothness: 0,
+  whitening: 0,
+  eyeEnlargement: 0,
+  faceSlimming: 0,
 };
 
 const clamp = (value: number, min: number, max: number) =>
@@ -103,14 +115,18 @@ export function normalizeParams(input?: Partial<FilterParams> | null): FilterPar
     grayscale: clamp(Number(input?.grayscale ?? 0), 0, 1),
     tintColor: /^#[0-9a-fA-F]{6}$/.test(String(input?.tintColor ?? '')) ? String(input?.tintColor) : '#FFFFFF',
     tintIntensity: clamp(Number(input?.tintIntensity ?? 0), 0, 0.6),
+    skinSmoothness: clamp(Number(input?.skinSmoothness ?? 0), 0, 1),
+    whitening: clamp(Number(input?.whitening ?? 0), 0, 1),
+    eyeEnlargement: clamp(Number(input?.eyeEnlargement ?? 0), 0, 1),
+    faceSlimming: clamp(Number(input?.faceSlimming ?? 0), 0, 1),
   };
 }
 
 const round = (value: number) => Math.round(value * 100) / 100;
 
-/** The filter at the app's fixed 90% strength. Any saved intensity value is ignored. */
-export function scaleParams(params: FilterParams, _intensity?: number): FilterParams {
-  const k = FILTER_STRENGTH;
+/** Apply a per-filter intensity k (0-1). Intensity of 1 means full strength. */
+export function scaleParams(params: FilterParams, intensity?: number): FilterParams {
+  const k = intensity ?? DEFAULT_FILTER_STRENGTH;
   return {
     brightness: 1 + (params.brightness - 1) * k,
     contrast: 1 + (params.contrast - 1) * k,
@@ -121,8 +137,11 @@ export function scaleParams(params: FilterParams, _intensity?: number): FilterPa
     fade: params.fade * k,
     sepia: params.sepia * k,
     grayscale: params.grayscale * k,
-    tintColor: params.tintColor,
     tintIntensity: params.tintIntensity * k,
+    skinSmoothness: params.skinSmoothness * k,
+    whitening: params.whitening * k,
+    eyeEnlargement: params.eyeEnlargement * k,
+    faceSlimming: params.faceSlimming * k,
   };
 }
 

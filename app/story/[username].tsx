@@ -727,6 +727,10 @@ export default function StoryViewerScreen() {
       grayscale: 0,
       tintColor: '#FFFFFF',
       tintIntensity: 0,
+      skinSmoothness: 0,
+      whitening: 0,
+      eyeEnlargement: 0,
+      faceSlimming: 0,
     },
     0.9
   );

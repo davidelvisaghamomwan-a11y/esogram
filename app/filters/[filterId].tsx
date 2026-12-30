@@ -57,7 +57,7 @@ export default function FilterDetailScreen() {
   const previewHeight = surface === 'story' ? (previewWidth * 16) / 9 : (previewWidth * 5) / 4;
 
   const liveParams = useMemo(
-    () => scaleParams(filter?.params ?? { brightness: 1, contrast: 1, saturation: 1, warmth: 0, vignette: 0, grain: 0, fade: 0, sepia: 0, grayscale: 0, tintColor: '#FFFFFF', tintIntensity: 0 }),
+    () => scaleParams(filter?.params ?? { brightness: 1, contrast: 1, saturation: 1, warmth: 0, vignette: 0, grain: 0, fade: 0, sepia: 0, grayscale: 0, tintColor: '#FFFFFF', tintIntensity: 0, skinSmoothness: 0, whitening: 0, eyeEnlargement: 0, faceSlimming: 0 }),
     [filter]
   );
 

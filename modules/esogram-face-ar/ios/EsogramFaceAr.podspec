@@ -15,5 +15,6 @@ Pod::Spec.new do |s|
   s.source         = { git: '' }
   s.static_framework = true
   s.dependency 'ExpoModulesCore'
+  s.dependency 'GoogleMLKit/FaceDetection'
   s.source_files   = '**/*.{h,m,mm,swift,hpp,cpp}'
 end
