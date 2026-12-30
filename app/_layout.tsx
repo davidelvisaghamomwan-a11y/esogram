@@ -479,10 +479,14 @@ void ensureLaunchCleanup().catch(() => {});
  * `utils/deepLink.ts` to parse, so an unknown path never sends the app to a
  * blank screen.
  */
-function useDeepLinks() {
+function useDeepLinks(ready: boolean) {
   const pathname = usePathname();
   const pathnameRef = useRef(pathname);
   const handled = useRef<string | null>(null);
+  // Hold a link until the navigator is visible under the signed-out splash.
+  const pending = useRef<string | null>(null);
+  const readyRef = useRef(ready);
+  readyRef.current = ready;
 
   // Keep the latest route available to the one long-lived native URL listener.
   useEffect(() => {
@@ -501,6 +505,10 @@ function useDeepLinks() {
       const link = parseDeepLink(url);
       if (!link) return;
       if (handled.current === link.path) return;
+      if (!readyRef.current) {
+        pending.current = link.path;
+        return;
+      }
       handled.current = link.path;
       // Already there (Expo Router may have opened it first): do not push twice.
       if (pathnameRef.current === link.path.split("?")[0]) return;
@@ -515,6 +523,17 @@ function useDeepLinks() {
       subscription.remove();
     };
   }, []);
+
+  // Apply a link that arrived while the splash covered the navigator.
+  useEffect(() => {
+    if (!ready || Platform.OS === "web") return;
+    const path = pending.current;
+    if (!path || handled.current === path) return;
+    pending.current = null;
+    handled.current = path;
+    if (pathnameRef.current === path.split("?")[0]) return;
+    router.push(path as Href);
+  }, [ready]);
 }
 
 /**
@@ -624,7 +643,13 @@ function RootNavigator() {
     return observeStartupSession(auth, setStartupSession);
   }, []);
 
-  useDeepLinks();
+  const { skipBrandedSplash, ready: splashReady } = startupSplashPolicy(
+    Platform.OS, startupSession, brandFontReady && iconsReady && instagramFontsLoaded
+  );
+
+  // Wait for the signed-out splash before opening a cold-start link. The stack
+  // stays mounted below the splash so the push always has a navigator.
+  useDeepLinks(splashReady);
   useEmailVerificationHandler();
 
   /*
@@ -761,10 +786,6 @@ function RootNavigator() {
     };
   }, []);
 
-  const { skipBrandedSplash, ready: splashReady } = startupSplashPolicy(
-    Platform.OS, startupSession, brandFontReady && iconsReady && instagramFontsLoaded
-  );
-
   useEffect(() => {
     if (Platform.OS === 'web' || nativeSplashHidden.current) return;
     const hide = () => {
@@ -794,15 +815,6 @@ function RootNavigator() {
       clearTimeout(fallback);
     };
   }, [splashReady, skipBrandedSplash, opacity]);
-
-  if (!splashReady) {
-    return (
-      <View style={[styles.root, { backgroundColor: theme.background }]}>
-        <StatusBar style={theme.isDark ? "light" : "dark"} animated />
-        <SplashScreen />
-      </View>
-    );
-  }
 
   return (
     <View style={[styles.root, { backgroundColor: theme.background }]}>
@@ -841,10 +853,10 @@ function RootNavigator() {
           <ActivityIndicator size="large" color="#0095F6" />
         </View>
       ) : null}
-      {Platform.OS !== 'web' && !skipBrandedSplash && splashVisible && splashReady && (
+      {Platform.OS !== 'web' && !skipBrandedSplash && (!splashReady || splashVisible) && (
         <Animated.View
-          style={[StyleSheet.absoluteFill, { opacity }]}
-          pointerEvents="none">
+          style={[StyleSheet.absoluteFill, styles.splashOverlay, { opacity }]}
+          pointerEvents={splashReady ? "none" : "auto"}>
           <SplashScreen />
         </Animated.View>
       )}
@@ -905,6 +917,9 @@ export default function RootLayout() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+  },
+  splashOverlay: {
+    zIndex: 40,
   },
   guardCover: {
     ...StyleSheet.absoluteFillObject,

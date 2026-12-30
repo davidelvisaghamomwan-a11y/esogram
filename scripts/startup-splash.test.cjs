@@ -93,7 +93,7 @@ function rootTree(platform, session, fontsReady) {
     useAccountDeleteStore: selector => selector({ info: null }),
     isAccountDeletionBlocking: () => false, isAccountFlowRoute: () => false,
     useWindowDimensions: () => ({ width: 400 }), startupSplashPolicy,
-    styles: { root: {} }, View: 'View', StatusBar: 'StatusBar', SplashScreen: 'SplashScreen', Stack: 'Stack',
+    styles: { root: {}, splashOverlay: {} }, StyleSheet: { absoluteFill: {} }, View: 'View', StatusBar: 'StatusBar', SplashScreen: 'SplashScreen', Stack: 'Stack',
     VerifiedInfoSheet: 'VerifiedInfoSheet', RestrictedToast: 'RestrictedToast',
   };
   new Function('module', 'exports', ...Object.keys(vars), rootJs)(mod, mod.exports, ...Object.values(vars));
@@ -114,10 +114,98 @@ test('root mounts the navigator for restored sessions without rendering the bran
   assert.equal(hasType(pending, 'SplashScreen'), false);
   const guest = rootTree('android', 'signed-out', false);
   assert.equal(hasType(guest, 'SplashScreen'), true);
-  assert.equal(hasType(guest, 'Stack'), false);
+  assert.equal(hasType(guest, 'Stack'), true, 'stack stays mounted under the signed-out splash');
+  const guestReady = rootTree('android', 'signed-out', true);
+  assert.equal(hasType(guestReady, 'SplashScreen'), true);
+  assert.equal(hasType(guestReady, 'Stack'), true);
   const web = rootTree('web', 'unknown', false);
   assert.equal(hasType(web, 'Stack'), true);
   assert.equal(hasType(web, 'SplashScreen'), false);
+});
+
+// The signed-out splash must not swallow a cold-start camera link. Render the
+// real useDeepLinks hook and check both camera links, cold and warm.
+const deepLinkFile = ts.createSourceFile('_layout.tsx', fs.readFileSync('app/_layout.tsx', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const deepLinkNode = deepLinkFile.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'useDeepLinks');
+assert.ok(deepLinkNode);
+const deepLinkJs = ts.transpileModule(`${deepLinkNode.getText(deepLinkFile)}\nmodule.exports = useDeepLinks;`, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+}).outputText;
+const deepLinkModule = { exports: {} };
+new Function('module', 'exports', ts.transpileModule(fs.readFileSync('utils/deepLink.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+}).outputText)(deepLinkModule, deepLinkModule.exports);
+const { parseDeepLink } = deepLinkModule.exports;
+function deepLinkHarness(initialUrl) {
+  const refs = [];
+  const effects = [];
+  let hookIndex = 0;
+  let pathname = '/';
+  let urlListener = null;
+  const pushes = [];
+  const hooks = {
+    usePathname: () => pathname,
+    useRef: value => {
+      const index = hookIndex++;
+      if (!(index in refs)) refs[index] = { current: value };
+      return refs[index];
+    },
+    useEffect: (fn, deps) => {
+      const index = hookIndex++;
+      const previous = effects[index];
+      const changed = !previous || !deps || !previous.deps || deps.some((dep, i) => dep !== previous.deps[i]);
+      if (changed) effects[index] = { fn, deps, cleanup: previous?.cleanup, run: true };
+    },
+    Linking: {
+      getInitialURL: async () => initialUrl,
+      addEventListener: (_event, callback) => { urlListener = callback; return { remove() {} }; },
+    },
+    Platform: { OS: 'android' },
+    router: { push: path => pushes.push(path) },
+    parseDeepLink,
+  };
+  const mod = { exports: {} };
+  new Function('module', 'exports', ...Object.keys(hooks), deepLinkJs)(mod, mod.exports, ...Object.values(hooks));
+  const render = (ready, nextPathname = '/') => {
+    hookIndex = 0;
+    pathname = nextPathname;
+    mod.exports(ready);
+    for (const effect of effects) {
+      if (effect?.run) {
+        effect.run = false;
+        effect.cleanup?.();
+        effect.cleanup = effect.fn();
+      }
+    }
+  };
+  return { render, emitUrl: url => urlListener?.({ url }), pushes };
+}
+test('signed-out cold-start camera links open after the splash', async () => {
+  const createFlow = deepLinkHarness('esogram://create-flow/camera?mode=post');
+  createFlow.render(false, '/');
+  await tick();
+  assert.deepEqual(createFlow.pushes, [], 'the link waits while the splash covers the stack');
+  createFlow.render(true, '/');
+  assert.deepEqual(createFlow.pushes, ['/create-flow/camera?mode=post']);
+
+  const picker = deepLinkHarness('esogram://create/camera');
+  picker.render(true, '/');
+  await tick();
+  assert.deepEqual(picker.pushes, ['/create/camera']);
+
+  const warm = deepLinkHarness(null);
+  warm.render(true, '/');
+  await tick();
+  warm.emitUrl('esogram://create-flow/camera?mode=post');
+  assert.deepEqual(warm.pushes, ['/create-flow/camera?mode=post']);
+
+  const warmSplash = deepLinkHarness(null);
+  warmSplash.render(false, '/');
+  await tick();
+  warmSplash.emitUrl('esogram://create/camera');
+  assert.deepEqual(warmSplash.pushes, []);
+  warmSplash.render(true, '/');
+  assert.deepEqual(warmSplash.pushes, ['/create/camera']);
 });
 
 // Exercise the login screen's real restore callback: local Firebase state is
