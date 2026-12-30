@@ -3475,7 +3475,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const characterId = String(input.characterId || '');
       if (!/^[a-zA-Z0-9_-]{1,200}$/.test(fileId)) throw new HttpError(400, 'invalid_drive_file', 'The Google Drive file ID is invalid.');
       if (!/^[a-zA-Z0-9_-]{1,200}$/.test(characterId)) throw new HttpError(400, 'invalid_character', 'Choose a valid AI character.');
-      const character = await one(env, 'SELECT id FROM ai_characters WHERE id=? AND active=1', characterId);
+      const character = await one(env, 'SELECT id FROM ai_characters WHERE id=?', characterId);
       if (!character) throw new HttpError(404, 'character_not_found', 'The selected AI character is not active or no longer exists.');
       const connection = await one(env, 'SELECT encrypted_refresh_token FROM ai_character_google_drive_connections WHERE user_id = ?', admin.id);
       if (!connection) throw new HttpError(404, 'google_drive_not_connected', 'Connect Google Drive first.');
