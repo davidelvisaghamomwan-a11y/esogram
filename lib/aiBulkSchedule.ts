@@ -40,6 +40,10 @@ const FALLBACK_PROMPTS = [
   'Saving this moment for the feed.',
 ];
 
+/** Minimum offset before the first scheduled post so it is strictly in the future
+ *  by the time the Worker validates `date.getTime() <= Date.parse(now())`. */
+const START_BUFFER_MS = 5 * 60 * 1000;
+
 function buildAutoCaption(character: BulkCharacterTarget, index: number): string {
   const prompt = FALLBACK_PROMPTS[index % FALLBACK_PROMPTS.length];
   return character.name ? `${prompt} — ${character.name}` : prompt;
@@ -57,7 +61,7 @@ export function buildBulkSchedule(
   const validChars = characters.filter((c) => Boolean(c.id));
   if (!validChars.length || !items.length) return [];
 
-  const startMs = (options.startAt ?? new Date()).getTime();
+  const startMs = (options.startAt ?? new Date()).getTime() + START_BUFFER_MS;
   const intervalMs = Math.max(1, options.intervalHours ?? 48) * 60 * 60 * 1000;
   const perCharCount = new Map<string, number>();
 
@@ -90,7 +94,7 @@ export function buildBulkCarouselSchedule(
   const validChars = characters.filter((c) => Boolean(c.id));
   if (!validChars.length || !groups.length) return [];
 
-  const startMs = (options.startAt ?? new Date()).getTime();
+  const startMs = (options.startAt ?? new Date()).getTime() + START_BUFFER_MS;
   const intervalMs = Math.max(1, options.intervalHours ?? 48) * 60 * 60 * 1000;
   const perCharCount = new Map<string, number>();
 
