@@ -172,16 +172,17 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
             <EsogramLogo tone={theme.isDark ? 'light' : 'dark'} markWidth={compactWeb ? 30 : 38} fontSize={23} showWordmark={!compactWeb} />
           </Pressable>
           {([
-            { key: 'home', label: 'Home', icon: 'home-outline' },
-            { key: 'search', label: 'Search', icon: 'search-outline' },
-            { key: 'explore', label: 'Explore', icon: 'compass-outline' },
-            { key: 'reels', label: 'Reels', icon: 'film-outline' },
-            { key: 'messages', label: 'Messages', icon: 'paper-plane-outline' },
-            { key: 'notifications', label: 'Notifications', icon: 'heart-outline' },
-            { key: 'create', label: 'Create', icon: 'add-circle-outline' },
-            { key: 'profile', label: 'Profile', icon: 'person-outline' },
+            { key: 'home', label: 'Home', icon: 'home-outline', activeIcon: 'home' },
+            { key: 'search', label: 'Search', icon: 'search-outline', activeIcon: 'search' },
+            { key: 'explore', label: 'Explore', icon: 'compass-outline', activeIcon: 'compass' },
+            { key: 'reels', label: 'Reels', icon: 'film-outline', activeIcon: 'film' },
+            { key: 'messages', label: 'Messages', icon: 'paper-plane-outline', activeIcon: 'paper-plane' },
+            { key: 'notifications', label: 'Notifications', icon: 'heart-outline', activeIcon: 'heart' },
+            { key: 'create', label: 'Create', icon: 'add-circle-outline', activeIcon: 'add-circle' },
+            { key: 'profile', label: 'Profile', icon: 'person-outline', activeIcon: 'person' },
           ] as const).map((item) => {
             const selected = item.key === activeRoute;
+            const badgeCount = item.key === 'messages' ? unreadDMs : item.key === 'notifications' ? unreadNotifications : 0;
             const onPress = () => {
               if (item.key === 'home' || item.key === 'explore' || item.key === 'reels' || item.key === 'profile') press(item.key);
               else if (item.key === 'create') { lightHaptic(); openCamera(); }
@@ -190,17 +191,27 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
               else go('/search');
             };
             return (
-              <Pressable key={item.key} onPress={onPress} accessibilityRole="button" accessibilityLabel={item.label} accessibilityState={selected ? { selected: true } : undefined} style={({ pressed }) => [styles.desktopItem, compactWeb && styles.desktopCompactItem, pressed && { backgroundColor: theme.surfaceAlt }]}>
+              <Pressable
+                key={item.key}
+                onPress={onPress}
+                accessibilityRole="button"
+                accessibilityLabel={item.label}
+                accessibilityState={selected ? { selected: true } : undefined}
+                style={({ pressed }) => [
+                  styles.desktopItem,
+                  compactWeb && styles.desktopCompactItem,
+                  selected && { backgroundColor: theme.surface },
+                  pressed && { backgroundColor: theme.surfaceAlt },
+                ]}>
                 <View style={styles.desktopIconWrap}>
-                  {item.key === 'profile' ? <EsogramAvatar imageUrl={myAvatar} username={me} size={26} fallbackIcon="person" ringColor={ring ? theme.accent : undefined} ringWidth={1} /> : <Ionicons name={item.icon} size={26} color={theme.text} />}
-                  {item.key === 'messages' && unreadDMs > 0 ? (
+                  {item.key === 'profile' ? (
+                    <EsogramAvatar imageUrl={myAvatar} username={me} size={26} fallbackIcon="person" ringColor={ring ? theme.accent : undefined} ringWidth={1} />
+                  ) : (
+                    <Ionicons name={selected ? item.activeIcon : item.icon} size={26} color={theme.text} />
+                  )}
+                  {badgeCount > 0 ? (
                     <View style={[styles.desktopBadge, { borderColor: theme.background }]}>
-                      <Text style={styles.desktopBadgeText}>{unreadDMs > 9 ? '9+' : unreadDMs}</Text>
-                    </View>
-                  ) : null}
-                  {item.key === 'notifications' && unreadNotifications > 0 ? (
-                    <View style={[styles.desktopBadge, { borderColor: theme.background }]}>
-                      <Text style={styles.desktopBadgeText}>{unreadNotifications > 9 ? '9+' : unreadNotifications}</Text>
+                      <Text style={styles.desktopBadgeText}>{badgeCount > 9 ? '9+' : badgeCount}</Text>
                     </View>
                   ) : null}
                 </View>
@@ -208,9 +219,18 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
               </Pressable>
             );
           })}
-          <Pressable onPress={() => go('/settings')} accessibilityRole="button" accessibilityLabel="Settings" style={[styles.desktopItem, styles.desktopSettings, compactWeb && styles.desktopCompactItem]}>
+          <Pressable
+            onPress={() => go('/settings')}
+            accessibilityRole="button"
+            accessibilityLabel="More"
+            style={({ pressed }) => [
+              styles.desktopItem,
+              styles.desktopSettings,
+              compactWeb && styles.desktopCompactItem,
+              pressed && { backgroundColor: theme.surfaceAlt },
+            ]}>
             <Ionicons name="menu-outline" size={26} color={theme.text} />
-            {!compactWeb ? <Text style={[styles.desktopLabel, { color: theme.text }]}>Settings</Text> : null}
+            {!compactWeb ? <Text style={[styles.desktopLabel, { color: theme.text }]}>More</Text> : null}
           </Pressable>
         </View>
       ) : (
