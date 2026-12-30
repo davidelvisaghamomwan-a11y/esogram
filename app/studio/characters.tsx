@@ -788,8 +788,6 @@ export default function AiCharactersScreen() {
     );
   }
 
-  const tabs = managed === null ? [{ key: 'posts' as CenterTab, label: 'Posts' }] : STAFF_TABS;
-
   function sectionChips<T extends string>(items: { key: T; label: string }[], current: T, pick: (key: T) => void) {
     return (
       <ScrollView
@@ -816,7 +814,7 @@ export default function AiCharactersScreen() {
           {!staffPosts ? <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => goBack('/studio')} style={styles.back}>
             <Text style={{ color: theme.text }}>Back</Text>
           </Pressable> : null}
-          <Text style={[styles.title, { color: theme.text }]}>AI Characters Center</Text>
+          <Text style={[styles.title, { color: theme.text }]}>AI Studio</Text>
         </View>
         {managed !== null ? (
           <View style={styles.row}>
