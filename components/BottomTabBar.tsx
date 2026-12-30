@@ -191,10 +191,20 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
             };
             return (
               <Pressable key={item.key} onPress={onPress} accessibilityRole="button" accessibilityLabel={item.label} accessibilityState={selected ? { selected: true } : undefined} style={({ pressed }) => [styles.desktopItem, compactWeb && styles.desktopCompactItem, pressed && { backgroundColor: theme.surfaceAlt }]}>
-                {item.key === 'profile' ? <EsogramAvatar imageUrl={myAvatar} username={me} size={26} fallbackIcon="person" ringColor={ring ? theme.accent : undefined} ringWidth={1} /> : <Ionicons name={item.icon} size={26} color={theme.text} />}
+                <View style={styles.desktopIconWrap}>
+                  {item.key === 'profile' ? <EsogramAvatar imageUrl={myAvatar} username={me} size={26} fallbackIcon="person" ringColor={ring ? theme.accent : undefined} ringWidth={1} /> : <Ionicons name={item.icon} size={26} color={theme.text} />}
+                  {item.key === 'messages' && unreadDMs > 0 ? (
+                    <View style={[styles.desktopBadge, { borderColor: theme.background }]}>
+                      <Text style={styles.desktopBadgeText}>{unreadDMs > 9 ? '9+' : unreadDMs}</Text>
+                    </View>
+                  ) : null}
+                  {item.key === 'notifications' && unreadNotifications > 0 ? (
+                    <View style={[styles.desktopBadge, { borderColor: theme.background }]}>
+                      <Text style={styles.desktopBadgeText}>{unreadNotifications > 9 ? '9+' : unreadNotifications}</Text>
+                    </View>
+                  ) : null}
+                </View>
                 {!compactWeb ? <Text style={[styles.desktopLabel, { color: theme.text, fontWeight: selected ? '700' : '400' }]}>{item.label}</Text> : null}
-                {item.key === 'messages' && unreadDMs > 0 && !compactWeb ? <Text style={[styles.desktopCount, { color: theme.accent }]}>{unreadDMs > 9 ? '9+' : unreadDMs}</Text> : null}
-                {item.key === 'notifications' && unreadNotifications > 0 && !compactWeb ? <Text style={[styles.desktopCount, { color: theme.accent }]}>{unreadNotifications > 9 ? '9+' : unreadNotifications}</Text> : null}
               </Pressable>
             );
           })}
@@ -407,6 +417,21 @@ const styles = StyleSheet.create({
   desktopLogo: { minHeight: 76, justifyContent: 'center', paddingHorizontal: 10, marginBottom: 12 },
   desktopItem: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 12, borderRadius: 8, marginBottom: 4 },
   desktopCompactItem: { justifyContent: 'center', paddingHorizontal: 0 },
+  desktopIconWrap: { position: 'relative', width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
+  desktopBadge: {
+    position: 'absolute',
+    top: -5,
+    right: -7,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    backgroundColor: '#FF3040',
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  desktopBadgeText: { color: '#FFFFFF', fontSize: 10, fontWeight: '700' },
   desktopLabel: { fontSize: 16, flexShrink: 1 },
   desktopCount: { fontSize: 12, fontWeight: '700', marginLeft: 'auto' },
   desktopSettings: { marginTop: 'auto' },
