@@ -7,7 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import { ApiError } from '@/lib/api';
-import { aiCharacters, type AiAdminFollowCheck, type AiCharacter, type AiCharacterEntry, type CharacterComment, type HighlightAdminCharacter, type HighlightAdminEntry, type HighlightCheckResult, type InstagramImportJob, type InstagramImportProfile, type ManagedAiCharacter, type ScheduledAiFolder, type ScheduledAiPost, type GoogleDriveFolder, type GoogleDriveConnection } from '@/lib/aiCharactersApi';
+import { aiCharacters, type AiAdminFollowCheck, type AiCharacter, type AiCharacterEntry, type CharacterComment, type HighlightAdminCharacter, type HighlightAdminEntry, type HighlightCheckResult, type InstagramImportJob, type InstagramImportProfile, type ManagedAiCharacter, type ScheduledAiFolder, type ScheduledAiPost, type GoogleDriveFolder, type GoogleDriveFile, type GoogleDriveConnection } from '@/lib/aiCharactersApi';
 import { defaultLocalSchedule, localScheduleToIso } from '@/lib/aiSchedule';
 import { confirm } from '@/utils/confirm';
 import { goBack } from '@/utils/navigation';
@@ -67,6 +67,7 @@ export default function AiCharactersScreen() {
   const [importOpen, setImportOpen] = useState(false);
   const [googleDrive, setGoogleDrive] = useState<GoogleDriveConnection>({ connected: false, email: null, connectedAt: null });
   const [googleDriveFolders, setGoogleDriveFolders] = useState<GoogleDriveFolder[]>([]);
+  const [googleDriveFiles, setGoogleDriveFiles] = useState<GoogleDriveFile[]>([]);
   const [googleDriveParent, setGoogleDriveParent] = useState<{ id: string; name: string } | null>(null);
   const [googleDriveLoading, setGoogleDriveLoading] = useState(false);
 
@@ -202,19 +203,22 @@ export default function AiCharactersScreen() {
     setGoogleDrive(status);
     if (!status.connected) {
       setGoogleDriveFolders([]);
+      setGoogleDriveFiles([]);
       setGoogleDriveParent(null);
       return;
     }
-    const result = await aiCharacters.googleDriveFolders();
+    const [result, media] = await Promise.all([aiCharacters.googleDriveFolders(), aiCharacters.googleDriveFiles()]);
     setGoogleDriveFolders(Array.isArray(result.folders) ? result.folders : []);
+    setGoogleDriveFiles(Array.isArray(media.files) ? media.files : []);
     setGoogleDriveParent(null);
   }, []);
 
   const loadGoogleDriveFolders = useCallback(async (parentId?: string, parentName?: string) => {
     setGoogleDriveLoading(true);
     try {
-      const result = await aiCharacters.googleDriveFolders(parentId);
+      const [result, media] = await Promise.all([aiCharacters.googleDriveFolders(parentId), aiCharacters.googleDriveFiles(parentId)]);
       setGoogleDriveFolders(Array.isArray(result.folders) ? result.folders : []);
+      setGoogleDriveFiles(Array.isArray(media.files) ? media.files : []);
       setGoogleDriveParent(parentId ? { id: parentId, name: parentName || 'Folder' } : null);
     } finally {
       setGoogleDriveLoading(false);
@@ -1439,14 +1443,31 @@ export default function AiCharactersScreen() {
                         ) : <Text style={{ color: theme.text, fontWeight: '700' }}>My Drive folders</Text>}
                         {googleDriveParent ? <Text style={{ color: theme.textMuted }}> / {googleDriveParent.name}</Text> : null}
                       </View>
-                      {googleDriveLoading ? <ActivityIndicator color={theme.ai} /> : googleDriveFolders.length ? googleDriveFolders.map((folder) => (
-                        <Pressable key={folder.id} onPress={() => void loadGoogleDriveFolders(folder.id, folder.name)} style={[styles.row, { minHeight: 44, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}>
-                          <Ionicons name="folder-outline" size={20} color={theme.ai} />
-                          <Text style={[styles.grow, { color: theme.text }]}>{folder.name}</Text>
-                          <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
-                        </Pressable>
-                      )) : <Text style={{ color: theme.textMuted }}>No folders found here.</Text>}
-                      {button('Refresh folders', () => void perform(async () => { await loadGoogleDriveFolders(googleDriveParent?.id, googleDriveParent?.name); }))}
+                      {googleDriveLoading ? <ActivityIndicator color={theme.ai} /> : (
+                        <>
+                          {googleDriveFolders.map((folder) => (
+                            <Pressable key={folder.id} onPress={() => void loadGoogleDriveFolders(folder.id, folder.name)} style={[styles.row, { minHeight: 44, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}>
+                              <Ionicons name="folder-outline" size={20} color={theme.ai} />
+                              <Text style={[styles.grow, { color: theme.text }]}>{folder.name}</Text>
+                              <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
+                            </Pressable>
+                          ))}
+                          {googleDriveFiles.map((file) => {
+                            const isVideo = file.mimeType.startsWith('video/');
+                            return (
+                              <View key={file.id} style={[styles.row, { minHeight: 44, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}>
+                                <Ionicons name={isVideo ? 'videocam-outline' : 'image-outline'} size={20} color={theme.textMuted} />
+                                <View style={styles.grow}>
+                                  <Text style={{ color: theme.text }} numberOfLines={1}>{file.name}</Text>
+                                  <Text style={{ color: theme.textMuted, fontSize: 12 }}>{isVideo ? 'Video' : 'Photo'}{file.size ? ` · ${(Number(file.size) / (1024 * 1024)).toFixed(1)} MB` : ''}</Text>
+                                </View>
+                              </View>
+                            );
+                          })}
+                          {!googleDriveFolders.length && !googleDriveFiles.length ? <Text style={{ color: theme.textMuted }}>No folders, photos or videos found here.</Text> : null}
+                        </>
+                      )}
+                      {button('Refresh', () => void perform(async () => { await loadGoogleDriveFolders(googleDriveParent?.id, googleDriveParent?.name); }))}
                       {button('Disconnect Google Drive', () => void perform(async () => {
                         await aiCharacters.googleDriveDisconnect();
                         await refreshGoogleDrive();
