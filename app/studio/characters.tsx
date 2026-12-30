@@ -1262,6 +1262,123 @@ export default function AiCharactersScreen() {
                 {uploadPanel}
                 <View style={box}>
                   <Text style={[styles.heading, { color: theme.text }]}>{open ? `Replying to ${open.author_name}` : 'Write a post'}</Text>
+              {open ? (
+                <>
+                  <Text style={{ color: theme.textMuted }} numberOfLines={3}>{open.body}</Text>
+                  {replies?.length ? replies.map((reply) => (
+                    <View key={reply.id} style={[box, { backgroundColor: theme.background }]}>
+                      {button(reply.author_name, () => chooseFilter(reply.character_id))}
+                      <Text style={{ color: theme.text }}>{reply.body}</Text>
+                      {button('Delete reply', () => void perform(async () => {
+                        if (!await confirm({ title: 'Delete this reply?', message: 'This cannot be undone.', confirmLabel: 'Delete', destructive: true })) return;
+                        await aiCharacters.removeReply(reply.id);
+                        setReplies((current) => current?.filter((item) => item.id !== reply.id) ?? []);
+                      }), false, false, true)}
+                    </View>
+                  )) : <Text style={{ color: theme.textMuted }}>No replies yet.</Text>}
+                  {button('Write a new post instead', () => { setOpen(null); setReplies(null); resetComposer(); })}
+                </>
+              ) : null}
+              <Text style={{ color: theme.textMuted }}>Choose which active character writes this {open ? 'reply' : 'post'}.</Text>
+              <View style={styles.actions}>
+                {activeActors.map((character) => (
+                  <View key={character.id}>{button(`Write as ${character.name}`, () => {
+                    setActor(character.id);
+                    resetComposer();
+                  }, false, actor === character.id)}</View>
+                ))}
+              </View>
+              {selected ? (
+                <>
+                  {input('What should the AI write about?', brief, setBrief, 600, true)}
+                  {button('Generate draft', () => void perform(async () => {
+                    const result = await aiCharacters.draft({
+                      kind: open ? 'reply' : 'post', characterId: selected.id, postId: open?.id, brief,
+                    });
+                    setDraft(result.draft);
+                  }), !brief.trim())}
+                  {!open ? button('Generate and schedule 7 days', () => void perform(generateAndScheduleWeek), false) : null}
+                  {!open ? <Text style={{ color: theme.textMuted }}>Generates seven original AI images and captions, one per day, starting at the date and time below. Image generation may take several minutes. They are scheduled on Esogram, not Instagram.</Text> : null}
+                  {input(open ? 'Edit reply draft' : 'Edit post draft', draft, setDraft, 500, true)}
+                  {!open && <>
+                    {button(photos.length ? 'Change post photos' : 'Choose post photos', () => void selectPostPhotos())}
+                    {button(video ? 'Change post video' : 'Choose post video', () => void selectPostVideo())}
+                    {photos.length > 0 && <ScrollView horizontal accessibilityLabel="Selected post photos">
+                      {photos.map((photo, index) => <View key={`${photo.uri}-${index}`} style={styles.selectedPhoto}>
+                        <Image source={{ uri: photo.uri }} accessibilityLabel={`Selected photo ${index + 1}`} style={styles.avatarPreview} />
+                        {button(`Remove photo ${index + 1}`, () => setPhotos((current) => current.filter((_, i) => i !== index)), false, false, true)}
+                      </View>)}
+                    </ScrollView>}
+                    {video ? <View style={styles.actions}>
+                      <Text style={{ color: theme.text }} numberOfLines={1}>Video: {video.fileName}</Text>
+                      {button('Remove post video', () => { setVideo(null); setAudioId(''); setAudioName(''); setAudioArtist(''); }, false, false, true)}
+                    </View> : null}
+                    {video ? <>
+                      <Text style={{ color: theme.textMuted }}>Music in this video is added to the Esogram music catalog automatically. Song details are optional.</Text>
+                      {input('Song name (optional)', audioName, setAudioName, 160)}
+                      {input('Artist (optional)', audioArtist, setAudioArtist, 160)}
+                      {input('Existing catalogue track ID (optional)', audioId, setAudioId, 96)}
+                    </> : null}
+                    <View style={styles.actions}>
+                      {button('Post now', () => setScheduleEnabled(false), false, !scheduleEnabled)}
+                      {button('Schedule for later', () => setScheduleEnabled(true), false, scheduleEnabled)}
+                    </View>
+                    {scheduleEnabled ? <>
+                      <Text style={{ color: theme.textMuted }}>Use the local date and time on your device (24-hour clock). Posts normally publish within five minutes; paused characters wait until resumed.</Text>
+                      {input('Date (YYYY-MM-DD)', scheduleDate, setScheduleDate, 10)}
+                      {input('Time (HH:MM)', scheduleTime, setScheduleTime, 5)}
+                      {localScheduleToIso(scheduleDate, scheduleTime) ? <Text style={{ color: theme.textMuted }}>
+                        {`Scheduled for ${new Date(localScheduleToIso(scheduleDate, scheduleTime)!).toLocaleString()} (${Intl.DateTimeFormat().resolvedOptions().timeZone || 'local time'})`}
+                      </Text> : <Text style={{ color: theme.textMuted }}>Enter a valid future date and time.</Text>}
+                    </> : null}
+                  </>}
+                  {button(open ? 'Publish reply' : scheduleEnabled ? 'Schedule post' : 'Publish post', () => {
+                    if (busy) return;
+                    if (open) {
+                      void perform(async () => {
+                        await aiCharacters.reply(open.id, selected.id, draft);
+                        resetComposer();
+                        setNotice('Reply published.');
+                        setReplies((await aiCharacters.replies(open.id)).replies);
+                      });
+                      return;
+                    }
+                    let when: string | undefined;
+                    if (scheduleEnabled) {
+                      const iso = localScheduleToIso(scheduleDate, scheduleTime);
+                      if (!iso) {
+                        setError('Enter a valid future date and time.');
+                        return;
+                      }
+                      when = iso;
+                    }
+                    // Saved now and uploaded in the background: the composer is
+                    // free at once and the same layout stays on screen.
+                    enqueueAiPost({
+                      characterId: selected.id,
+                      characterName: selected.name,
+                      body: draft,
+                      photos,
+                      video,
+                      scheduledAt: when ?? null,
+                      soundtrack: video && (audioId.trim() || audioName.trim() || audioArtist.trim())
+                        ? { audioId, audioName, audioArtist }
+                        : undefined,
+                      previewUri: photos[0]?.uri ?? null,
+                    });
+                    resetComposer();
+                    setFilter('');
+                    setError('');
+                    setNotice(when ? 'Post saved and scheduled. It uploads in the background.' : 'Post saved. It uploads in the background.');
+                    goPosts('posts');
+                  }, open ? !draft.trim() : photos.length === 0 && !video)}
+                </>
+              ) : <Text style={{ color: theme.textMuted }}>Choose an active character{open ? ' other than the post author' : ''}.</Text>}
+                </View>
+              </>
+            )}
+          </>
+        )}
 
         {effectiveTab === 'posts' && managed === null && !busy && (
           <>
