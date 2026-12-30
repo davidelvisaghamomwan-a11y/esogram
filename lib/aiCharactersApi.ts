@@ -94,6 +94,7 @@ export type ScheduledAiFolder = {
 };
 export type InstagramImportUnavailable = { shortcode: string; kind: string; reason: string; url?: string | null };
 export type GoogleDriveFolder = { id: string; name: string; mimeType: 'application/vnd.google-apps.folder'; parents?: string[] };
+export type GoogleDriveFile = { id: string; name: string; mimeType: string; size?: string; thumbnailLink?: string; webViewLink?: string; modifiedTime?: string; parents?: string[] };
 export type GoogleDriveConnection = { connected: boolean; email: string | null; connectedAt: string | null };
 
 export type InstagramImportProfile = {
@@ -187,6 +188,10 @@ export const aiCharacters = {
   googleDriveFolders: (parentId?: string, pageToken?: string) =>
     apiRequest<{ folders: GoogleDriveFolder[]; nextPageToken: string | null }>(
       `${adminPath}/google-drive/folders?${new URLSearchParams({ ...(parentId ? { parentId } : {}), ...(pageToken ? { pageToken } : {}) })}`
+    ),
+  googleDriveFiles: (parentId?: string) =>
+    apiRequest<{ files: GoogleDriveFile[]; nextPageToken: string | null }>(
+      `${adminPath}/google-drive/files?${new URLSearchParams({ ...(parentId ? { parentId } : {}) })}`
     ),
   googleDriveDisconnect: () =>
     write<{ disconnected: boolean }>(`${adminPath}/google-drive/connection`, 'DELETE'),
