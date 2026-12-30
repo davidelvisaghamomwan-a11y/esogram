@@ -1945,7 +1945,7 @@ export default function AiCharactersScreen() {
                   </>
                 ) : (
                   <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 8 }}>
-                    {(managed ?? []).filter((character) => character.active).map((character) => (
+                    {(managed ?? []).map((character) => (
                       <Pressable key={character.id} accessibilityRole="button" disabled={googleDriveAttaching}
                         onPress={() => void attachGoogleDriveFile(character)}
                         style={[styles.row, styles.button, { justifyContent: 'flex-start', borderColor: theme.border, opacity: googleDriveAttaching ? 0.5 : 1 }]}>
@@ -1954,7 +1954,7 @@ export default function AiCharactersScreen() {
                         {googleDriveAttaching ? <ActivityIndicator color={theme.ai} /> : <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />}
                       </Pressable>
                     ))}
-                    {!(managed ?? []).some((character) => character.active) ? (
+                    {!(managed ?? []).length ? (
                       <Text style={{ color: theme.textMuted }}>There are no active AI characters to attach this video to.</Text>
                     ) : null}
                     <Pressable accessibilityRole="button" disabled={googleDriveAttaching} onPress={() => setGoogleDriveChoosingCharacter(false)} style={styles.button}>
