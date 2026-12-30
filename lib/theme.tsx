@@ -94,6 +94,10 @@ export type ThemeColors = {
   overlayScrim: string;
   /** Google brand blue, the same in both themes. */
   google: string;
+  /** Google sign-in button: surface, outline and label, the same in both themes. */
+  googleSurface: string;
+  googleBorder: string;
+  googleText: string;
   /** Facebook brand blue, the same in both themes. */
   facebook: string;
   giftAccent: string;
@@ -205,6 +209,9 @@ const LIGHT: ThemeColors = {
   overlayFill: 'rgba(255, 255, 255, 0.18)',
   overlayScrim: 'rgba(0, 0, 0, 0.28)',
   google: '#4285F4',
+  googleSurface: '#FFFFFF',
+  googleBorder: '#DADCE0',
+  googleText: '#3C4043',
   facebook: '#385185',
   giftAccent: '#D69A00',
   giftSurface: '#7A4A00',
@@ -287,6 +294,9 @@ const DARK: ThemeColors = {
   overlayFill: 'rgba(255, 255, 255, 0.18)',
   overlayScrim: 'rgba(0, 0, 0, 0.28)',
   google: '#4285F4',
+  googleSurface: '#FFFFFF',
+  googleBorder: '#DADCE0',
+  googleText: '#3C4043',
   facebook: '#5C7BAF',
   giftAccent: '#FFC107',
   giftSurface: '#5C3900',

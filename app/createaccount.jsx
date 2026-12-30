@@ -1,12 +1,9 @@
 import { useEffect, useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
 import * as WebBrowser from 'expo-web-browser';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import {
-  ActivityIndicator,
-  Image,
   Platform,
   Pressable,
-  ScrollView,
   Text,
   TextInput,
   TouchableOpacity,
@@ -15,10 +12,8 @@ import {
 import { router } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
-import { TOUCH_TARGET, useLayout } from '@/lib/layout';
-import { type } from '@/lib/typography';
-import { LanguageMenu } from '@/components/LanguageMenu';
-import { EsogramLogo } from '@/components/EsogramLogo';
+import { TOUCH_TARGET } from '@/lib/layout';
+import { AuthField, AuthGoogleButton, AuthHeroLayout, AuthOrDivider, AuthPrimaryButton } from '@/components/auth/AuthHeroLayout';
 import {
   ApiError,
   beginGoogleRedirectSignIn,
@@ -47,9 +42,6 @@ WebBrowser.maybeCompleteAuthSession();
 const Createaccount = () => {
   const theme = useTheme();
   const styles = makeStyles(theme);
-  const { width, gutter } = useLayout();
-  const logoWidth = Math.round(Math.min(160, Math.max(112, width * 0.4)));
-  const logoFont = Math.round(Math.min(44, Math.max(32, width * 0.12)));
 
   const { t } = useLanguage();
 
@@ -273,361 +265,264 @@ const Createaccount = () => {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }} edges={['top', 'bottom']}>
-<View style={styles.screen}>
-      <View style={styles.header}>
-        <Pressable
-          onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
-          style={styles.iconButton}
-          accessibilityRole="button"
-          accessibilityLabel="Back">
-          <Image
-            source={require('@/assets/images/arrow-left.png')}
-            style={styles.backArrow}
-          />
-        </Pressable>
-        <LanguageMenu />
-      </View>
-
-      <ScrollView
-        contentContainerStyle={[styles.content, { paddingHorizontal: gutter }]}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}>
-        <View style={styles.logo}>
-          <EsogramLogo
-            markWidth={logoWidth}
-            fontSize={logoFont}
-            tone={theme.isDark ? 'light' : 'dark'}
-            stacked
-          />
-        </View>
-
-        <Text style={styles.helper}>{t.createAccount.helper}</Text>
-
-        <TouchableOpacity
-          style={styles.googleRow}
-          onPress={handleGoogleLogin}
-          disabled={busy || googleBusy}
-          accessibilityRole="button"
-          accessibilityLabel="Continue with Google">
-          {googleBusy ? (
-            <ActivityIndicator color={theme.google} />
-          ) : (
-            <Text style={[styles.googleG, { color: theme.google }]}>G</Text>
-          )}
-          <Text style={[styles.googleLabel, type.bodyStrong]}>Continue with Google</Text>
-        </TouchableOpacity>
-
-        <View style={styles.orRow}>
-          <View style={styles.orLine} />
-          <Text style={styles.orText}>{t.login.or}</Text>
-          <View style={styles.orLine} />
-        </View>
-
-        <TextInput
-          placeholder={t.createAccount.emailPlaceholder}
-          placeholderTextColor={theme.textMuted}
-          value={email}
-          onChangeText={setEmail}
-          keyboardType="email-address"
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={styles.field}
-        />
-        <View style={styles.nameRow}>
-          <TextInput
-            placeholder="Surname"
-            placeholderTextColor={theme.textMuted}
-            value={surname}
-            onChangeText={setSurname}
-            autoCapitalize="words"
-            autoCorrect={false}
-            textContentType="familyName"
-            autoComplete="family-name"
-            accessibilityLabel="Surname"
-            style={[styles.field, styles.nameField]}
-          />
-          <TextInput
-            placeholder="Name"
-            placeholderTextColor={theme.textMuted}
-            value={firstName}
-            onChangeText={setFirstName}
-            autoCapitalize="words"
-            autoCorrect={false}
-            textContentType="givenName"
-            autoComplete="given-name"
-            accessibilityLabel="Name"
-            style={[styles.field, styles.nameField]}
-          />
-        </View>
-        <TextInput
-          placeholder={t.createAccount.usernamePlaceholder}
-          placeholderTextColor={theme.textMuted}
-          value={username}
-          onChangeText={(value) => { setUsername(value); setUsernameStatus(''); }}
-          onEndEditing={() => checkUsername(username)}
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={styles.field}
-        />
-        {handleProblem ? (
-          <Text style={[styles.usernameStatus, styles.usernameBad]}>{handleProblem}</Text>
-        ) : checkingUsername ? (
-          <Text style={styles.usernameStatus}>Checking username…</Text>
-        ) : usernameStatus ? (
-          <Text
-            style={[
-              styles.usernameStatus,
-              usernameStatus === USERNAME_AVAILABLE ? styles.usernameOk : null,
-            ]}>
-            {usernameStatus === USERNAME_AVAILABLE ? '✓ ' : ''}
-            {usernameStatus}
-          </Text>
-        ) : null}
-        <View style={styles.dobSection}>
-          <DateOfBirthField
-            value={dob}
-            onChange={(next) => {
-              setDob(next);
-              setError('');
-            }}
-            hint="Required. Only you can see this."
-          />
-        </View>
-        <Text style={[styles.fieldLabel, type.overline]}>Gender</Text>
-        <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
-          {['Male', 'Female', 'Prefer not to say'].map((option) => {
-            const active = gender === option;
-            return (
-              <Pressable
-                key={option}
-                onPress={() => setGender(option)}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                style={{
-                  paddingHorizontal: 12,
-                  paddingVertical: 8,
-                  borderRadius: 18,
-                  borderWidth: 1,
-                  borderColor: active ? theme.text : theme.border,
-                  backgroundColor: active ? theme.text : theme.background,
-                }}>
-                <Text style={{ color: active ? theme.background : theme.text, fontWeight: '600' }}>{option}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-        <View style={styles.passwordRow}>
-          <TextInput
-            placeholder={t.createAccount.passwordPlaceholder}
-            placeholderTextColor={theme.textMuted}
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry={!showPassword}
-            autoCapitalize="none"
-            autoCorrect={false}
-            style={styles.passwordInput}
-          />
-          <TouchableOpacity
-            onPress={() => setShowPassword((shown) => !shown)}
-            style={styles.showButton}
-            accessibilityRole="button">
-            <Text style={styles.showLabel}>
-              {showPassword ? t.login.hide : t.login.show}
-            </Text>
+    <AuthHeroLayout
+      compactHero
+      onBack={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+      footer={
+        <View style={styles.footerRow}>
+          <Text style={styles.footerText}>{t.createAccount.haveAccountLink} </Text>
+          <TouchableOpacity onPress={() => router.replace('/')} style={styles.footerTap}>
+            <Text style={styles.footerLink}>{t.createAccount.logIn}</Text>
           </TouchableOpacity>
         </View>
+      }>
+      <Text style={styles.title}>{t.createAccount.title}</Text>
+      <Text style={styles.helper}>{t.createAccount.helper}</Text>
 
-        {error ? <Text style={styles.error}>{error}</Text> : null}
+      <AuthGoogleButton
+        label="Continue with Google"
+        onPress={handleGoogleLogin}
+        disabled={busy || googleBusy}
+        busy={googleBusy}
+        accessibilityLabel="Continue with Google"
+      />
 
-        <TouchableOpacity
-          style={[styles.primaryButton, busy && styles.primaryButtonBusy]}
-          onPress={handleCreate}
-          disabled={busy}>
-          {busy ? (
-            <ActivityIndicator color={theme.onAccent} />
-          ) : (
-            <Text style={[styles.primaryLabel, type.button]}>{t.createAccount.next}</Text>
-          )}
-        </TouchableOpacity>
+      <AuthOrDivider label={t.login.or} />
 
-        <Text style={styles.terms}>{t.createAccount.terms}</Text>
-      </ScrollView>
+      <AuthField
+        icon="mail-outline"
+        placeholder={t.createAccount.emailPlaceholder}
+        value={email}
+        onChangeText={setEmail}
+        keyboardType="email-address"
+        autoCapitalize="none"
+        autoCorrect={false}
+      />
 
-      <View style={styles.footer}>
-        <Text style={styles.footerText}>{t.createAccount.haveAccountLink} </Text>
-        <TouchableOpacity onPress={() => router.replace('/')} style={styles.footerTap}>
-          <Text style={[styles.footerLink, type.bodyStrong]}>{t.createAccount.logIn}</Text>
-        </TouchableOpacity>
+      <View style={styles.nameRow}>
+        <AuthField
+          icon="person-outline"
+          placeholder="Surname"
+          value={surname}
+          onChangeText={setSurname}
+          autoCapitalize="words"
+          autoCorrect={false}
+          textContentType="familyName"
+          autoComplete="family-name"
+          accessibilityLabel="Surname"
+          containerStyle={styles.nameField}
+        />
+        <AuthField
+          icon="person-outline"
+          placeholder="Name"
+          value={firstName}
+          onChangeText={setFirstName}
+          autoCapitalize="words"
+          autoCorrect={false}
+          textContentType="givenName"
+          autoComplete="given-name"
+          accessibilityLabel="Name"
+          containerStyle={styles.nameField}
+        />
       </View>
-    </View>
-</SafeAreaView>
+
+      <AuthField
+        icon="at-outline"
+        placeholder={t.createAccount.usernamePlaceholder}
+        value={username}
+        onChangeText={(value) => {
+          setUsername(value);
+          setUsernameStatus('');
+        }}
+        onEndEditing={() => checkUsername(username)}
+        autoCapitalize="none"
+        autoCorrect={false}
+      />
+      {handleProblem ? (
+        <Text style={[styles.usernameStatus, styles.usernameBad]}>{handleProblem}</Text>
+      ) : checkingUsername ? (
+        <Text style={styles.usernameStatus}>Checking username…</Text>
+      ) : usernameStatus ? (
+        <Text
+          style={[
+            styles.usernameStatus,
+            usernameStatus === USERNAME_AVAILABLE ? styles.usernameOk : null,
+          ]}>
+          {usernameStatus === USERNAME_AVAILABLE ? '✓ ' : ''}
+          {usernameStatus}
+        </Text>
+      ) : null}
+
+      <View style={styles.dobSection}>
+        <DateOfBirthField
+          value={dob}
+          onChange={(next) => {
+            setDob(next);
+            setError('');
+          }}
+          hint="Required. Only you can see this."
+        />
+      </View>
+
+      <Text style={styles.fieldLabel}>Gender</Text>
+      <View style={styles.genderRow}>
+        {['Male', 'Female', 'Prefer not to say'].map((option) => {
+          const active = gender === option;
+          return (
+            <Pressable
+              key={option}
+              onPress={() => setGender(option)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              style={[
+                styles.genderChip,
+                {
+                  borderColor: active ? theme.gradientPink : theme.border,
+                  backgroundColor: active ? theme.gradientPink : theme.background,
+                },
+              ]}>
+              <Text style={[styles.genderChipText, { color: active ? theme.onAccent : theme.text }]}>
+                {option}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <AuthField
+        icon="lock-closed-outline"
+        placeholder={t.login.password}
+        value={password}
+        onChangeText={setPassword}
+        secureTextEntry={!showPassword}
+        autoCapitalize="none"
+        autoCorrect={false}
+        right={
+          <TouchableOpacity
+            onPress={() => setShowPassword((shown) => !shown)}
+            style={styles.eyeButton}
+            accessibilityRole="button"
+            accessibilityLabel={showPassword ? t.login.hide : t.login.show}>
+            <Ionicons
+              name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+              size={19}
+              color={theme.textMuted}
+            />
+          </TouchableOpacity>
+        }
+      />
+      <Text style={styles.passwordHint}>{t.createAccount.passwordHint}</Text>
+
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+
+      <AuthPrimaryButton
+        label={t.createAccount.next}
+        onPress={handleCreate}
+        busy={busy}
+        disabled={busy}
+      />
+
+      <Text style={styles.terms}>{t.createAccount.terms}</Text>
+    </AuthHeroLayout>
   );
 };
 
 const makeStyles = (theme) => ({
-  screen: {
-    flex: 1,
-    backgroundColor: theme.background,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 4,
-    paddingHorizontal: 8,
-  },
-  iconButton: {
-    width: TOUCH_TARGET,
-    height: TOUCH_TARGET,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  backArrow: {
-    width: 24,
-    height: 24,
-    resizeMode: 'contain',
-  },
-  content: {
-    paddingTop: 8,
-    paddingBottom: 24,
-  },
-  logo: {
-    alignSelf: 'center',
+  title: {
+    color: theme.text,
+    fontSize: 27,
+    fontWeight: '800',
+    letterSpacing: -0.4,
+    marginBottom: 6,
   },
   helper: {
+    color: theme.textMuted,
     fontSize: 14,
-    color: theme.textMuted,
-    textAlign: 'center',
-    marginTop: 16,
-    marginBottom: 18,
-    lineHeight: 19,
-  },
-  googleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    minHeight: TOUCH_TARGET,
-    backgroundColor: theme.elevated,
-    borderWidth: 1,
-    borderColor: theme.border,
-    borderRadius: 8,
-  },
-  googleG: {
-    fontSize: 20,
-    fontWeight: '700',
-  },
-  googleLabel: {
-    color: theme.text,
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  orRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 18,
-    marginTop: 18,
-    marginBottom: 8,
-  },
-  orLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: theme.border,
-  },
-  orText: {
-    color: theme.textMuted,
-    fontSize: 13,
-    fontWeight: '600',
+    lineHeight: 20,
+    marginBottom: 16,
   },
   nameRow: {
     flexDirection: 'row',
-    gap: 12,
+    gap: 10,
   },
   nameField: {
     flex: 1,
   },
-  dobSection: {
-    marginTop: 18,
-  },
-  field: {
-    borderBottomWidth: 1,
-    borderBottomColor: theme.border,
-    minHeight: TOUCH_TARGET,
-    paddingVertical: 14,
-    fontSize: 15,
-    color: theme.text,
-  },
-  usernameStatus: { color: theme.textMuted, fontSize: 12, marginTop: 6 },
-  usernameOk: { color: '#2E7D32', fontWeight: '600' },
-  usernameBad: { color: theme.danger },
-  fieldLabel: {
+  usernameStatus: {
     color: theme.textMuted,
     fontSize: 12,
+    marginTop: -4,
+    marginBottom: 10,
+    paddingHorizontal: 6,
+  },
+  usernameOk: {
+    color: theme.success,
     fontWeight: '600',
-    marginTop: 20,
-    marginBottom: 6,
   },
-  passwordRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: theme.border,
+  usernameBad: {
+    color: theme.danger,
   },
-  passwordInput: {
-    flex: 1,
-    minHeight: TOUCH_TARGET,
-    paddingVertical: 14,
-    fontSize: 15,
-    color: theme.text,
+  dobSection: {
+    marginTop: 4,
+    marginBottom: 14,
   },
-  showButton: {
-    minWidth: TOUCH_TARGET,
-    minHeight: TOUCH_TARGET,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingLeft: 8,
-  },
-  showLabel: {
+  fieldLabel: {
     color: theme.textMuted,
     fontSize: 13,
+    fontWeight: '700',
+    marginBottom: 8,
+    paddingHorizontal: 4,
+  },
+  genderRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 14,
+  },
+  genderChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 22,
+    borderWidth: 1,
+    minHeight: TOUCH_TARGET,
+    justifyContent: 'center',
+  },
+  genderChipText: {
+    fontSize: 14,
     fontWeight: '600',
+  },
+  eyeButton: {
+    minWidth: 40,
+    minHeight: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  passwordHint: {
+    color: theme.textMuted,
+    fontSize: 12,
+    marginTop: -6,
+    marginBottom: 10,
+    paddingHorizontal: 6,
   },
   error: {
     color: theme.danger,
     fontSize: 13,
-    marginTop: 12,
-  },
-  primaryButton: {
-    backgroundColor: theme.accent,
-    borderRadius: 8,
-    minHeight: TOUCH_TARGET,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 22,
-  },
-  primaryButtonBusy: {
-    opacity: 0.6,
-  },
-  primaryLabel: {
-    color: theme.onAccent,
-    fontWeight: '600',
-    fontSize: 15,
+    marginTop: 2,
+    marginBottom: 6,
+    textAlign: 'center',
   },
   terms: {
     fontSize: 12,
     color: theme.textMuted,
     textAlign: 'center',
-    marginTop: 18,
+    marginTop: 14,
     lineHeight: 17,
+    paddingHorizontal: 4,
   },
-  footer: {
+  footerRow: {
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    paddingBottom: 12,
-    borderTopWidth: 1,
-    borderTopColor: theme.border,
   },
   footerTap: {
     minHeight: TOUCH_TARGET,
@@ -639,9 +534,9 @@ const makeStyles = (theme) => ({
     fontSize: 14,
   },
   footerLink: {
-    color: theme.accent,
+    color: theme.gradientPink,
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '700',
   },
 });
 

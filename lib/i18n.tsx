@@ -52,6 +52,7 @@ export type Strings = {
   login: {
     menuTitle: string;
     changeLanguage: string;
+    welcomeBack: string;
     username: string;
     password: string;
     submit: string;
@@ -90,6 +91,7 @@ export type Strings = {
     helper: string;
     usernamePlaceholder: string;
     passwordPlaceholder: string;
+    passwordHint: string;
     emailPlaceholder: string;
     namePlaceholder: string;
     notice: string;
@@ -339,6 +341,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
     login: {
       menuTitle: 'Choose your language',
       changeLanguage: 'Change language',
+      welcomeBack: 'Welcome back',
       username: 'Email address',
       password: 'Password',
       submit: 'Log in',
@@ -378,6 +381,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       helper: 'Pick a username and a password. You can add a photo and a bio later.',
       usernamePlaceholder: 'Username',
       passwordPlaceholder: 'Password (at least 8 characters)',
+      passwordHint: 'At least 8 characters.',
       emailPlaceholder: 'Email address',
       namePlaceholder: 'Name (optional)',
       notice: 'By continuing you agree to keep it kind and to post only your own photos.',
@@ -625,6 +629,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
     login: {
       menuTitle: 'Elige tu idioma',
       changeLanguage: 'Cambiar idioma',
+      welcomeBack: 'Te damos la bienvenida',
       username: 'Correo electrónico',
       password: 'Contraseña',
       submit: 'Iniciar sesión',
@@ -664,6 +669,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       helper: 'Elige un usuario y una contraseña. Puedes añadir una foto y una biografía después.',
       usernamePlaceholder: 'Usuario',
       passwordPlaceholder: 'Contraseña (mínimo 8 caracteres)',
+      passwordHint: 'Mínimo 8 caracteres.',
       emailPlaceholder: 'Correo electrónico',
       namePlaceholder: 'Nombre (opcional)',
       notice: 'Al continuar aceptas ser amable y publicar solo tus propias fotos.',
@@ -911,6 +917,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
     login: {
       menuTitle: 'Choisissez votre langue',
       changeLanguage: 'Changer de langue',
+      welcomeBack: 'Content de te revoir',
       username: 'Adresse e-mail',
       password: 'Mot de passe',
       submit: 'Se connecter',
@@ -950,6 +957,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       helper: "Choisis un nom d'utilisateur et un mot de passe. Tu pourras ajouter une photo et une bio plus tard.",
       usernamePlaceholder: "Nom d'utilisateur",
       passwordPlaceholder: 'Mot de passe (8 caractères minimum)',
+      passwordHint: '8 caractères minimum.',
       emailPlaceholder: 'Adresse e-mail',
       namePlaceholder: 'Nom (facultatif)',
       notice: 'En continuant, tu t’engages à rester bienveillant et à ne publier que tes propres photos.',
@@ -1197,6 +1205,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
     login: {
       menuTitle: 'Wähle deine Sprache',
       changeLanguage: 'Sprache ändern',
+      welcomeBack: 'Willkommen zurück',
       username: 'E-Mail-Adresse',
       password: 'Passwort',
       submit: 'Anmelden',
@@ -1236,6 +1245,7 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
       helper: 'Wähle einen Benutzernamen und ein Passwort. Foto und Bio kannst du später ergänzen.',
       usernamePlaceholder: 'Benutzername',
       passwordPlaceholder: 'Passwort (mindestens 8 Zeichen)',
+      passwordHint: 'Mindestens 8 Zeichen.',
       emailPlaceholder: 'E-Mail-Adresse',
       namePlaceholder: 'Name (optional)',
       notice: 'Wenn du fortfährst, bleibst du freundlich und postest nur eigene Fotos.',

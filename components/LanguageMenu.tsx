@@ -4,11 +4,12 @@ import { LANGUAGES, useLanguage, type Language } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 
-export function LanguageMenu() {
+export function LanguageMenu({ tone = 'default' }: { tone?: 'default' | 'light' } = {}) {
   const { language, setLanguage, t } = useLanguage();
   const theme = useTheme();
   const { safeBottom } = useLayout();
   const [open, setOpen] = useState(false);
+  const triggerColor = tone === 'light' ? theme.overlayText : theme.text;
 
   const select = (item: Language) => {
     setLanguage(item);
@@ -17,7 +18,7 @@ export function LanguageMenu() {
 
   return (
     <View style={styles.row}>
-      <Text style={[styles.label, { color: theme.text }]}>{language.short}</Text>
+      <Text style={[styles.label, { color: triggerColor }]}>{language.short}</Text>
       <Pressable
         onPress={() => setOpen(true)}
         accessibilityRole="button"
@@ -25,7 +26,7 @@ export function LanguageMenu() {
         style={styles.chevronButton}>
         <Image
           source={require('@/assets/images/down-arrow.png')}
-          style={[styles.chevron, { tintColor: theme.text }]}
+          style={[styles.chevron, { tintColor: triggerColor }]}
         />
       </Pressable>
 

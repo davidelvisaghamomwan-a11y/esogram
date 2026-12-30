@@ -10,6 +10,8 @@ type Props = {
   stacked?: boolean;
   /** Set false to show the orbit "e" mark alone (headers, compact bars). */
   showWordmark?: boolean;
+  /** Align the mark with the word on the same baseline; the mark can be larger. */
+  baseline?: boolean;
 };
 
 const MARKS = {
@@ -30,6 +32,7 @@ export function EsogramLogo({
   tone = 'dark',
   stacked = false,
   showWordmark = true,
+  baseline = false,
 }: Props) {
   const color = tone === 'light' ? '#FFFFFF' : '#0B0B12';
   // Poppins is the geometric sans of the brand wordmark. Until it is ready the
@@ -38,10 +41,14 @@ export function EsogramLogo({
   const wordFont = fontReady ? { fontFamily: BRAND_FONT } : { fontWeight: '700' as const };
 
   return (
-    <View style={stacked ? styles.column : styles.row}>
+    <View style={stacked ? styles.column : baseline ? styles.rowBaseline : styles.row}>
       <Image
         source={MARKS[tone]}
-        style={{ width: markWidth, height: markWidth / MARK_RATIO }}
+        style={{
+          width: markWidth,
+          height: markWidth / MARK_RATIO,
+          marginBottom: baseline ? -Math.round(fontSize * 0.14) : 0,
+        }}
         resizeMode="contain"
         accessibilityIgnoresInvertColors
         accessibilityLabel="Esogram"
@@ -50,7 +57,12 @@ export function EsogramLogo({
         <Text
           style={[
             styles.wordmark,
-            { fontSize, color, letterSpacing: fontSize * -0.045 },
+            {
+              fontSize,
+              color,
+              letterSpacing: fontSize * -0.045,
+              ...(baseline ? { lineHeight: fontSize } : null),
+            },
             wordFont,
           ]}>
           sogram
@@ -65,6 +77,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+  },
+  rowBaseline: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 5,
   },
   column: {
     alignItems: 'center',
