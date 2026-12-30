@@ -150,7 +150,6 @@ import { useTimelineAudioPreview } from './useTimelineAudioPreview';
 import { useEditHistory } from './useEditHistory';
 import { useCurveSpeedSession } from './useCurveSpeedSession';
 import { EditorPostComposer } from './postComposer';
-import { router } from 'expo-router';
 import { useAiUploadStore } from '@/store/aiUploadStore';
 import { CustomSlider } from '@/components/create/editor/CustomSlider';
 import { FILTER_PRESETS, FILTER_SECTIONS, FILTER_TABS, filterLook, type FilterTab } from '@/src/data/editorPresets';
@@ -4078,8 +4077,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         resultId: null,
         resultScheduledAt: null,
       });
-      router.replace('/home' as never);
+      // Stay on the editor while the photo or video is drawn and published.
+      // The capture view lives in this screen, so leaving now would cancel it.
     }
+    const reportProgress = (value: number, label: string) => {
+      if (!controller.signal.aborted && mountedRef.current) setProgress({ value, label });
+      if (bgJobId) useAiUploadStore.getState().patchJob(bgJobId, { status: 'uploading', progress: value, phase: label || 'Posting…' });
+    };
     try {
       const state = useEditorStore.getState();
       assertNoUnsupportedSpeedCurves(state.clips, supportsSpeedCurve());
@@ -4172,7 +4176,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         for (let index = 0; index < state.clips.length; index += 1) {
           if (controller.signal.aborted) return;
           setProgress({ value: Math.round((index / state.clips.length) * 10), label: 'Drawing photos' });
-          const { media } = await renderMixedSlide(state, index, controller, (value, label) => { if (!controller.signal.aborted && mountedRef.current) setProgress({ value, label }); });
+          const { media } = await renderMixedSlide(state, index, controller, reportProgress);
           frames.push(media);
         }
         if (controller.signal.aborted) return;
@@ -4224,14 +4228,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
           editorDraft: draftMetadata,
           publishKey,
           signal: controller.signal,
-          onProgress: (value, label) => { if (!controller.signal.aborted && mountedRef.current) setProgress({ value, label }); },
+          onProgress: reportProgress,
         });
         await finishPost(result.scheduled ? undefined : (result.id ?? result.serverId), frames.map(({ uri }) => uri), state.createType === 'reel', result.scheduled === true, result.scheduledAt ?? postDetails.scheduledAt ?? undefined);
         return;
       }
 
       // One shared export pipeline for Post and Download: every size, tool and overlay is baked here.
-      const exported = await exportEditedVideo(state, controller, (value, label) => { if (!controller.signal.aborted && mountedRef.current) setProgress({ value, label }); });
+      const exported = await exportEditedVideo(state, controller, reportProgress);
       if (controller.signal.aborted) return;
       const coverUri = cover ? await captureCoverVideo(<CoverArt uri={cover.uri} text={coverText} color={coverColor} width={CAPTURE_WIDTH} height={CAPTURE_HEIGHT} crop={cover.crop} aspect={cover.aspect} />) : null;
       let renderedUri = exported.uri;
@@ -4266,16 +4270,45 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         editorDraft: draftMetadata,
         publishKey,
         signal: controller.signal,
-        onProgress: (value, label) => { if (!controller.signal.aborted && mountedRef.current) setProgress({ value, label }); },
-        onPublish: () => { if (!controller.signal.aborted && mountedRef.current) setProgress({ value: 95, label: 'Publishing' }); },
+        onProgress: reportProgress,
+        onPublish: () => reportProgress(95, 'Publishing'),
       });
       if (result.moderation?.status === 'blocked') throw new Error('This video can’t be shared.');
+      let localPostId = result.row?.id;
       if (result.row?.id) useFeedStore.getState().prependPost(feedPostFromRow(result.row));
-      await finishPost(result.scheduled ? undefined : result.row?.id, [renderedUri], true, result.scheduled === true, result.scheduledPost?.scheduled_at ?? postDetails.scheduledAt ?? undefined);
+      else if (result.mocked && result.post) {
+        // No server in mock mode: save the video post in the local profile
+        // too, so Home and the profile grid show it right away.
+        const profile = useProfileStore.getState();
+        const audienceKey = audience === 'CLOSE_FRIENDS' ? 'close_friends' : audience === 'FRIENDS' ? 'friends' : audience === 'SUBSCRIBERS' ? 'subscribers' : audience === 'ONLY_ME' ? 'only_me' : 'everyone';
+        localPostId = profile.addPost(renderedUri, publishedCaption, {
+          media: [{ url: renderedUri, type: 'video', width: exported.width, height: exported.height }],
+          locationId: postLocation?.id,
+          locationName: postLocation?.name,
+          tagged: postDetails.taggedUsers.map((tag) => tag.username),
+          audience: audienceKey,
+        }) || result.post.id;
+        useFeedStore.getState().prependPost({
+          ...result.post,
+          id: localPostId,
+          image: renderedUri,
+          author: {
+            ...result.post.author,
+            username: profile.me,
+            avatar: profile.users?.[profile.me]?.avatar || result.post.author.avatar,
+          },
+          media: result.post.media?.length
+            ? result.post.media.map((item, index) => (index === 0 ? { ...item, id: `${localPostId}-media-0`, type: 'video' as const, url: renderedUri } : item))
+            : [{ id: `${localPostId}-media-0`, type: 'video' as const, url: renderedUri }],
+        });
+      }
+      await finishPost(result.scheduled ? undefined : localPostId, [renderedUri], true, result.scheduled === true, result.scheduledPost?.scheduled_at ?? postDetails.scheduledAt ?? undefined);
     } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Could not post this post.';
+      if (bgJobId) useAiUploadStore.getState().patchJob(bgJobId, { status: 'failed', error: message, phase: 'Posting failed' });
       if (controller.signal.aborted || !mountedRef.current) return;
       setProgress(null);
-      setError(cause instanceof Error ? cause.message : 'Could not post this post.');
+      setError(message);
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null;

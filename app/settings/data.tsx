@@ -31,9 +31,19 @@ import { Notice, useNotice } from '@/components/profile/ui';
 import { confirm } from '@/utils/confirm';
 import { go } from '@/utils/navigation';
 
+function requestedLabel(iso: string | null): string {
+  if (!iso) return 'No previous requests.';
+  const when = new Date(iso);
+  const today = new Date();
+  return `Requested ${when.toDateString() === today.toDateString() ? 'today' : when.toLocaleDateString()}.`;
+}
+
 export default function DataScreen() {
   const palette = useSettingsPalette();
   const cacheBytes = useSettingsStore((state) => state.cacheBytes);
+  const requestedAt = useSettingsStore((state) => state.downloadRequestedAt);
+  const updateSetting = useSettingsStore((state) => state.updateSetting);
+  const [result, setResult] = useState<{ text: string; ok: boolean } | null>(null);
   // The video switches belong to the video store, so the feed and both
   // settings screens always agree.
   const dataSaver = useFeedVideoStore((state) => state.dataSaver);
@@ -76,14 +86,14 @@ export default function DataScreen() {
   const total = categories.reduce((sum, item) => sum + item.bytes, 0);
 
   const download = async () => {
+    if (requesting) return;
     setRequesting(true);
-    const result = await requestDataDownload();
+    setResult(null);
+    const outcome = await requestDataDownload();
     setRequesting(false);
-    show(
-      result.ok
-        ? 'Request received. A download link will arrive by email within 48 hours.'
-        : 'Request saved on this device. The email will send when the server route is live.'
-    );
+    if (outcome.ok) updateSetting('downloadRequestedAt', outcome.requestedAt);
+    setResult({ text: outcome.message, ok: outcome.ok });
+    show(outcome.message);
   };
 
   return (
@@ -100,11 +110,17 @@ export default function DataScreen() {
         />
         <SettingsRow
           title="Download history"
-          subtitle="No previous requests."
+          subtitle={requestedLabel(requestedAt)}
           icon="time-outline"
           showChevron={false}
         />
       </SettingsGroup>
+      {result ? (
+        <SettingsNote
+          text={result.text}
+          icon={result.ok ? 'checkmark-circle-outline' : 'alert-circle-outline'}
+        />
+      ) : null}
 
       <SectionHeader title="Storage usage" />
       <View style={[styles.storage, { backgroundColor: palette.row, borderColor: palette.border }]}>
