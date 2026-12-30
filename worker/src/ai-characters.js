@@ -177,6 +177,24 @@ function storedKeys(post) {
   return post.media_key ? [post.media_key] : [];
 }
 
+// Keep the original index with each key so thumb/preview lists stay aligned
+// when a missing slide is removed. Missing first slides used to turn a
+// carousel's cover photo into a 404 while the other slides still loaded.
+export async function liveAiMediaKeys(env, keys) {
+  const list = (Array.isArray(keys) ? keys : [])
+    .map((key, index) => ({ key: typeof key === 'string' ? key : '', index }))
+    .filter((item) => item.key);
+  if (typeof env?.FILES?.head !== 'function') return list;
+  const checked = await Promise.all(list.map(async (item) => {
+    try {
+      return (await env.FILES.head(item.key)) ? item : null;
+    } catch {
+      return item;
+    }
+  }));
+  return checked.filter(Boolean);
+}
+
 // Other AI characters like each new post. A failure here never undoes a post.
 async function addAutomaticLikes(env, post, timestamp) {
   try {
@@ -1971,9 +1989,10 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
   // the Worker origin otherwise. `/media/<key>` serves the same R2 object.
   const mediaOrigin = (request, env) => String(env?.MEDIA_CDN_URL ?? '').trim().replace(/\/+$/, '') || new URL(request.url).origin;
   const fileUrl = (request, env, key) => (key ? `${mediaOrigin(request, env)}/media/${String(key).replace(/^\/+/, '')}` : null);
-  const postUrl = (request, post, env) => {
+  const postUrl = async (request, post, env, liveItems = null) => {
     const { media_key, media_keys, poster_key, thumb_key, preview_key, low_key, thumb_keys, preview_keys, media_metadata, ...rest } = post;
-    const keys = storedKeys({ media_key, media_keys });
+    const live = liveItems ?? await liveAiMediaKeys(env, storedKeys({ media_key, media_keys }));
+    const keys = live.map((item) => item.key);
     const origin = new URL(request.url).origin;
     const url = `${origin}/api/ai/character-media/post/${post.id}`;
     const isVideo = post.media_type === 'video';
@@ -1997,8 +2016,8 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       thumb_url: thumbUrl,
       preview_url: previewUrl,
       low_url: lowUrl,
-      thumb_urls: keys.map((key, index) => fileUrl(request, env, thumbList[index] || (isVideo ? posterKey : key))),
-      preview_urls: keys.map((key, index) => fileUrl(request, env, previewList[index] || (isVideo ? posterKey : null))),
+      thumb_urls: keys.map((key, position) => fileUrl(request, env, thumbList[live[position]?.index ?? position] || (isVideo ? posterKey : key))),
+      preview_urls: keys.map((key, position) => fileUrl(request, env, previewList[live[position]?.index ?? position] || (isVideo ? posterKey : null))),
       qualities: isVideo
         ? [
             ...(keys[0] ? [{ quality: 'high', label: 'High', url: fileUrl(request, env, keys[0]), mime_type: 'video/mp4' }] : []),
@@ -2161,13 +2180,16 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         ORDER BY p.created_at DESC, p.id DESC LIMIT 31`, viewer?.id ?? '', viewer?.id ?? '', characterId, characterId,
         ...(cursor ? [cursor.created_at, cursor.created_at, before] : []));
       const page = posts.slice(0, 30);
-      // Skip character posts whose media file is gone from storage; their
-      // poster and video URLs would return 404 on Home.
+      // Keep only slides that still exist in storage. Drop a post only when no
+      // slide remains, so a carousel with a missing cover still shows its
+      // other photos.
+      const liveByPost = new Map();
+      for (const post of page) liveByPost.set(post.id, await liveAiMediaKeys(env, keysForPost(post)));
       let livePage = page;
       if (typeof env?.FILES?.head === 'function') {
         const alive = [];
         for (const post of page) {
-          const key = keysForPost(post)[0] || post.poster_key;
+          const key = liveByPost.get(post.id)?.[0]?.key || post.poster_key;
           if (!key) { alive.push(post); continue; }
           let exists = true;
           try { exists = Boolean(await env.FILES.head(key)); } catch { exists = true; }
@@ -2210,15 +2232,19 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         }
       }
       for (const post of livePage) {
-        await mirrorPost(env, post, keysForPost(post), post.body, post.media_type === 'video', post.poster_key ?? null,
-          post.thumb_key ?? (post.media_type === 'video' ? post.poster_key ?? null : keysForPost(post)[0] ?? null),
+        const liveKeys = (liveByPost.get(post.id) ?? []).map((item) => item.key);
+        const keys = liveKeys.length ? liveKeys : keysForPost(post);
+        await mirrorPost(env, post, keys, post.body, post.media_type === 'video', post.poster_key ?? null,
+          post.thumb_key ?? (post.media_type === 'video' ? post.poster_key ?? null : keys[0] ?? null),
           post.preview_key ?? (post.media_type === 'video' ? post.poster_key ?? null : null));
       }
+      const mappedPosts = [];
+      for (const post of livePage) {
+        const replies = repliesByPost.get(post.id) ?? [];
+        mappedPosts.push({ ...(await postUrl(request, post, env, liveByPost.get(post.id))), replies, reply_count: replies.length });
+      }
       return json({
-        posts: livePage.map((post) => {
-          const replies = repliesByPost.get(post.id) ?? [];
-          return { ...postUrl(request, post, env), replies, reply_count: replies.length };
-        }),
+        posts: mappedPosts,
         next: posts.length > 30 ? posts[29].id : null,
       });
     }],
@@ -2252,7 +2278,8 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           : await one(env, `SELECT p.media_key, p.media_keys, p.media_type, p.poster_key FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1 WHERE p.id=?`, params.id);
       if (!record || (params.kind !== 'post' && params.index !== undefined)) throw missing();
       const index = params.index === undefined ? 0 : Number(params.index);
-      const key = params.kind === 'avatar' ? record.media_key : params.kind === 'poster' ? record.poster_key : keysForPost(record)[index];
+      const liveKeys = params.kind === 'post' ? await liveAiMediaKeys(env, keysForPost(record)) : [];
+      const key = params.kind === 'avatar' ? record.media_key : params.kind === 'poster' ? record.poster_key : liveKeys[index]?.key;
       if (!key) throw missing();
       return streamMedia(request, env, key, record.media_type === 'video' && params.kind === 'post');
     }],

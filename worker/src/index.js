@@ -7,7 +7,7 @@ import { bindAiFollowAdmin } from './ai-admin-follow.js';
 import { queueAiCommentReply } from './ai-comments.js';
 import { COMMENT_LIMIT, STORY_TEXT_LIMIT, boundGeneratedCaption, captionIssue, characterCount, hashtagPattern, mentionsIn } from '../../lib/textLimits.js';
 import { ensurePostAudio } from './post-audio.js';
-import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, publishDueAiCharacterPosts, runAiCharacterSocialActivity, syncConnectedAiCharacters, refreshAiCharacterStories } from './ai-characters.js';
+import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, liveAiMediaKeys, publishDueAiCharacterPosts, runAiCharacterSocialActivity, syncConnectedAiCharacters, refreshAiCharacterStories } from './ai-characters.js';
 import { purgePreCutoffAiHighlights, syncDueAiCharacterHighlights } from './ai-highlights.js';
 import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckout, createSubscriptionPortal, getSubscriptionStatus, handleStripeWebhook, checkoutReturn, checkoutCancel, subscriptionReturn } from './stripe.js';
 import { hasReusableEdits, parseReusableEditorTemplate } from '../../lib/media/reusableEditorTemplate.js';
@@ -2377,12 +2377,43 @@ function parseEditorData(raw) {
 }
 
 async function mapPosts(request, env, rows, viewerId) {
+  const aiIds = rows.filter((row) => Number(row.is_ai) === 1).map((row) => row.id);
+  const aiCharacterRows = aiIds.length
+    ? await all(env, `SELECT * FROM ai_character_posts WHERE id IN (${aiIds.map(() => '?').join(',')})`, ...aiIds)
+    : [];
+  const aiKeysById = new Map();
+  for (const post of aiCharacterRows) {
+    let keys = [];
+    try {
+      const parsed = JSON.parse(post.media_keys || '[]');
+      if (Array.isArray(parsed) && parsed.length && parsed.every((key) => typeof key === 'string')) keys = parsed;
+    } catch { /* Legacy single-photo rows use media_key. */ }
+    if (!keys.length && post.media_key) keys = [post.media_key];
+    aiKeysById.set(post.id, keys);
+  }
+  // Remove missing slides before mapping. A carousel with a missing cover then
+  // starts at its first photo that still exists instead of a 404 slide.
+  const aiLiveKeysById = new Map();
+  if (typeof env?.FILES?.head === 'function') {
+    for (const [id, keys] of aiKeysById) {
+      aiLiveKeysById.set(id, (await liveAiMediaKeys(env, keys)).map((item) => item.key));
+    }
+  }
   // AI character posts whose stored image or video was removed would draw a
   // broken card and log a 404 on Home. Drop them when R2 can answer a head.
   if (Number.isFinite(rows.length) && typeof env?.FILES?.head === 'function') {
     const alive = [];
     for (const row of rows) {
       if (Number(row.is_ai) !== 1) { alive.push(row); continue; }
+      if (aiKeysById.has(row.id)) {
+        const live = aiLiveKeysById.get(row.id) ?? aiKeysById.get(row.id);
+        let posterExists = false;
+        if (row.poster_key) {
+          try { posterExists = Boolean(await env.FILES.head(row.poster_key)); } catch { posterExists = true; }
+        }
+        if (live.length || posterExists) alive.push(row);
+        continue;
+      }
       const key = row.image_key || row.poster_key || row.thumb_key;
       if (!key) { alive.push(row); continue; }
       let exists = true;
@@ -2473,24 +2504,15 @@ async function mapPosts(request, env, rows, viewerId) {
   // photos in ai_character_posts, not post_media. Preserve their ordered
   // character-media URLs in every regular post response as well.
   const characterIds = rows.filter((row) => Number(row.is_ai) === 1 && !slidesByPost.has(row.id)).map((row) => row.id);
-  if (characterIds.length) {
-    const characterPosts = await all(env,
-      `SELECT id, media_keys FROM ai_character_posts WHERE id IN (${characterIds.map(() => '?').join(',')})`,
-      ...characterIds);
-    for (const post of characterPosts) {
-      let keys = [];
-      try {
-        const parsed = JSON.parse(post.media_keys || '[]');
-        if (Array.isArray(parsed) && parsed.length && parsed.every((key) => typeof key === 'string')) keys = parsed;
-      } catch { /* Legacy single-photo posts have no carousel. */ }
-      if (keys.length > 1) {
-        slidesByPost.set(post.id, keys.slice(1).map((_, index) => ({
-          image_key: null,
-          image_url: `${originOf(request)}/api/ai/character-media/post/${encodeURIComponent(post.id)}/${index + 1}`,
-          media_type: 'image', poster_key: null, poster_url: null,
-          thumb_key: null, thumb_url: null, preview_key: null, preview_url: null,
-        })));
-      }
+  for (const id of characterIds) {
+    const keys = aiLiveKeysById.get(id) ?? aiKeysById.get(id) ?? [];
+    if (keys.length > 1) {
+      slidesByPost.set(id, keys.slice(1).map((_, index) => ({
+        image_key: null,
+        image_url: `${originOf(request)}/api/ai/character-media/post/${encodeURIComponent(id)}/${index + 1}`,
+        media_type: 'image', poster_key: null, poster_url: null,
+        thumb_key: null, thumb_url: null, preview_key: null, preview_url: null,
+      })));
     }
   }
   return rows.map((row) => ({
