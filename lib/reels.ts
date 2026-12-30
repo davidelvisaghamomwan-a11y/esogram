@@ -597,10 +597,10 @@ export function reelFromFeedPost(post: FeedPost): Reel | null {
 }
 
 /** Raises for a real fault; resolves for "the Worker has no reel routes". */
-async function write(path: string, init?: RequestInit): Promise<'stored' | 'unsupported'> {
+async function write(path: string, init?: RequestInit, timeoutMs?: number): Promise<'stored' | 'unsupported'> {
   if (!isApiConfigured) return 'unsupported';
   try {
-    await apiRequest(path, init);
+    await apiRequest(path, init, timeoutMs);
     return 'stored';
   } catch (error) {
     if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
@@ -662,5 +662,12 @@ export async function sendReelReport(reelId: string, reason: string) {
 }
 
 export async function deleteReelRemote(reelId: string, reason?: string, note?: string) {
-  return write(`/api/reels/${encodeURIComponent(reelId)}`, { method: 'DELETE', ...(reason ? { body: JSON.stringify({ reason, ...(note ? { note } : {}) }) } : {}) });
+  // Permanent deletion removes every R2 object before the Worker answers. Large
+  // videos can make that take longer than the normal request timeout, so wait
+  // longer instead of showing a failure after the Worker has already deleted it.
+  return write(
+    `/api/reels/${encodeURIComponent(reelId)}`,
+    { method: 'DELETE', ...(reason ? { body: JSON.stringify({ reason, ...(note ? { note } : {}) }) } : {}) },
+    120000
+  );
 }
