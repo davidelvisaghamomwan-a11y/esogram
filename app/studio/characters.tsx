@@ -203,7 +203,11 @@ export default function AiCharactersScreen() {
     if (!status.connected) {
       setGoogleDriveFolders([]);
       setGoogleDriveParent(null);
+      return;
     }
+    const result = await aiCharacters.googleDriveFolders();
+    setGoogleDriveFolders(Array.isArray(result.folders) ? result.folders : []);
+    setGoogleDriveParent(null);
   }, []);
 
   const loadGoogleDriveFolders = useCallback(async (parentId?: string, parentName?: string) => {
