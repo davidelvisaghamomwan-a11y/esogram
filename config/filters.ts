@@ -105,10 +105,6 @@ const P = (params: Partial<FilterParams>): FilterParams => ({
   grayscale: 0,
   tintColor: '#FFFFFF',
   tintIntensity: 0,
-  skinSmoothness: 0,
-  whitening: 0,
-  eyeEnlargement: 0,
-  faceSlimming: 0,
   ...params,
 });
 
