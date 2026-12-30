@@ -43,13 +43,18 @@ export function WebHomeAside() {
   return (
     <View style={styles.aside}>
       {profile?.id ? (
-        <Pressable onPress={() => go('/profile')} accessibilityRole="button" accessibilityLabel="Open your profile" style={styles.account}>
-          <EsogramAvatar imageUrl={profile.avatar} username={me} size={48} />
-          <View style={styles.personText}>
-            <Text numberOfLines={1} style={[styles.name, { color: theme.text }]}>{me}</Text>
-            <Text numberOfLines={1} style={[styles.secondary, { color: theme.textMuted }]}>{profile.displayName}</Text>
-          </View>
-        </Pressable>
+        <View style={styles.account}>
+          <Pressable onPress={() => go('/profile')} accessibilityRole="button" accessibilityLabel="Open your profile" style={styles.person}>
+            <EsogramAvatar imageUrl={profile.avatar} username={me} size={44} />
+            <View style={styles.personText}>
+              <Text numberOfLines={1} style={[styles.name, { color: theme.text }]}>{me}</Text>
+              <Text numberOfLines={1} style={[styles.secondary, { color: theme.textMuted }]}>{profile.displayName}</Text>
+            </View>
+          </Pressable>
+          <Pressable onPress={() => go('/settings')} accessibilityRole="button" accessibilityLabel="Switch or manage account" style={styles.action}>
+            <Text style={[styles.actionText, { color: theme.accent }]}>Switch</Text>
+          </Pressable>
+        </View>
       ) : null}
       {rows.length ? (
         <>
@@ -63,7 +68,7 @@ export function WebHomeAside() {
           {rows.map((user) => (
             <View key={user.id} style={styles.row}>
               <Pressable onPress={() => go(`/profile/${encodeURIComponent(user.username)}`)} accessibilityRole="button" accessibilityLabel={`Open ${user.username}'s profile`} style={styles.person}>
-                <EsogramAvatar imageUrl={user.avatarUrl} username={user.username} size={38} />
+                <EsogramAvatar imageUrl={user.avatarUrl} username={user.username} size={44} />
                 <View style={styles.personText}>
                   <Text numberOfLines={1} style={[styles.name, { color: theme.text }]}>{user.username}</Text>
                   <Text numberOfLines={1} style={[styles.secondary, { color: theme.textMuted }]}>{reasonLabel(user)}</Text>
@@ -76,20 +81,31 @@ export function WebHomeAside() {
           ))}
         </>
       ) : null}
+      <View style={styles.footer}>
+        <Text style={[styles.footerText, { color: theme.textMuted }]}>
+          About · Help · Privacy · Terms
+        </Text>
+        <Text style={[styles.footerCopy, { color: theme.textMuted }]}>
+          © 2026 ESOGRAM
+        </Text>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  aside: { width: WEB_ASIDE_WIDTH, paddingTop: 28, paddingHorizontal: 12 },
-  account: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, marginBottom: 16 },
-  heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
-  headingText: { fontSize: 14, fontWeight: '700' },
-  row: { flexDirection: 'row', alignItems: 'center', minHeight: 56 },
+  aside: { width: WEB_ASIDE_WIDTH, paddingTop: 32, paddingHorizontal: 16 },
+  account: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, marginBottom: 20 },
+  heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  headingText: { fontSize: 14, fontWeight: '600' },
+  row: { flexDirection: 'row', alignItems: 'center', minHeight: 56, marginVertical: 2 },
   person: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, minWidth: 0, minHeight: 48 },
   personText: { flex: 1, minWidth: 0 },
-  name: { fontSize: 14, fontWeight: '700' },
-  secondary: { fontSize: 12, marginTop: 3 },
+  name: { fontSize: 14, fontWeight: '600' },
+  secondary: { fontSize: 12, marginTop: 2 },
   action: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 4 },
-  actionText: { fontSize: 12, fontWeight: '700' },
+  actionText: { fontSize: 12, fontWeight: '600' },
+  footer: { marginTop: 28, gap: 12 },
+  footerText: { fontSize: 12, lineHeight: 16, opacity: 0.7 },
+  footerCopy: { fontSize: 11, letterSpacing: 0.3, opacity: 0.6 },
 });
