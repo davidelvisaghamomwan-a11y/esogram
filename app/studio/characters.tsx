@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, Image, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
@@ -7,7 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import { ApiError } from '@/lib/api';
-import { aiCharacters, type AiAdminFollowCheck, type AiCharacter, type AiCharacterEntry, type CharacterComment, type HighlightAdminCharacter, type HighlightAdminEntry, type HighlightCheckResult, type InstagramImportJob, type InstagramImportProfile, type ManagedAiCharacter, type ScheduledAiFolder, type ScheduledAiPost } from '@/lib/aiCharactersApi';
+import { aiCharacters, type AiAdminFollowCheck, type AiCharacter, type AiCharacterEntry, type CharacterComment, type HighlightAdminCharacter, type HighlightAdminEntry, type HighlightCheckResult, type InstagramImportJob, type InstagramImportProfile, type ManagedAiCharacter, type ScheduledAiFolder, type ScheduledAiPost, type GoogleDriveFolder, type GoogleDriveConnection } from '@/lib/aiCharactersApi';
 import { defaultLocalSchedule, localScheduleToIso } from '@/lib/aiSchedule';
 import { confirm } from '@/utils/confirm';
 import { goBack } from '@/utils/navigation';
@@ -65,6 +65,11 @@ export default function AiCharactersScreen() {
   const [createSection, setCreateSection] = useState<CreateSection>('character');
   const [openDetails, setOpenDetails] = useState<Record<string, boolean>>({});
   const [importOpen, setImportOpen] = useState(false);
+  const [googleDrive, setGoogleDrive] = useState<GoogleDriveConnection>({ connected: false, email: null, connectedAt: null });
+  const [googleDriveFolders, setGoogleDriveFolders] = useState<GoogleDriveFolder[]>([]);
+  const [googleDriveParent, setGoogleDriveParent] = useState<{ id: string; name: string } | null>(null);
+  const [googleDriveLoading, setGoogleDriveLoading] = useState(false);
+
   const [adminFollowOpen, setAdminFollowOpen] = useState(false);
   const [posts, setPosts] = useState<AiCharacterEntry[]>([]);
   const [next, setNext] = useState<string | null>(null);
@@ -191,6 +196,40 @@ export default function AiCharactersScreen() {
       setNext(typeof feed?.next === 'string' ? feed.next : null);
     }
   }, []);
+
+  const refreshGoogleDrive = useCallback(async () => {
+    const status = await aiCharacters.googleDriveStatus();
+    setGoogleDrive(status);
+    if (!status.connected) {
+      setGoogleDriveFolders([]);
+      setGoogleDriveParent(null);
+    }
+  }, []);
+
+  const loadGoogleDriveFolders = useCallback(async (parentId?: string, parentName?: string) => {
+    setGoogleDriveLoading(true);
+    try {
+      const result = await aiCharacters.googleDriveFolders(parentId);
+      setGoogleDriveFolders(Array.isArray(result.folders) ? result.folders : []);
+      setGoogleDriveParent(parentId ? { id: parentId, name: parentName || 'Folder' } : null);
+    } finally {
+      setGoogleDriveLoading(false);
+    }
+  }, []);
+
+  const connectGoogleDrive = useCallback(async () => {
+    const result = await aiCharacters.googleDriveConnect();
+    await Linking.openURL(result.authorizationUrl);
+  }, []);
+
+  useEffect(() => {
+    if (managed === null) return;
+    void refreshGoogleDrive().catch(() => {});
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refreshGoogleDrive().catch(() => {});
+    });
+    return () => subscription.remove();
+  }, [managed, refreshGoogleDrive]);
 
   const refreshHighlights = useCallback(async () => {
     const result = await aiCharacters.highlightFolders();
@@ -1372,6 +1411,44 @@ export default function AiCharactersScreen() {
                       {instagramProfile && (!importBatch || importBatch.length === 1) ? <Text style={{ color: theme.textMuted }}>{importJob?.status === 'completed' ? `Imported @${instagramProfile.username}.` : `Previewing @${instagramProfile.username}.`}</Text> : null}
                     </View>
                   ) : null}
+                </View>
+
+                <View style={[box, { borderRadius: 22, padding: 16, gap: 12 }]}>
+                  <View style={styles.row}>
+                    <View style={{ width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.ai + '22' }}>
+                      <Ionicons name="logo-google" size={23} color={theme.ai} />
+                    </View>
+                    <View style={styles.grow}>
+                      <Text style={[styles.heading, { color: theme.text }]}>Google Drive</Text>
+                      <Text style={{ color: theme.textMuted }}>
+                        {googleDrive.connected ? `Connected · ${googleDrive.email || 'Google account'}` : 'Connect a Drive account to browse character media folders.'}
+                      </Text>
+                    </View>
+                  </View>
+                  {googleDrive.connected ? (
+                    <>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        {googleDriveParent ? (
+                          <Pressable onPress={() => void loadGoogleDriveFolders()} style={{ paddingVertical: 8 }}>
+                            <Text style={{ color: theme.ai, fontWeight: '700' }}>‹ All folders</Text>
+                          </Pressable>
+                        ) : <Text style={{ color: theme.text, fontWeight: '700' }}>My Drive folders</Text>}
+                        {googleDriveParent ? <Text style={{ color: theme.textMuted }}> / {googleDriveParent.name}</Text> : null}
+                      </View>
+                      {googleDriveLoading ? <ActivityIndicator color={theme.ai} /> : googleDriveFolders.length ? googleDriveFolders.map((folder) => (
+                        <Pressable key={folder.id} onPress={() => void loadGoogleDriveFolders(folder.id, folder.name)} style={[styles.row, { minHeight: 44, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}>
+                          <Ionicons name="folder-outline" size={20} color={theme.ai} />
+                          <Text style={[styles.grow, { color: theme.text }]}>{folder.name}</Text>
+                          <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
+                        </Pressable>
+                      )) : <Text style={{ color: theme.textMuted }}>No folders found here.</Text>}
+                      {button('Refresh folders', () => void perform(async () => { await loadGoogleDriveFolders(googleDriveParent?.id, googleDriveParent?.name); }))}
+                      {button('Disconnect Google Drive', () => void perform(async () => {
+                        await aiCharacters.googleDriveDisconnect();
+                        await refreshGoogleDrive();
+                      }))}
+                    </>
+                  ) : button('Connect Google Drive', () => void perform(connectGoogleDrive))}
                 </View>
               </>
             )}
