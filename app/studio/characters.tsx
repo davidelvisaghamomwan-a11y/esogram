@@ -1477,13 +1477,14 @@ export default function AiCharactersScreen() {
                           {googleDriveFiles.map((file) => {
                             const isVideo = file.mimeType.startsWith('video/');
                             return (
-                              <Pressable key={file.id} accessibilityRole="button" accessibilityLabel={`Preview ${file.name}`}
+                              <Pressable key={file.id} accessibilityRole={isVideo ? 'button' : undefined} disabled={!isVideo}
+                                accessibilityLabel={isVideo ? `Preview ${file.name}` : file.name}
                                 onPress={() => { setGoogleDrivePreview(file); setGoogleDriveChoosingCharacter(false); }}
                                 style={[styles.row, { minHeight: 56, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}>
                                 <Ionicons name={isVideo ? 'videocam-outline' : 'image-outline'} size={22} color={theme.textMuted} />
                                 <View style={styles.grow}>
                                   <Text style={{ color: theme.text }} numberOfLines={1}>{file.name}</Text>
-                                  <Text style={{ color: theme.textMuted, fontSize: 12 }}>{isVideo ? 'Video · Tap to preview and attach' : 'Photo · Tap to preview'}{file.size ? ` · ${(Number(file.size) / (1024 * 1024)).toFixed(1)} MB` : ''}</Text>
+                                  <Text style={{ color: theme.textMuted, fontSize: 12 }}>{isVideo ? 'Video · Tap to preview and attach' : 'Photo'}{file.size ? ` · ${(Number(file.size) / (1024 * 1024)).toFixed(1)} MB` : ''}</Text>
                                 </View>
                                 <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
                               </Pressable>
