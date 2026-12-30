@@ -15,7 +15,9 @@ import { pickMedia, toPickedMedia, validateMedia, type PickedMedia } from '@/lib
 import { cancelAiUpload, enqueueAiPost, resumeAiUploads, retryAiUpload } from '@/lib/aiUploadQueue';
 import { useAiUploadStore } from '@/store/aiUploadStore';
 import { AiCharacterPostBrowser } from '@/components/AiCharacterPostBrowser';
+import { BulkScheduleCard } from '@/components/ai/BulkScheduleCard';
 import { groupCharacterProfiles, isCharacterFolderOpen, toggleOpenCharacterFolder } from '@/lib/characterProfileFolders';
+import type { BulkCharacterTarget } from '@/lib/aiBulkSchedule';
 import { parseInstagramProfileInputs } from '@/lib/instagramProfileInput';
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Try again.';
@@ -132,6 +134,11 @@ export default function AiCharactersScreen() {
   const staffPosts = effectiveTab === 'posts' && managed !== null && postsSection === 'posts';
   const isStaff = managed !== null;
   const filterCharacters: (AiCharacter & { active?: number | boolean })[] = managed ?? characters;
+  const bulkCharacters: BulkCharacterTarget[] = useMemo(
+    () => (managed ?? []).map((character) => ({ id: character.id, name: character.name, bio: character.bio })),
+    [managed]
+  );
+
   const characterFolders = useMemo(
     () => groupCharacterProfiles(managed ?? [], characterSearch),
     [managed, characterSearch]
@@ -862,6 +869,10 @@ export default function AiCharactersScreen() {
                 </Text>
               </Pressable>
             </View>
+
+            {bulkCharacters.length ? (
+              <BulkScheduleCard characters={bulkCharacters} onQueued={refresh} />
+            ) : null}
 
             {importErrors.length ? (
               <View style={box}>

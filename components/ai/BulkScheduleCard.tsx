@@ -7,7 +7,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { buildBulkSchedule, type BulkCharacterTarget } from '@/lib/aiBulkSchedule';
+import { buildBulkSchedule, buildBulkCarouselSchedule, type BulkCharacterTarget, type BulkCarouselGroup } from '@/lib/aiBulkSchedule';
 import { enqueueAiPost } from '@/lib/aiUploadQueue';
 import { TOUCH_TARGET } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
@@ -33,26 +33,39 @@ export function BulkScheduleCard({
   const [items, setItems] = useState<PickedMedia[]>([]);
   const [intervalHours, setIntervalHours] = useState(48);
   const [defaultCaption, setDefaultCaption] = useState('');
+  const [isCarousel, setIsCarousel] = useState(false);
+  const [photosPerCarousel, setPhotosPerCarousel] = useState(10);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
 
   const targetChar = characters.find((c) => c.id === selectedCharId) ?? characters[0] ?? null;
+  const mediaByUri = useMemo(() => new Map(items.map((m) => [m.uri, m])), [items]);
 
-  const preview = useMemo(
-    () =>
-      targetChar
-        ? buildBulkSchedule(
-            [targetChar],
-            items.map((m) => ({
-              mediaKey: m.uri,
-              mediaType: m.kind === 'video' ? 'video' : 'image',
-              caption: defaultCaption || undefined,
-            })),
-            { intervalHours },
-          )
-        : [],
-    [targetChar, items, defaultCaption, intervalHours],
-  );
+  const preview = useMemo(() => {
+    if (!targetChar) return [];
+    if (isCarousel) {
+      const imageItems = items.filter((m) => m.kind === 'image');
+      if (imageItems.length === 0) return [];
+      const groups: BulkCarouselGroup[] = [];
+      for (let i = 0; i < imageItems.length; i += photosPerCarousel) {
+        const group = imageItems.slice(i, i + photosPerCarousel);
+        groups.push({
+          mediaKeys: group.map((m) => m.uri),
+          caption: defaultCaption || undefined,
+        });
+      }
+      return buildBulkCarouselSchedule([targetChar], groups, { intervalHours });
+    }
+    return buildBulkSchedule(
+      [targetChar],
+      items.map((m) => ({
+        mediaKey: m.uri,
+        mediaType: m.kind === 'video' ? 'video' : 'image',
+        caption: defaultCaption || undefined,
+      })),
+      { intervalHours },
+    );
+  }, [targetChar, items, defaultCaption, intervalHours, isCarousel, photosPerCarousel]);
 
   const pickBatch = async () => {
     setNotice('');
@@ -83,17 +96,36 @@ export function BulkScheduleCard({
     try {
       for (let i = 0; i < preview.length; i++) {
         const plan = preview[i];
-        const media = items[i];
         const character = characters.find((c) => c.id === plan.characterId);
-        if (!media || !character) continue;
-        await enqueueAiPost({
-          characterId: character.id,
-          characterName: character.name,
-          body: plan.body,
-          scheduledAt: plan.scheduledAt,
-          photos: media.kind === 'video' ? [] : [media],
-          video: media.kind === 'video' ? media : null,
-        });
+        if (!character) continue;
+
+        if (plan.isCarousel && plan.mediaKeys) {
+          // Carousel: multiple photos in one scheduled post.
+          const photoMedia = plan.mediaKeys
+            .map((uri) => mediaByUri.get(uri))
+            .filter((m): m is PickedMedia => Boolean(m));
+          if (photoMedia.length === 0) continue;
+          await enqueueAiPost({
+            characterId: character.id,
+            characterName: character.name,
+            body: plan.body,
+            scheduledAt: plan.scheduledAt,
+            photos: photoMedia,
+            video: null,
+          });
+        } else {
+          // Single media post.
+          const media = items[i];
+          if (!media) continue;
+          await enqueueAiPost({
+            characterId: character.id,
+            characterName: character.name,
+            body: plan.body,
+            scheduledAt: plan.scheduledAt,
+            photos: media.kind === 'video' ? [] : [media],
+            video: media.kind === 'video' ? media : null,
+          });
+        }
         queued += 1;
       }
       setItems([]);
@@ -115,6 +147,7 @@ export function BulkScheduleCard({
       </View>
       <Text style={[styles.sub, { color: theme.textMuted }]}>
         Pick one character and upload up to 20 of their photos or videos. They will be auto-spaced automatically.
+        {isCarousel ? ' In carousel mode, photos are grouped into multi-photo posts (up to 10 photos each); videos are skipped.' : ''}
       </Text>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.intervals}>
@@ -152,6 +185,42 @@ export function BulkScheduleCard({
           );
         })}
       </View>
+
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ checked: isCarousel }}
+        accessibilityLabel={isCarousel ? 'Carousel mode off' : 'Carousel mode on'}
+        onPress={() => setIsCarousel((value) => !value)}
+        style={[
+          styles.chip,
+          {
+            borderColor: isCarousel ? theme.accent : theme.border,
+            backgroundColor: isCarousel ? theme.accent : 'transparent',
+          },
+        ]}>
+        <Ionicons name={isCarousel ? 'checkmark-circle' : 'square-outline'} size={18} color={isCarousel ? theme.onAccent : theme.textMuted} />
+        <Text style={[styles.chipText, { color: isCarousel ? theme.onAccent : theme.text }]}>Carousel posts</Text>
+      </Pressable>
+
+      {isCarousel ? (
+        <View style={styles.intervals}>
+          {[2, 3, 4, 5, 6, 7, 8, 9, 10].map((count) => {
+            const active = photosPerCarousel === count;
+            return (
+              <Pressable
+                key={count}
+                accessibilityRole="button"
+                onPress={() => setPhotosPerCarousel(count)}
+                style={[
+                  styles.chip,
+                  { borderColor: active ? theme.accent : theme.border, backgroundColor: active ? theme.accent : 'transparent' },
+                ]}>
+                <Text style={[styles.chipText, { color: active ? theme.onAccent : theme.text }]}>{count} photos</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
 
       <TextInput
         value={defaultCaption}
