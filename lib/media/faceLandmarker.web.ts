@@ -1,11 +1,11 @@
-import type { FaceEffectId, NormalizedFacePoint } from './faceLandmarker';
+import type { FaceEffectId, NormalizedFacePoint } from './faceEffectOptions';
 
 export {
   FACE_EFFECT_OPTIONS,
   type FaceEffectId,
   type FaceEffectOption,
   type NormalizedFacePoint,
-} from './faceLandmarker';
+} from './faceEffectOptions';
 
 export const isFaceEffectsSupported = true;
 
