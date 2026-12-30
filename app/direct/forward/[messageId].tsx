@@ -47,7 +47,7 @@ export default function ForwardMessageScreen() {
   }, [messageId, messages, threads]);
 
   const targets = useMemo(
-    () => sortThreads(threads.filter((thread) => !thread.request && !thread.blocked && thread.id !== found?.thread.id)),
+    () => sortThreads(threads.filter((thread) => !(thread.request && thread.requestIncoming !== false) && !thread.blocked && thread.id !== found?.thread.id)),
     [found?.thread.id, threads]
   );
 

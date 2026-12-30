@@ -91,7 +91,7 @@ export function useRequestLists(): {
   return useMemo(() => {
     const byNewest = (a: DmThread, b: DmThread) =>
       new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime();
-    const pending = threads.filter((thread) => thread.request);
+    const pending = threads.filter((thread) => thread.request && thread.requestIncoming !== false);
     const build = (thread: DmThread) => toView(thread, messages[thread.id] ?? [], me, following);
     return {
       requests: pending

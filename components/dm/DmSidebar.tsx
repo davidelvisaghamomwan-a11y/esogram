@@ -26,7 +26,7 @@ export function DmSidebar({ activeId }: { activeId: string }) {
 
   const rows = useMemo(
     () =>
-      sortThreads(threads.filter((thread) => !thread.request && !thread.archived && !thread.blocked)).map(
+      sortThreads(threads.filter((thread) => !(thread.request && thread.requestIncoming !== false) && !thread.archived && !thread.blocked)).map(
         (thread) => summarizeThread({ messages }, thread)
       ),
     [messages, threads]

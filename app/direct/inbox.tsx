@@ -92,7 +92,7 @@ export default function DmInboxScreen() {
   );
 
   const requests = useMemo(
-    () => threads.filter((thread) => thread.request && !thread.hiddenRequest && !thread.spam),
+    () => threads.filter((thread) => thread.request && thread.requestIncoming !== false && !thread.hiddenRequest && !thread.spam),
     [threads]
   );
 
@@ -101,7 +101,7 @@ export default function DmInboxScreen() {
       [...threads]
         .filter(
           (thread) =>
-            !thread.request &&
+            !(thread.request && thread.requestIncoming !== false) &&
             !thread.archived &&
             !thread.blocked &&
             (thread.muted || mutedMessages.has(thread.members.find((member) => member !== me) ?? ''))
@@ -111,7 +111,7 @@ export default function DmInboxScreen() {
   );
 
   const pinned = useMemo(
-    () => pinnedThreads.filter((thread) => !thread.request && !thread.blocked),
+    () => pinnedThreads.filter((thread) => !(thread.request && thread.requestIncoming !== false) && !thread.blocked),
     [pinnedThreads]
   );
 
@@ -120,7 +120,7 @@ export default function DmInboxScreen() {
       [...threads]
         .filter(
           (thread) =>
-            !thread.request &&
+            !(thread.request && thread.requestIncoming !== false) &&
             !thread.archived &&
             !thread.pinned &&
             !thread.blocked &&

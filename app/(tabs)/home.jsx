@@ -163,7 +163,7 @@ const Home = () => {
   const unreadMessages = useMemo(
     () =>
       threads
-        .filter((thread) => !thread.archived && !thread.request)
+        .filter((thread) => !thread.archived && !(thread.request && thread.requestIncoming !== false))
         .reduce((sum, thread) => sum + (thread.unread || 0), 0),
     [threads]
   );

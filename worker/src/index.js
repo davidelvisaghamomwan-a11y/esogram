@@ -35,7 +35,7 @@ const JSON_CT = 'application/json; charset=utf-8';
 const CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET,POST,PATCH,DELETE,OPTIONS',
-  'access-control-allow-headers': 'content-type,authorization,range,x-esogram-session,x-2fa-device',
+  'access-control-allow-headers': 'content-type,authorization,range,x-esogram-session,x-2fa-device,idempotency-key',
   'access-control-expose-headers': 'accept-ranges,content-length,content-range,etag',
   'access-control-max-age': '86400',
 };
@@ -7646,7 +7646,8 @@ async function listThreads(request, env) {
             pf.pinned, pf.muted, pf.muted_until, pf.theme_id, pf.wallpaper_id, pf.quick_emoji,
             (SELECT r.status FROM message_requests r WHERE r.thread_id = t.id AND (r.to_id = ? OR r.from_id = ?) ORDER BY r.created_at DESC LIMIT 1) AS request_status,
             (SELECT r.id FROM message_requests r WHERE r.thread_id = t.id AND (r.to_id = ? OR r.from_id = ?) ORDER BY r.created_at DESC LIMIT 1) AS request_id,
-            (SELECT r.from_id FROM message_requests r WHERE r.thread_id = t.id AND (r.to_id = ? OR r.from_id = ?) ORDER BY r.created_at DESC LIMIT 1) AS request_from_id
+            (SELECT r.from_id FROM message_requests r WHERE r.thread_id = t.id AND (r.to_id = ? OR r.from_id = ?) ORDER BY r.created_at DESC LIMIT 1) AS request_from_id,
+            (SELECT r.to_id FROM message_requests r WHERE r.thread_id = t.id AND (r.to_id = ? OR r.from_id = ?) ORDER BY r.created_at DESC LIMIT 1) AS request_to_id
        FROM threads t
        LEFT JOIN thread_prefs pf ON pf.thread_id = t.id AND pf.user_id = ?
       WHERE t.id IN (SELECT thread_id FROM thread_members WHERE user_id = ?)
@@ -7660,6 +7661,7 @@ async function listThreads(request, env) {
     user.id, user.id,
     user.id, user.id, user.id, user.id, user.id,
     user.id, user.id, user.id, user.id, user.id, user.id,
+    user.id, user.id,
     user.id, user.id, user.id,
     limit
   );
@@ -7682,7 +7684,7 @@ async function listThreads(request, env) {
       wallpaper_id: row.wallpaper_id ?? null,
       quick_emoji: row.quick_emoji ?? null,
       request: row.request_id && row.request_status
-        ? { id: row.request_id, status: row.request_status, from_id: row.request_from_id ?? null }
+        ? { id: row.request_id, status: row.request_status, from_id: row.request_from_id ?? null, to_id: row.request_to_id ?? null }
         : null,
       peer: {
         username: row.peer_username,
@@ -7943,6 +7945,12 @@ async function sendMessage(request, env, params) {
     user.id, user.id, params.id, user.id
   );
   if (!inserted.meta?.changes) throw new HttpError(403, 'message_unavailable', 'This conversation is unavailable');
+  // The receiver replying accepts the request: the sender already started the chat.
+  await run(
+    env,
+    "UPDATE message_requests SET status = 'accepted', decided_at = ? WHERE thread_id = ? AND to_id = ? AND status = 'pending'",
+    createdAt, params.id, user.id
+  );
   if (sharedPostId) await saveEngagement(env, user.id, sharedPostId, 'send');
   const recipient = await one(
     env,
@@ -7960,8 +7968,12 @@ async function sendMessage(request, env, params) {
           const system = `You are ${peer.display_name || peer.username} (@${peer.username}), a character on Esogram. Bio: ${peer.bio || 'A creator on Esogram.'} Reply to the direct message in character. Plain text only: no links or markup. Keep it under 200 characters.`;
           const reply = String(await openaiText(env, system, JSON.stringify({ message: text }), 120)).replace(/\s+/g, ' ').trim().slice(0, 300);
           if (!reply) return;
+          const answeredAt = now();
           await run(env, 'INSERT INTO messages (id, thread_id, sender_id, body, created_at, kind, duration_ms) VALUES (?,?,?,?,?,?,?)',
-            crypto.randomUUID(), params.id, peer.id, reply, now(), 'text', 0);
+            crypto.randomUUID(), params.id, peer.id, reply, answeredAt, 'text', 0);
+          // The character's reply accepts the request the user already started.
+          await run(env, "UPDATE message_requests SET status = 'accepted', decided_at = ? WHERE thread_id = ? AND to_id = ? AND status = 'pending'",
+            answeredAt, params.id, peer.id);
           await notify(request, env, user.id, peer.id, 'message', null, { threadId: params.id });
         } catch (error) {
           // The chat message is already saved; the AI reply is extra.

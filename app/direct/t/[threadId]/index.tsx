@@ -528,8 +528,9 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
    * accepts is the rule the brief asks for.
    */
   const myMessageCount = messages.filter((item) => item.senderId === me).length;
-  const senderRequest = Boolean(thread.request && messages.every((item) => item.senderId === me));
+  const senderRequest = Boolean(thread.request && thread.requestIncoming === false && messages.every((item) => item.senderId === me));
   const requestLimitReached = senderRequest && myMessageCount >= 3 && thread.request;
+  const incomingRequest = Boolean(thread.request && thread.requestIncoming !== false);
 
   const subtitle = otherGone
     ? goneAccountLabel(otherGone.status)
@@ -732,7 +733,7 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
           </View>
         ) : null}
 
-        {thread.request && !senderRequest ? (
+        {incomingRequest && !senderRequest ? (
           <View
             style={[
               styles.requestBar,

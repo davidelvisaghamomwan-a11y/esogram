@@ -330,7 +330,7 @@ export function summarizeThread(state: Pick<DmState, 'messages'>, thread: DmThre
     lastMessage,
     other,
     name: thread.nickname || thread.title || other || 'Conversation',
-    preview: thread.request && !lastMessage ? 'Message request' : preview,
+    preview: thread.request && thread.requestIncoming !== false && !lastMessage ? 'Message request' : preview,
     online: Boolean(other && useDmStore.getState().onlineUsers.includes(other)),
     storyLike: lastMessage ? Boolean(lastMessage.storyLike) : Boolean(thread.lastPreviewLike),
   };
@@ -354,6 +354,43 @@ function findDirect(threads: DmThread[], handle: string, username: string): DmTh
 function isUnknownSender(username: string): boolean {
   const profile = useProfileStore.getState();
   return !(profile.following[username] ?? []).includes(profile.me);
+}
+
+/** Keep the inbox avatar current from the thread list's peer photo. */
+function mergeThreadPeerAvatars(rows: { peer?: { username?: string | null; avatar_url?: string | null } | null }[]) {
+  const state = useProfileStore.getState();
+  const next = { ...state.users };
+  let changed = false;
+  for (const row of rows) {
+    const username = row.peer?.username;
+    const avatar = row.peer?.avatar_url;
+    if (!username || !avatar) continue;
+    const existing = next[username];
+    if (existing) {
+      if (existing.avatar !== avatar) {
+        next[username] = { ...existing, avatar };
+        changed = true;
+      }
+    } else {
+      next[username] = {
+        id: '',
+        username,
+        displayName: username,
+        avatar,
+        bio: '',
+        website: null,
+        pronouns: '',
+        gender: '',
+        isPrivate: false,
+        isVerified: false,
+        links: [],
+      };
+      changed = true;
+    }
+  }
+  if (changed && typeof useProfileStore.setState === 'function') {
+    useProfileStore.setState({ users: next });
+  }
 }
 
 // Keep background rows in the expiring account cache. Do not serialize them
@@ -390,6 +427,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
     ) {
       const handle = me();
       const myId = useProfileStore.getState().users[handle]?.id;
+      if (rows.length) mergeThreadPeerAvatars(rows);
       set((state) => {
         const threads = [...state.threads];
         const latestRequest = new Map<string, { id: string; status: string; createdAt: string; username?: string; avatarUrl?: string }>();
@@ -416,20 +454,29 @@ export const useDmStore = create<DmState>()((set, get) => ({
             );
           }
           // A request belongs in Requests only when another account sent it to
-          // me. The thread list can also carry my own outgoing pending request;
-          // accepting that id would correctly fail with 404.
-          const incomingRequest = row.request && (!row.request.from_id || !myId || row.request.from_id !== myId)
-            ? row.request
-            : null;
+          // me. My own pending request keeps the chat in my inbox.
+          const listed = latestRequest.get(row.id);
+          const fromId = row.request?.from_id ?? null;
+          const toId = row.request?.to_id ?? null;
+          const incoming = Boolean(row.request) && (
+            listed !== undefined ||
+            (Boolean(myId) && (toId ? toId === myId : fromId !== myId))
+          );
+          const incomingRequest = incoming ? row.request : null;
           const listedRequest = incomingRequest?.id
             ? {
                 id: incomingRequest.id,
                 status: incomingRequest.status,
                 createdAt: row.created_at,
                 username: latestRequest.get(row.id)?.username,
+                incoming: true,
               }
             : null;
-          const request = listedRequest ?? latestRequest.get(row.id);
+          const listedFallback = listed ? { ...listed, incoming: true } : null;
+          const rowRequest = row.request?.id
+            ? { id: row.request.id, status: row.request.status ?? 'pending', createdAt: row.created_at, incoming }
+            : null;
+          const request = listedRequest ?? listedFallback ?? rowRequest;
           if (!fromCache) backgroundThreads.delete(row.id);
           const lastKind = row.last_kind ?? 'text';
           const action = row.last_story_action
@@ -452,6 +499,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
           if (index >= 0) {
             if (fromCache) continue;
             const pending = request?.status === 'pending';
+            const requestIncoming = pending ? Boolean(request?.incoming) : undefined;
             threads[index] = {
               ...threads[index],
               serverId: row.id,
@@ -460,9 +508,10 @@ export const useDmStore = create<DmState>()((set, get) => ({
               lastPreview, lastPreviewLike,
               request: pending,
               requestId: pending ? request?.id : undefined,
-              hiddenRequest: pending ? threads[index].hiddenRequest : false,
-              spam: pending ? threads[index].spam : false,
-              spamReason: pending ? threads[index].spamReason : undefined,
+              requestIncoming,
+              hiddenRequest: pending && requestIncoming ? threads[index].hiddenRequest : false,
+              spam: pending && requestIncoming ? threads[index].spam : false,
+              spamReason: pending && requestIncoming ? threads[index].spamReason : undefined,
             };
             continue;
           }
@@ -472,6 +521,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
             id: row.id,
             serverId: row.id,
             requestId: pending ? request?.id : undefined,
+            requestIncoming: pending ? request?.incoming : undefined,
             kind: 'direct',
             members: [handle, peer],
             createdAt: row.created_at,
@@ -506,6 +556,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
               muted: false,
               archived: false,
               request: true,
+              requestIncoming: true,
               hiddenRequest: false,
               blocked: false,
               theme: 'default',
@@ -575,7 +626,15 @@ export const useDmStore = create<DmState>()((set, get) => ({
           status: row.is_mine && row.seen ? 'seen' : 'sent',
           createdAt: row.created_at,
         }));
-        return { messages: { ...state.messages, [threadId]: [...remote, ...pending] } };
+        // A reply from the other person accepts the request this account
+        // started, so the chat becomes a normal conversation at once.
+        const accepted = rows.some((row) => row.is_mine === false || (Boolean(row.username) && row.username !== me()));
+        const threads = state.threads.map((item) =>
+          item.id === threadId && item.request && item.requestIncoming === false && accepted
+            ? { ...item, request: false, requestId: undefined, requestIncoming: undefined }
+            : item
+        );
+        return { threads, messages: { ...state.messages, [threadId]: [...remote, ...pending] } };
       });
     }
   },
@@ -757,6 +816,9 @@ export const useDmStore = create<DmState>()((set, get) => ({
           item.id === localThreadId
             ? {
                 ...item,
+                ...(item.request && item.requestIncoming === false
+                  ? { request: false, requestId: undefined, requestIncoming: undefined }
+                  : {}),
                 lastActivity: message.createdAt,
                 unread: active ? 0 : item.unread + 1,
                 // Keep Archived ON (the default): a new message does not pull the
@@ -766,9 +828,9 @@ export const useDmStore = create<DmState>()((set, get) => ({
                 lastReadAt: active ? message.createdAt : item.lastReadAt,
                 // A blocked keyword moves a request into Spam, never into the
                 // inbox: no push, no badge, the sender is not told.
-                spam: item.request && hidden ? true : item.spam,
-                spamReason: item.request && hidden ? 'none' : item.spamReason,
-                hiddenRequest: item.request && hidden ? false : item.hiddenRequest,
+                spam: item.request && item.requestIncoming !== false && hidden ? true : item.spam,
+                spamReason: item.request && item.requestIncoming !== false && hidden ? 'none' : item.spamReason,
+                hiddenRequest: item.request && item.requestIncoming !== false && hidden ? false : item.hiddenRequest,
               }
             : item
         ),
@@ -779,6 +841,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
     const state = get();
     if (
       thread.request &&
+      thread.requestIncoming !== false &&
       !thread.hiddenRequest &&
       !thread.spam &&
       state.settings.messageRequests &&
@@ -1092,6 +1155,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
           muted: false,
           archived: false,
           request: isUnknownSender(username),
+          requestIncoming: false,
           hiddenRequest: false,
           blocked: false,
           theme: 'default',
@@ -1124,6 +1188,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
       muted: false,
       archived: false,
       request: isUnknownSender(username),
+      requestIncoming: false,
       hiddenRequest: false,
       blocked: false,
       theme: 'default',
@@ -1205,7 +1270,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
     set((state) => ({
       threads: state.threads.map((item) =>
         item.id === threadId
-          ? { ...item, request: false, requestId: undefined, hiddenRequest: false, spam: false, spamReason: 'none', unread: 0 }
+          ? { ...item, request: false, requestId: undefined, requestIncoming: undefined, hiddenRequest: false, spam: false, spamReason: 'none', unread: 0 }
           : item
       ),
       messages: {

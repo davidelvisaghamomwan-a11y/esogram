@@ -78,7 +78,7 @@ export default function RequestDetailScreen() {
   }
 
   // An accepted request is a normal chat; do not show the decision screen again.
-  if (!thread.request) {
+  if (!thread.request || thread.requestIncoming === false) {
     return (
       <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
         <EmptyDm
