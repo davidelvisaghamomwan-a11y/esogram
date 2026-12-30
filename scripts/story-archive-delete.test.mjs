@@ -4,8 +4,23 @@ import { DatabaseSync } from 'node:sqlite';
 
 // Runs the real Worker archive delete, poster and DM handlers against SQLite.
 let source = readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8');
-source = source.replace(/^import .*?;\n/gm, '');
-source = `const AI_CHARACTER_SCHEMA=[],aiCharacterRoutes=()=>[],ensureAiCharacterPhotoColumns=()=>{};const createCoinCheckout=()=>{},createAdvertiserCheckout=()=>{},createSubscriptionCheckout=()=>{},createSubscriptionPortal=()=>{},getSubscriptionStatus=()=>{},subscriptionReturn=()=>{},handleStripeWebhook=()=>{},checkoutReturn=()=>{},checkoutCancel=()=>{},createCreatorPayoutOnboarding=()=>{},creatorPayoutStatus=()=>{},creatorPayoutReturn=()=>{},scanMediaWithSightengine=()=>{},classifySightengineResult=()=>{};\n` + source;
+// Replace every imported symbol with a stub so this inline Worker copy stays in
+// sync when index.js adds or removes imports.
+const importNames = new Set();
+source = source.replace(/^import \{([^}]+)\} from '.*?';\r?\n/gm, (_line, names) => {
+  for (const part of names.split(',')) {
+    const name = part.trim().split(/\s+as\s+/).pop();
+    if (/^[A-Za-z_$][\w$]*$/.test(name)) importNames.add(name);
+  }
+  return '';
+});
+const arrayStubs = new Set(['OPEN_LUT_SOURCES', 'AR_ENGINE_FILES', 'AR_EFFECTS', 'AR_EFFECT_CATEGORIES',
+  'AI_CHARACTER_SCHEMA', 'AUTO_MUSIC_SCHEMA', 'INTEREST_CATEGORIES']);
+const routeStubs = new Set(['d1AdminRoutes', 'r2AdminRoutes', 'aiCharacterRoutes']);
+const stubs = [...importNames].map((name) => arrayStubs.has(name)
+  ? `const ${name}=[];`
+  : routeStubs.has(name) ? `const ${name}=()=>[];` : `const ${name}=()=>undefined;`).join('');
+source = `${stubs}\n` + source;
 const start = source.indexOf('async function currentUser(request, env) {');
 const end = source.indexOf('\nasync function requireUser(request, env)', start);
 assert.ok(start >= 0 && end > start);
@@ -37,6 +52,7 @@ db.exec(`
   CREATE TABLE thread_members (thread_id TEXT, user_id TEXT);
   CREATE TABLE messages (id TEXT PRIMARY KEY, thread_id TEXT, sender_id TEXT, body TEXT, media_key TEXT, created_at TEXT, kind TEXT, duration_ms INTEGER, story_id TEXT, story_action TEXT, story_highlight_id TEXT, story_thumb_key TEXT);
   CREATE TABLE message_reads (message_id TEXT, user_id TEXT, read_at TEXT, PRIMARY KEY(message_id, user_id));
+  CREATE TABLE message_deletions (message_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(message_id, user_id));
   CREATE TABLE user_settings (user_id TEXT, key TEXT, value TEXT, updated_at TEXT, PRIMARY KEY (user_id, key));
   CREATE TABLE posts (id TEXT PRIMARY KEY, image_key TEXT, poster_key TEXT, thumb_key TEXT, preview_key TEXT, low_key TEXT, original_key TEXT, deleted_at TEXT);
   CREATE TABLE post_media (post_id TEXT, image_key TEXT, poster_key TEXT, thumb_key TEXT, preview_key TEXT);

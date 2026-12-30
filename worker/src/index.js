@@ -6955,7 +6955,7 @@ async function storyMediaKeysStillUsed(env, keys, deletedStoryIds) {
       OR EXISTS (SELECT 1 FROM stories s WHERE s.id NOT IN (${storyPlaceholders})
         AND candidate.value IN (s.media_key, s.poster_key))
       OR EXISTS (SELECT 1 FROM story_archive a WHERE a.story_id NOT IN (${storyPlaceholders}) AND a.media_key = candidate.value)
-      OR EXISTS (SELECT 1 FROM messages m WHERE candidate.value IN (m.media_key, m.story_thumb_key))
+      OR EXISTS (SELECT 1 FROM messages m WHERE candidate.value = m.media_key)
       OR EXISTS (SELECT 1 FROM users u WHERE u.avatar_key = candidate.value)
       OR EXISTS (SELECT 1 FROM ai_characters c WHERE c.avatar_key = candidate.value)
       OR EXISTS (SELECT 1 FROM ads a WHERE candidate.value IN (a.media_key, a.advertiser_avatar_key))`,
@@ -6972,6 +6972,17 @@ async function storyMediaKeysStillUsed(env, keys, deletedStoryIds) {
 async function deleteStoriesRigid(env, userId, ids, notice = null) {
   const wanted = [...new Set((ids ?? []).map(String).filter(Boolean))];
   if (!wanted.length) return { deleted: 0, ids: [], media_deleted: true };
+  // D1 allows at most 100 bound parameters per statement. Delete in small
+  // chunks so a user with many expired Stories still cleans up.
+  if (wanted.length > 20 && !notice) {
+    const result = { deleted: 0, ids: [], media_deleted: true };
+    for (let index = 0; index < wanted.length; index += 20) {
+      const part = await deleteStoriesRigid(env, userId, wanted.slice(index, index + 20));
+      result.deleted += part.deleted;
+      result.ids.push(...part.ids);
+    }
+    return result;
+  }
   const placeholders = wanted.map(() => '?').join(',');
   const owned = await all(env,
     `SELECT id, media_key, poster_key FROM stories WHERE user_id = ? AND id IN (${placeholders})`,
@@ -7475,7 +7486,7 @@ async function archiveExpiredStories(env) {
 async function pruneExpiredStories(env) {
   const rows = await all(env, `SELECT user_id, id FROM stories
     WHERE expires_at<=? AND save_to_archive!=1
-    ORDER BY expires_at LIMIT 500`, now());
+    ORDER BY expires_at LIMIT 100`, now());
   if (!rows.length) return;
   const byUser = new Map();
   for (const row of rows) {
