@@ -955,8 +955,32 @@ export default function AiCharactersScreen() {
 
         {effectiveTab === 'characters' && managed !== null && (
           <>
-            <Text style={[styles.heading, { color: theme.text }]}>Character profiles</Text>
-            {input('Search character profiles', characterSearch, (value) => {
+            <View style={styles.row}>
+              <View style={styles.grow}>
+                <Text style={[styles.heading, { color: theme.text }]}>Your characters</Text>
+                <Text style={{ color: theme.textMuted }}>Manage profiles, publishing and Instagram connections.</Text>
+              </View>
+              <Text style={{ color: theme.ai, fontWeight: '800' }}>{managed.length} total</Text>
+            </View>
+            <View style={styles.statsGrid}>
+              <View style={[styles.statCard, { borderColor: theme.border, backgroundColor: theme.surface }]}>
+                <Text style={[styles.statValue, { color: theme.ai }]}>{activeCount}</Text>
+                <Text style={[styles.statLabel, { color: theme.text }]}>Active</Text>
+              </View>
+              <View style={[styles.statCard, { borderColor: theme.border, backgroundColor: theme.surface }]}>
+                <Text style={[styles.statValue, { color: theme.text }]}>{pausedCount}</Text>
+                <Text style={[styles.statLabel, { color: theme.text }]}>Paused</Text>
+              </View>
+              <View style={[styles.statCard, { borderColor: theme.border, backgroundColor: theme.surface }]}>
+                <Text style={[styles.statValue, { color: theme.text }]}>{linkedCount}</Text>
+                <Text style={[styles.statLabel, { color: theme.text }]}>Instagram linked</Text>
+              </View>
+              <View style={[styles.statCard, { borderColor: importErrors.length ? theme.danger : theme.border, backgroundColor: theme.surface }]}>
+                <Text style={[styles.statValue, { color: importErrors.length ? theme.danger : theme.text }]}>{importErrors.length}</Text>
+                <Text style={[styles.statLabel, { color: theme.text }]}>Needs attention</Text>
+              </View>
+            </View>
+            {input('Search by name or username', characterSearch, (value) => {
               setCharacterSearch(value);
               setClosedSearchLetters({});
             }, 100)}
@@ -987,7 +1011,7 @@ export default function AiCharactersScreen() {
                     const detailsOpen = Boolean(openDetails[character.id]);
                     const instagramLinked = Boolean(character.instagram_username);
                     return (
-                      <View key={character.id} style={[box, styles.profileCard]}>
+                      <View key={character.id} style={[box, styles.profileCard, { borderColor: theme.border, backgroundColor: theme.surface }]}>
                         <View style={styles.profileHead}>
                           {character.avatar_url
                             ? <Image source={{ uri: character.avatar_url }} accessibilityLabel={`${character.name} profile photo`} style={styles.avatar} />

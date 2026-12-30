@@ -1348,11 +1348,11 @@ const Home = () => {
           setTimeout(() => listRef.current?.scrollToIndex({ index, animated: true }), 300);
         }}
         keyExtractor={(item) => item.id}
-        showsVerticalScrollIndicator={false}
+        showsVerticalScrollIndicator={desktopWeb}
         windowSize={5}
         maxToRenderPerBatch={4}
         initialNumToRender={4}
-        removeClippedSubviews
+        removeClippedSubviews={Platform.OS !== 'web'}
         // Ad videos measure their place in the window on every scroll.
         onScroll={(event) => {
           homeScrollOffset.current = event.nativeEvent.contentOffset.y;
@@ -1721,9 +1721,10 @@ const styles = StyleSheet.create({
   menuTitleActive: { fontWeight: '700' },
   list: {
     flex: 1,
+    minHeight: 0,
   },
-  feedRow: { flex: 1 },
-  webFeedRow: { flex: 1, flexDirection: 'row', justifyContent: 'center', alignItems: 'stretch' },
+  feedRow: { flex: 1, minHeight: 0 },
+  webFeedRow: { flex: 1, minHeight: 0, flexDirection: 'row', justifyContent: 'center', alignItems: 'stretch', overflow: 'hidden' },
   webFeedList: { flexGrow: 1, flexShrink: 1 },
   listContent: {
     flexGrow: 1,
