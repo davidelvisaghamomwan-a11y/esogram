@@ -1420,8 +1420,29 @@ export default function AiCharactersScreen() {
 
         {effectiveTab === 'posts' && postsSection === 'schedule' && managed !== null && (
           <>
-            <Text style={[styles.heading, { color: theme.text }]}>Scheduled queue</Text>
-            <Text style={{ color: theme.textMuted }}>AI-fetched posts schedule themselves automatically. One post publishes per day per AI character, picture or reel. Admin approval is not needed.</Text>
+            <View style={{ gap: 6, paddingHorizontal: 2, paddingBottom: 4 }}>
+              <Text style={[styles.title, { color: theme.text }]}>Scheduled Content</Text>
+              <Text style={{ color: theme.textMuted }}>Manage upcoming posts across your AI characters.</Text>
+            </View>
+            <View style={styles.statsGrid}>
+              <View style={[styles.statCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+                <Ionicons name="calendar-outline" size={20} color={theme.ai} />
+                <Text style={[styles.statValue, { color: theme.text }]}>{scheduled.length}</Text>
+                <Text style={[styles.statLabel, { color: theme.text }]}>Scheduled posts</Text>
+              </View>
+              <View style={[styles.statCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+                <Ionicons name="people-outline" size={20} color={theme.ai} />
+                <Text style={[styles.statValue, { color: theme.text }]}>{scheduledFolders.reduce((total, folder) => total + folder.character_count, 0)}</Text>
+                <Text style={[styles.statLabel, { color: theme.text }]}>Characters</Text>
+              </View>
+            </View>
+            <View style={[box, { borderRadius: 20 }]}>
+              <View style={styles.row}>
+                <Ionicons name="information-circle-outline" size={20} color={theme.ai} />
+                <Text style={[styles.heading, { color: theme.text }]}>Automatic publishing</Text>
+              </View>
+              <Text style={{ color: theme.textMuted }}>AI-fetched posts schedule themselves automatically. One post publishes per day per AI character, picture or reel. Admin approval is not needed.</Text>
+            </View>
             {scheduleError ? <Text accessibilityRole="alert" style={{ color: theme.textMuted }}>{scheduleError}</Text> : null}
             {!scheduledFolders.length && !scheduleError ? <Text style={{ color: theme.textMuted }}>No scheduled posts.</Text> : null}
             {scheduledFolders.map((folder) => <View key={folder.letter} style={box}>
