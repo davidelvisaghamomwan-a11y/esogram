@@ -301,7 +301,10 @@ export function AiCharacterPostBrowser({ visible, revision, jump, uploadPanel, o
   const header = <View style={styles.stack}>
     {uploadPanel}
     {destination.kind !== 'posts' ? <>
-      <Text style={heading}>{destination.kind === 'letter' ? `${letter} folder` : 'Post folders'}</Text>
+      <Text style={heading}>{destination.kind === 'letter' ? `${letter} folder` : 'Content library'}</Text>
+      <Text style={dim}>{destination.kind === 'letter'
+        ? 'Choose a character to browse their photos, videos and scheduled posts.'
+        : 'Browse content by character, or search for a profile by name or username.'}</Text>
       {key === 'folders' ? control('All posts', () => navigate({ kind: 'posts', id: '' })) : null}
     </> : null}
     {destination.kind === 'posts' ? <>
@@ -473,9 +476,9 @@ const styles = StyleSheet.create({
   search: { alignSelf: 'center', width: '100%', marginTop: 8 },
   crumb: { flexShrink: 1, fontWeight: '700' },
   heading: { fontWeight: '700', fontSize: 16 },
-  card: { borderWidth: 1, borderRadius: 12, minHeight: 88, padding: 10 },
+  card: { borderWidth: 1, borderRadius: 18, minHeight: 88, padding: 12 },
   control: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 9, minHeight: 48, paddingHorizontal: 10, justifyContent: 'center' },
-  folder: { flex: 1, marginHorizontal: 3, minWidth: 0, alignItems: 'center', justifyContent: 'center' },
+  folder: { flex: 1, marginHorizontal: 3, minWidth: 0, minHeight: 104, alignItems: 'center', justifyContent: 'center', gap: 3 },
   dimmed: { opacity: 0.55 },
   letter: { fontSize: 27, fontWeight: '800' },
   input: { padding: 10, minHeight: 48, borderWidth: 1, borderRadius: 9 },
