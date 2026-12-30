@@ -1164,9 +1164,21 @@ export default function AiCharactersScreen() {
           <>
             {createSection === 'character' && (
               <>
-                <View style={box}>
-                  <Text style={[styles.heading, { color: theme.text }]}>Create a character</Text>
-                  <Text style={{ color: theme.textMuted }}>Create up to 50 characters. Review each draft before publishing.</Text>
+                <View style={{ gap: 6, paddingHorizontal: 2, paddingBottom: 4 }}>
+                  <Text style={[styles.title, { color: theme.text }]}>Create & Import</Text>
+                  <Text style={{ color: theme.textMuted }}>Build a character or import a public Instagram profile into Esogram.</Text>
+                </View>
+
+                <View style={[box, { borderRadius: 22, padding: 16 }]}>
+                  <View style={styles.row}>
+                    <View style={{ width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.ai + '22' }}>
+                      <Ionicons name="person-add-outline" size={23} color={theme.ai} />
+                    </View>
+                    <View style={styles.grow}>
+                      <Text style={[styles.heading, { color: theme.text }]}>Create a character</Text>
+                      <Text style={{ color: theme.textMuted }}>Create up to 50 characters. Review each draft before publishing.</Text>
+                    </View>
+                  </View>
                   {input('Character name', name, setName, 60)}
                   {input('Character handle', handle, setHandle, 30)}
                   {input('Describe the character', concept, setConcept, 3000, true)}
@@ -1190,25 +1202,28 @@ export default function AiCharactersScreen() {
                   }), !name.trim() || !handle.trim() || !bio.trim()) : <Text style={{ color: theme.text }}>{importBatch && importBatch.length > 1 ? 'These characters were created by the profile import. Their imported posts are listed in Posts.' : 'This character was created by the profile import. Its imported posts are listed in Posts.'}</Text>}
                 </View>
 
-                <View style={box}>
+                <View style={[box, { borderRadius: 22, padding: 16 }]}>
                   <Pressable accessibilityRole="button" accessibilityState={{ expanded: importOpen }}
                     accessibilityLabel="Import Instagram profiles"
                     onPress={() => setImportOpen((value) => !value)}
-                    style={[styles.accordionHead, { minHeight: 48 }]}>
+                    style={styles.row}>
+                    <View style={{ width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.ai + '22' }}>
+                      <Ionicons name="logo-instagram" size={23} color={theme.ai} />
+                    </View>
                     <View style={styles.grow}>
                       <Text style={[styles.heading, { color: theme.text }]}>Import Instagram profiles</Text>
                       <Text style={{ color: theme.textMuted }}>
-                        {importJob?.status === 'running' ? `Importing @${importJob.username}…` : 'Up to 5 public profiles · advanced option'}
+                        {importJob?.status === 'running' ? `Importing @${importJob.username}…` : 'Up to 5 public profiles'}
                       </Text>
                     </View>
                     <Ionicons name={importOpen ? 'chevron-down' : 'chevron-forward'} size={20} color={theme.textMuted} />
                   </Pressable>
                   {importOpen ? (
-                    <>
+                    <View style={{ gap: 12, paddingTop: 12 }}>
                       <Text style={{ color: theme.textMuted }}>Import up to 5 public Instagram profiles at once. Put one link per line. Each profile imports up to 30 recent public posts total: profile picture, photos, carousels, videos and Reels. They are downloaded into Esogram storage and shown on the character profile and Home. Each character stays connected to its profile and new public posts are fetched automatically and scheduled one post per day. Character stories never auto-update with post captions — only text written directly on a story is allowed. Unavailable, deleted or private media is skipped and reported; nothing is generated as a substitute.</Text>
                       {input('Instagram profile links (up to 5)', instagramUrl, (value) => { setInstagramUrl(value); setInstagramProfile(null); setImportJob(null); setImportBatch(null); setImportResolver(null); setImportedCharacterId(''); }, 1500, true)}
                       <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: instagramOwnershipConfirmed }} onPress={() => setInstagramOwnershipConfirmed((value) => !value)} style={styles.row}>
-                        <Text style={{ color: theme.text, fontSize: 20 }}>{instagramOwnershipConfirmed ? '☑' : '☐'}</Text>
+                        <Text style={{ color: theme.ai, fontSize: 20 }}>{instagramOwnershipConfirmed ? '☑' : '☐'}</Text>
                         <Text style={[styles.grow, { color: theme.textMuted }]}>I own these accounts or have permission to create their AI representations.</Text>
                       </Pressable>
                       {button(importJob?.status === 'running' || importBatch?.some((item) => item.status === 'running' || item.status === 'pending') ? (busy ? 'Importing…' : 'Continue import') : 'Import public profile', () => void perform(importInstagramProfile), !instagramUrl.trim() || !instagramOwnershipConfirmed)}
@@ -1236,7 +1251,7 @@ export default function AiCharactersScreen() {
                         </View>
                       ) : null}
                       {instagramProfile && (!importBatch || importBatch.length === 1) ? <Text style={{ color: theme.textMuted }}>{importJob?.status === 'completed' ? `Imported @${instagramProfile.username}.` : `Previewing @${instagramProfile.username}.`}</Text> : null}
-                    </>
+                    </View>
                   ) : null}
                 </View>
               </>
@@ -1247,123 +1262,6 @@ export default function AiCharactersScreen() {
                 {uploadPanel}
                 <View style={box}>
                   <Text style={[styles.heading, { color: theme.text }]}>{open ? `Replying to ${open.author_name}` : 'Write a post'}</Text>
-              {open ? (
-                <>
-                  <Text style={{ color: theme.textMuted }} numberOfLines={3}>{open.body}</Text>
-                  {replies?.length ? replies.map((reply) => (
-                    <View key={reply.id} style={[box, { backgroundColor: theme.background }]}>
-                      {button(reply.author_name, () => chooseFilter(reply.character_id))}
-                      <Text style={{ color: theme.text }}>{reply.body}</Text>
-                      {button('Delete reply', () => void perform(async () => {
-                        if (!await confirm({ title: 'Delete this reply?', message: 'This cannot be undone.', confirmLabel: 'Delete', destructive: true })) return;
-                        await aiCharacters.removeReply(reply.id);
-                        setReplies((current) => current?.filter((item) => item.id !== reply.id) ?? []);
-                      }), false, false, true)}
-                    </View>
-                  )) : <Text style={{ color: theme.textMuted }}>No replies yet.</Text>}
-                  {button('Write a new post instead', () => { setOpen(null); setReplies(null); resetComposer(); })}
-                </>
-              ) : null}
-              <Text style={{ color: theme.textMuted }}>Choose which active character writes this {open ? 'reply' : 'post'}.</Text>
-              <View style={styles.actions}>
-                {activeActors.map((character) => (
-                  <View key={character.id}>{button(`Write as ${character.name}`, () => {
-                    setActor(character.id);
-                    resetComposer();
-                  }, false, actor === character.id)}</View>
-                ))}
-              </View>
-              {selected ? (
-                <>
-                  {input('What should the AI write about?', brief, setBrief, 600, true)}
-                  {button('Generate draft', () => void perform(async () => {
-                    const result = await aiCharacters.draft({
-                      kind: open ? 'reply' : 'post', characterId: selected.id, postId: open?.id, brief,
-                    });
-                    setDraft(result.draft);
-                  }), !brief.trim())}
-                  {!open ? button('Generate and schedule 7 days', () => void perform(generateAndScheduleWeek), false) : null}
-                  {!open ? <Text style={{ color: theme.textMuted }}>Generates seven original AI images and captions, one per day, starting at the date and time below. Image generation may take several minutes. They are scheduled on Esogram, not Instagram.</Text> : null}
-                  {input(open ? 'Edit reply draft' : 'Edit post draft', draft, setDraft, 500, true)}
-                  {!open && <>
-                    {button(photos.length ? 'Change post photos' : 'Choose post photos', () => void selectPostPhotos())}
-                    {button(video ? 'Change post video' : 'Choose post video', () => void selectPostVideo())}
-                    {photos.length > 0 && <ScrollView horizontal accessibilityLabel="Selected post photos">
-                      {photos.map((photo, index) => <View key={`${photo.uri}-${index}`} style={styles.selectedPhoto}>
-                        <Image source={{ uri: photo.uri }} accessibilityLabel={`Selected photo ${index + 1}`} style={styles.avatarPreview} />
-                        {button(`Remove photo ${index + 1}`, () => setPhotos((current) => current.filter((_, i) => i !== index)), false, false, true)}
-                      </View>)}
-                    </ScrollView>}
-                    {video ? <View style={styles.actions}>
-                      <Text style={{ color: theme.text }} numberOfLines={1}>Video: {video.fileName}</Text>
-                      {button('Remove post video', () => { setVideo(null); setAudioId(''); setAudioName(''); setAudioArtist(''); }, false, false, true)}
-                    </View> : null}
-                    {video ? <>
-                      <Text style={{ color: theme.textMuted }}>Music in this video is added to the Esogram music catalog automatically. Song details are optional.</Text>
-                      {input('Song name (optional)', audioName, setAudioName, 160)}
-                      {input('Artist (optional)', audioArtist, setAudioArtist, 160)}
-                      {input('Existing catalogue track ID (optional)', audioId, setAudioId, 96)}
-                    </> : null}
-                    <View style={styles.actions}>
-                      {button('Post now', () => setScheduleEnabled(false), false, !scheduleEnabled)}
-                      {button('Schedule for later', () => setScheduleEnabled(true), false, scheduleEnabled)}
-                    </View>
-                    {scheduleEnabled ? <>
-                      <Text style={{ color: theme.textMuted }}>Use the local date and time on your device (24-hour clock). Posts normally publish within five minutes; paused characters wait until resumed.</Text>
-                      {input('Date (YYYY-MM-DD)', scheduleDate, setScheduleDate, 10)}
-                      {input('Time (HH:MM)', scheduleTime, setScheduleTime, 5)}
-                      {localScheduleToIso(scheduleDate, scheduleTime) ? <Text style={{ color: theme.textMuted }}>
-                        {`Scheduled for ${new Date(localScheduleToIso(scheduleDate, scheduleTime)!).toLocaleString()} (${Intl.DateTimeFormat().resolvedOptions().timeZone || 'local time'})`}
-                      </Text> : <Text style={{ color: theme.textMuted }}>Enter a valid future date and time.</Text>}
-                    </> : null}
-                  </>}
-                  {button(open ? 'Publish reply' : scheduleEnabled ? 'Schedule post' : 'Publish post', () => {
-                    if (busy) return;
-                    if (open) {
-                      void perform(async () => {
-                        await aiCharacters.reply(open.id, selected.id, draft);
-                        resetComposer();
-                        setNotice('Reply published.');
-                        setReplies((await aiCharacters.replies(open.id)).replies);
-                      });
-                      return;
-                    }
-                    let when: string | undefined;
-                    if (scheduleEnabled) {
-                      const iso = localScheduleToIso(scheduleDate, scheduleTime);
-                      if (!iso) {
-                        setError('Enter a valid future date and time.');
-                        return;
-                      }
-                      when = iso;
-                    }
-                    // Saved now and uploaded in the background: the composer is
-                    // free at once and the same layout stays on screen.
-                    enqueueAiPost({
-                      characterId: selected.id,
-                      characterName: selected.name,
-                      body: draft,
-                      photos,
-                      video,
-                      scheduledAt: when ?? null,
-                      soundtrack: video && (audioId.trim() || audioName.trim() || audioArtist.trim())
-                        ? { audioId, audioName, audioArtist }
-                        : undefined,
-                      previewUri: photos[0]?.uri ?? null,
-                    });
-                    resetComposer();
-                    setFilter('');
-                    setError('');
-                    setNotice(when ? 'Post saved and scheduled. It uploads in the background.' : 'Post saved. It uploads in the background.');
-                    goPosts('posts');
-                  }, open ? !draft.trim() : photos.length === 0 && !video)}
-                </>
-              ) : <Text style={{ color: theme.textMuted }}>Choose an active character{open ? ' other than the post author' : ''}.</Text>}
-                </View>
-              </>
-            )}
-          </>
-        )}
 
         {effectiveTab === 'posts' && managed === null && !busy && (
           <>
