@@ -3419,6 +3419,48 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       }
       return json({ folders: folderData.files || [], nextPageToken: folderData.nextPageToken || null });
     }],
+    ['GET', /^\/api\/admin\/ai-characters\/google-drive\/files$/, async (request, env) => {
+      const admin = await requireAdmin(request, env);
+      const connection = await one(env, 'SELECT encrypted_refresh_token FROM ai_character_google_drive_connections WHERE user_id = ?', admin.id);
+      if (!connection) throw new HttpError(404, 'google_drive_not_connected', 'Connect Google Drive first.');
+      const secret = env.GOOGLE_DRIVE_TOKEN_ENCRYPTION_KEY;
+      if (!secret) throw new HttpError(503, 'google_drive_not_configured', 'Google Drive token encryption is not configured.');
+      const refreshToken = await decryptGoogleDriveToken(connection.encrypted_refresh_token, secret);
+      const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          client_id: env.GOOGLE_DRIVE_CLIENT_ID || '',
+          client_secret: env.GOOGLE_DRIVE_CLIENT_SECRET || '',
+          refresh_token: refreshToken,
+          grant_type: 'refresh_token',
+        }),
+      });
+      const tokenData = await tokenResponse.json().catch(() => ({}));
+      if (!tokenResponse.ok || !tokenData.access_token) {
+        console.error('Google Drive access-token refresh failed', tokenResponse.status, tokenData.error || 'unknown');
+        throw new HttpError(502, 'google_drive_token_refresh_failed', 'Google Drive authorization expired. Disconnect and connect the account again.');
+      }
+      const query = new URL(request.url).searchParams;
+      const parentId = query.get('parentId');
+      if (parentId && !/^[a-zA-Z0-9_-]{1,200}$/.test(parentId)) throw new HttpError(400, 'invalid_folder', 'The folder ID is invalid.');
+      const driveUrl = new URL('https://www.googleapis.com/drive/v3/files');
+      driveUrl.search = new URLSearchParams({
+        q: parentId
+          ? `'${parentId}' in parents and (mimeType contains 'image/' or mimeType contains 'video/') and trashed=false`
+          : "'root' in parents and (mimeType contains 'image/' or mimeType contains 'video/') and trashed=false",
+        pageSize: '100',
+        orderBy: 'name',
+        fields: 'nextPageToken,files(id,name,mimeType,size,thumbnailLink,webViewLink,modifiedTime,parents)',
+      }).toString();
+      const filesResponse = await fetch(driveUrl, { headers: { authorization: `Bearer ${tokenData.access_token}` } });
+      const filesData = await filesResponse.json().catch(() => ({}));
+      if (!filesResponse.ok) {
+        console.error('Google Drive file listing failed', filesResponse.status, filesData.error?.status || 'unknown');
+        throw new HttpError(502, 'google_drive_file_list_failed', 'Google Drive could not list media files. Check the connected account permissions.');
+      }
+      return json({ files: filesData.files || [], nextPageToken: filesData.nextPageToken || null });
+    }],
     ['DELETE', /^\/api\/admin\/ai-characters\/google-drive\/connection$/, async (request, env) => {
       const admin = await requireAdmin(request, env);
       await run(env, 'DELETE FROM ai_character_google_drive_connections WHERE user_id = ?', admin.id);
