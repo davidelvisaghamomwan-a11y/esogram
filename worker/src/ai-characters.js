@@ -82,7 +82,7 @@ export const AI_CHARACTER_SCHEMA = [
 function base64Url(bytes) {
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/g, '');
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
 async function sha256Hex(value) {
@@ -91,7 +91,7 @@ async function sha256Hex(value) {
 }
 
 function googleDriveRedirectUri(env) {
-  const origin = String(env.GOOGLE_DRIVE_REDIRECT_ORIGIN || 'https://esogram-api.davidelvisaghamomwan.workers.dev').replace(/\\/$/, '');
+  const origin = String(env.GOOGLE_DRIVE_REDIRECT_ORIGIN || 'https://esogram-api.davidelvisaghamomwan.workers.dev').replace(/\/$/, '');
   return `${origin}/api/ai-characters/google-drive/callback`;
 }
 
