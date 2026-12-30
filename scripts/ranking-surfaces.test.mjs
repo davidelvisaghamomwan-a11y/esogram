@@ -26,6 +26,7 @@ test('both feed queries find an older favorite past page one of the inventory an
       ALTER TABLE posts ADD COLUMN editor_data TEXT;
       CREATE TABLE IF NOT EXISTS user_mutes (muter_id TEXT, muted_id TEXT, mute_posts INTEGER);
       CREATE TABLE IF NOT EXISTS user_blocks (blocker_id TEXT, blocked_id TEXT);
+      CREATE TABLE IF NOT EXISTS message_requests (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, from_id TEXT NOT NULL, to_id TEXT NOT NULL, text TEXT, status TEXT NOT NULL, created_at TEXT NOT NULL, decided_at TEXT, UNIQUE(thread_id, to_id));
     `);
     const env = { DB: {
       prepare(sql) {
