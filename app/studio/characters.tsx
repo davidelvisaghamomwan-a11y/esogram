@@ -315,9 +315,9 @@ export default function AiCharactersScreen() {
       </Pressable>
     );
   }
-  function input(label: string, value: string, change: (value: string) => void, maxLength: number, multiline = false) {
+  function input(label: string, value: string, change: (value: string) => void, maxLength: number, multiline = false, accessibilityLabel = label) {
     return (
-      <TextInput accessibilityLabel={label} placeholder={label} placeholderTextColor={theme.textMuted}
+      <TextInput accessibilityLabel={accessibilityLabel} placeholder={label} placeholderTextColor={theme.textMuted}
         editable={!busy} maxLength={maxLength} value={value} onChangeText={change} multiline={multiline}
         style={[styles.input, multiline && styles.multiline, { color: theme.text, borderColor: theme.border, backgroundColor: theme.background }]} />
     );
@@ -983,7 +983,7 @@ export default function AiCharactersScreen() {
             {input('Search by name or username', characterSearch, (value) => {
               setCharacterSearch(value);
               setClosedSearchLetters({});
-            }, 100)}
+            }, 100, false, 'Search character profiles')}
             {!managed.length ? <Text style={{ color: theme.textMuted }}>No characters yet. Open Create to add one or import an Instagram profile.</Text> : null}
             {managed.length > 0 && !characterFolders.length ? <Text style={{ color: theme.textMuted }}>No character profiles match your search.</Text> : null}
             {characterFolders.map((folder) => {
