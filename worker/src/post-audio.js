@@ -44,3 +44,40 @@ export async function ensurePostAudio(env) {
       END`),
   ]);
 }
+
+/**
+ * Optional audio fingerprinting via AudD (only runs when env.AUDD_API_TOKEN is set).
+ * Returns official { title, artist, album, coverUrl } on match, or null to fall back
+ * to the default "Original audio" label.
+ */
+export async function fingerprintAudioUrl(env, mediaUrl) {
+  const token = String(env?.AUDD_API_TOKEN ?? '').trim();
+  const url = String(mediaUrl ?? '').trim();
+  if (!token || !/^https?:\/\//i.test(url)) return null;
+  try {
+    const form = new FormData();
+    form.append('api_token', token);
+    form.append('url', url);
+    form.append('return', 'apple_music,spotify');
+    const response = await fetch('https://api.audd.io/', {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    const result = data?.result;
+    if (data?.status !== 'success' || !result?.title || !result?.artist) return null;
+    return {
+      title: String(result.title).trim().slice(0, 80),
+      artist: String(result.artist).trim().slice(0, 60),
+      album: result.album ? String(result.album).trim().slice(0, 80) : null,
+      coverUrl:
+        result.spotify?.album?.images?.[0]?.url ||
+        result.apple_music?.artwork?.url?.replace('{w}x{h}', '300x300') ||
+        null,
+    };
+  } catch {
+    return null;
+  }
+}

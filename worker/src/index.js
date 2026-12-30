@@ -13515,13 +13515,25 @@ async function getPostAudio(request, env, params) {
   ]);
   if (!track) throw new HttpError(404, 'audio_not_found', 'Audio not found');
   const original = params.id.startsWith('audio-original-');
-  const reusable = !original || Boolean(await publicAudioSource(env, params.id));
+  const [reusableSource, ownerRow] = await Promise.all([
+    original ? publicAudioSource(env, params.id) : null,
+    original ? one(env, 'SELECT a.owner_id, a.source_post_id, u.username, u.avatar_key FROM original_audio a JOIN users u ON u.id = a.owner_id WHERE a.id = ?', params.id) : null,
+  ]);
+  const reusable = !original || Boolean(reusableSource);
+  const usageCount = Number(count?.count ?? 0);
+  const coverKey = original ? (ownerRow?.avatar_key || track.avatar_key) : (track.poster_key || track.avatar_key);
+  const coverUrl = coverKey ? mediaUrl(request, coverKey) : null;
   return json({
     name: track.audio_title,
     artist: track.audio_artist,
     is_original: original,
     reusable,
-    count: Number(count?.count ?? 0),
+    count: usageCount,
+    usage_count: usageCount,
+    cover_url: coverUrl,
+    owner_id: ownerRow?.owner_id ?? null,
+    owner_username: ownerRow?.username ?? null,
+    source_post_id: ownerRow?.source_post_id ?? null,
     reels: reels.map((row) => mapReel(request, row)),
   });
 }
@@ -13543,6 +13555,31 @@ async function publicAudioSource(env, id) {
     AND COALESCE(p.audience, 'EVERYONE') = 'EVERYONE'
     AND COALESCE(u.is_ai, 0) = 1
     AND EXISTS (SELECT 1 FROM ai_characters c WHERE c.id = u.id AND c.active = 1)`, String(id).slice(AUDIO_ORIGINAL_PREFIX.length));
+}
+
+async function renameOriginalAudio(request, env, params) {
+  const user = await requireUser(request, env);
+  const trackId = String(params.id ?? '').trim();
+  if (!trackId.startsWith(AUDIO_ORIGINAL_PREFIX)) {
+    throw new HttpError(400, 'invalid_audio', 'Only original audio tracks can be renamed.');
+  }
+  const source = await one(env, 'SELECT id, owner_id FROM original_audio WHERE id = ?', trackId);
+  if (!source) throw new HttpError(404, 'audio_not_found', 'Audio not found');
+  if (source.owner_id !== user.id) {
+    throw new HttpError(403, 'forbidden', 'Only the creator of this original audio can rename it.');
+  }
+  const body = await readJson(request);
+  const title = String(body?.title ?? body?.name ?? '').trim().replace(/\s+/g, ' ').slice(0, 80);
+  if (!title) throw new HttpError(400, 'invalid_title', 'Please enter a valid audio title.');
+  const artist = body?.artist !== undefined
+    ? String(body.artist).trim().replace(/\s+/g, ' ').slice(0, 60)
+    : null;
+  if (artist) {
+    await run(env, 'UPDATE posts SET audio_title = ?, audio_artist = ? WHERE audio_track_id = ?', title, artist, trackId);
+  } else {
+    await run(env, 'UPDATE posts SET audio_title = ? WHERE audio_track_id = ?', title, trackId);
+  }
+  return json({ id: trackId, name: title, title, artist: artist ?? user.username, is_original: true });
 }
 
 async function streamOriginalAudio(request, env, params) {
@@ -17878,6 +17915,7 @@ const ROUTES = [
   ['GET', /^\/api\/audio\/(?<id>[^/]+)$/, getAudio],
   ['GET', /^\/api\/audio\/(?<id>[^/]+)\/editor-templates$/, listAudioEditorTemplates],
   ['GET', /^\/api\/reels\/audio\/(?<id>[\w-]+)$/, getPostAudio],
+  ['PATCH', /^\/api\/reels\/audio\/(?<id>audio-original-[\w-]+)$/, renameOriginalAudio],
   ['GET', /^\/api\/reels\/audio\/(?<id>audio-original-[\w-]+)\/stream$/, streamOriginalAudio],
   ['HEAD', /^\/api\/reels\/audio\/(?<id>audio-original-[\w-]+)\/stream$/, streamOriginalAudio],
   ['GET', /^\/api\/reels$/, listReels],
