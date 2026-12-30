@@ -5,14 +5,6 @@ import { boundGeneratedCaption, captionIssue } from '../../lib/textLimits.js';
 import { adminHighlightsPayload, HIGHLIGHT_MIN_STORY_DATE, HIGHLIGHT_CHECK_INTERVAL_MS, normalizeInstagramHighlights, purgePreCutoffAiHighlights, syncAiCharacterHighlights, syncDueAiCharacterHighlights } from './ai-highlights.js';
 export { HIGHLIGHT_MIN_STORY_DATE, HIGHLIGHT_CHECK_INTERVAL_MS, normalizeInstagramHighlights, purgePreCutoffAiHighlights, syncAiCharacterHighlights, syncDueAiCharacterHighlights };
 export const AI_CHARACTER_SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS ai_character_google_drive_connections (
-    user_id TEXT PRIMARY KEY, encrypted_refresh_token TEXT NOT NULL, google_email TEXT,
-    connected_at TEXT NOT NULL, updated_at TEXT NOT NULL
-  )`,
-  `CREATE TABLE IF NOT EXISTS ai_character_google_drive_oauth_states (
-    state_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL
-  )`,
-  `CREATE INDEX IF NOT EXISTS idx_ai_character_drive_oauth_expiry ON ai_character_google_drive_oauth_states(expires_at)`,
   `CREATE TABLE IF NOT EXISTS ai_characters (
     id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, name TEXT NOT NULL, bio TEXT NOT NULL, avatar_key TEXT,
     active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL,
@@ -26,6 +18,14 @@ export const AI_CHARACTER_SCHEMA = [
     instagram_highlights_lock TEXT, instagram_highlights_lock_until TEXT,
     instagram_stories_checked_at TEXT, instagram_stories_last_error TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS ai_character_google_drive_connections (
+    user_id TEXT PRIMARY KEY, encrypted_refresh_token TEXT NOT NULL, google_email TEXT,
+    connected_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS ai_character_google_drive_oauth_states (
+    state_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_character_drive_oauth_expiry ON ai_character_google_drive_oauth_states(expires_at)`,
   `CREATE TABLE IF NOT EXISTS ai_character_instagram_seen (
     character_id TEXT NOT NULL REFERENCES ai_characters(id) ON DELETE CASCADE, shortcode TEXT NOT NULL,
     status TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (character_id, shortcode)
