@@ -113,6 +113,7 @@ import {
   timelineStartOf,
 } from '@/src/store/editorStore';
 import type { EditorClip, FilterName, MediaAsset, StickerKind, StickerOverlay, TextOverlay, VideoOverlay } from '@/src/types/create';
+import { TRANSITIONS, TRANSITION_DURATIONS, transitionStyle, type TransitionId, type TransitionStyle } from '@/lib/effects/transitions';
 import { analyzeAutoCutSong, autoCutExportClips, autoCutForClip, autoCutPunchCenters, autoCutPunchStrength, buildAutoCutPlanForRange, buildTemplateAutoCutPlan, detectAutoCutBeats, photoBeatPreviewBoundaries, type AutoCutPlan, type AutoCutPresetId } from '@/lib/media/autoCut';
 import { buildEditorDraft, draftPublishMetadata } from './unifiedDraft';
 import { CaptionTranscribeError, transcribeCaptions } from './captionTranscribe';
@@ -380,6 +381,41 @@ type AttachTab = 'stickers' | 'addYours' | 'mention' | 'poll' | 'link' | 'locati
 type EditorRotation = 0 | 90 | 180 | 270;
 type CaptionStatus = 'idle' | 'generating' | 'ready' | 'error';
 
+/**
+ * The transition style that applies to the visible clip at the playhead.
+ *
+ * Around a cut, the outgoing clip is on its "out" side while the playhead is
+ * before the cut, and the incoming clip is on its "in" side after it. Each
+ * side is evaluated at the progress across the cut's transition window.
+ */
+function activeTransitionStyle(
+  transitionId: TransitionId,
+  clips: EditorClip[],
+  playhead: number,
+  speed: number,
+): TransitionStyle | null {
+  // Fade, Flash and Zoom keep their dedicated dip/punch rendering.
+  if (transitionId === 'none' || transitionId === 'fade' || transitionId === 'flash' || transitionId === 'zoom') return null;
+  if (clips.length < 2) return null;
+  if (!clips.every((item) => item.type === 'video')) return null;
+  const duration = TRANSITION_DURATIONS[transitionId];
+  if (!duration || duration <= 0) return null;
+  let cursor = 0;
+  for (let index = 0; index < clips.length - 1; index += 1) {
+    cursor += clipOutputDuration(clips[index], speed);
+    const cut = cursor;
+    if (playhead > cut - duration && playhead < cut + duration) {
+      if (playhead < cut) {
+        const t = (playhead - (cut - duration)) / duration;
+        return transitionStyle(transitionId, t, 'out');
+      }
+      const t = (playhead - cut) / duration;
+      return transitionStyle(transitionId, t, 'in');
+    }
+  }
+  return null;
+}
+
 function autoCutTitle(t: { editor: { autocut: { beat15s: string; fastPunch: string; slowCinematic: string; original: string } } }, id: AutoCutPresetId): string {
   if (id === 'beat_15s') return t.editor.autocut.beat15s;
   if (id === 'fast_punch') return t.editor.autocut.fastPunch;
@@ -390,14 +426,6 @@ function autoCutTitle(t: { editor: { autocut: { beat15s: string; fastPunch: stri
 /** Playback speeds offered in the Time tool. The store keeps one speed for the whole timeline. */
 const TIME_SPEEDS = [0.25, 0.3, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
-/** Transitions that really change the preview and the export. */
-type TransitionId = 'none' | 'fade' | 'flash' | 'zoom';
-const TRANSITIONS: { id: TransitionId; label: string }[] = [
-  { id: 'none', label: 'None' },
-  { id: 'fade', label: 'Fade' },
-  { id: 'flash', label: 'Flash' },
-  { id: 'zoom', label: 'Zoom' },
-];
 /** Each transition ramps in over half this time before a cut, then out after it. */
 const TRANSITION_HALF_SECONDS = 0.2;
 /** The video tools that open a bottom editor from More. */
@@ -2308,17 +2336,23 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   // The dip-to-black (or flash-to-white) transition at the playhead, as a 0..1 strength.
   const transitionAlpha = useMemo(() => {
     if (transitionId === 'none' || clips.length < 2 || !clips.every((item) => item.type === 'video')) return 0;
+    const duration = TRANSITION_DURATIONS[transitionId];
     let cursor = 0;
     let strongest = 0;
     for (let index = 0; index < clips.length - 1; index += 1) {
       cursor += clipOutputDuration(clips[index], speed);
       const distance = Math.abs(playhead - cursor);
-      if (distance < TRANSITION_HALF_SECONDS) {
-        strongest = Math.max(strongest, 1 - distance / TRANSITION_HALF_SECONDS);
+      if (distance < duration) {
+        strongest = Math.max(strongest, 1 - distance / duration);
       }
     }
     return strongest;
   }, [clips, playhead, speed, transitionId]);
+  // The transition style that applies to the visible clip at the playhead.
+  const activeTransition = useMemo(
+    () => activeTransitionStyle(transitionId, clips, playhead, speed),
+    [transitionId, clips, playhead, speed],
+  );
   const autoCutZoom = clip?.type === 'video'
     ? autoCutPunchStrength(currentAutoCut, clip.start * 1000, (sourceAtTimeline(clips, playhead, speed).source - clip.start) * 1000 / activeClipSpeed)
     : 0;
@@ -6900,6 +6934,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 style={[
                   StyleSheet.absoluteFill,
                   previewLook,
+                  ...(activeTransition ? [{ opacity: Math.max(0, Math.min(1, activeTransition.opacity)) }] : []),
                   (autoCutZoom > 0 || (transitionId === 'zoom' && transitionAlpha > 0))
                     ? { transform: [{ scale: 1 + 0.12 * Math.max(autoCutZoom, transitionId === 'zoom' ? transitionAlpha : 0) }] } : null,
                 ]}>
@@ -6911,10 +6946,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       StyleSheet.absoluteFill,
                       {
                         transform: [
-                          { translateX: (videoTransform.x + animationFrame.x) * previewFrameWidth },
-                          { translateY: (videoTransform.y + animationFrame.y) * previewFrameHeight },
-                          { rotate: `${rotationDeg}deg` },
-                          { scale: videoTransform.scale * magicMotion.scale * animationFrame.scale },
+                          { translateX: (videoTransform.x + animationFrame.x) * previewFrameWidth + (activeTransition?.translateX ?? 0) * previewFrameWidth },
+                          { translateY: (videoTransform.y + animationFrame.y) * previewFrameHeight + (activeTransition?.translateY ?? 0) * previewFrameHeight },
+                          { rotate: `${rotationDeg + (activeTransition?.rotate ?? 0)}deg` },
+                          { scale: (videoTransform.scale * magicMotion.scale * animationFrame.scale) * (activeTransition?.scale ?? 1) },
                           ...(clip.mirrorX ? [{ scaleX: -1 }] : []), ...(clip.mirrorY ? [{ scaleY: -1 }] : []),
                         ],
                       },
@@ -7604,7 +7639,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   <ToolButton key={item.id} label={item.label} accessibilityLabel={`Transition ${item.label}`} disabled={busy} selected={transitionId === item.id} onPress={() => setTransitionId(item.id)} />
                 ))}
               </View>
-              <Text style={styles.sheetHint}>Fade dips through black, Flash through white, and Zoom pushes in at each cut. All three play in the preview and the exported file.</Text>
+              <Text style={styles.sheetHint}>Every transition plays at each cut between video clips: swipe, spin, dissolve, glitch, whip pan, zoom punch, blur, pixelate, RGB split, film burn, light leak, mirror, flip, roll and stretch, plus Fade, Flash and Zoom.</Text>
             </>
           ) : null}
           {videoTool === 'flip' ? (
