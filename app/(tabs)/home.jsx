@@ -22,7 +22,7 @@ import { fonts2026, fonts2026Assets } from '@/src/theme/fonts2026';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
-import { followersOf, profileStoreReady, useProfileStore } from '@/store/profileStore';
+import { followersOf, profileSessionReady, useProfileStore } from '@/store/profileStore';
 import { useVerifiedStore } from '@/store/verifiedStore';
 import { useStoryStore } from '@/store/storyStore';
 import { isStoryLive, liveStories } from '@/lib/storyNavigation';
@@ -759,7 +759,7 @@ const Home = () => {
   // accounts from the Worker, never a hard-coded list.
   useEffect(() => {
     let alive = true;
-    profileStoreReady
+    profileSessionReady()
       .then(() => {
         if (!alive) return null;
         const state = useProfileStore.getState();

@@ -13,6 +13,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTheme, type ThemeColors } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useAiStudioStore } from '@/store/aiStudioStore';
+import { useStaffStore } from '@/store/staffStore';
 import { goBack } from '@/utils/navigation';
 
 type Tool = {
@@ -72,11 +73,14 @@ export default function AiStudioScreen() {
   const host = useAiStudioStore((store) => store.host);
   const loadHost = useAiStudioStore((store) => store.loadHost);
   const params = useLocalSearchParams<{ from?: string }>();
+  const staffAccess = useStaffStore((store) => store.hasAccess);
+  const checkStaff = useStaffStore((store) => store.check);
 
   useEffect(() => {
     loadDrafts();
     loadHost();
-  }, [loadDrafts, loadHost]);
+    void checkStaff();
+  }, [loadDrafts, loadHost, checkStaff]);
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top', 'left', 'right']}>
@@ -131,14 +135,16 @@ export default function AiStudioScreen() {
           </Pressable>
         </View>
 
-        <Pressable
-          onPress={() => router.push('/studio/characters')}
-          accessibilityRole="button"
-          style={[styles.postRow, { borderColor: theme.border }]}>
-          <Ionicons name="people-outline" size={20} color={theme.ai} />
-          <Text style={[styles.postText, { color: theme.text }]}>Characters</Text>
-          <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
-        </Pressable>
+        {staffAccess === true ? (
+          <Pressable
+            onPress={() => router.push('/studio/characters')}
+            accessibilityRole="button"
+            style={[styles.postRow, { borderColor: theme.border }]}>
+            <Ionicons name="people-outline" size={20} color={theme.ai} />
+            <Text style={[styles.postText, { color: theme.text }]}>Characters</Text>
+            <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
+          </Pressable>
+        ) : null}
 
         <Text style={[styles.section, { color: theme.text }]}>Tools</Text>
         <View style={styles.grid}>

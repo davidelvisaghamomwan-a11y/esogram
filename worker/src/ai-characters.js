@@ -2161,10 +2161,24 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         ORDER BY p.created_at DESC, p.id DESC LIMIT 31`, viewer?.id ?? '', viewer?.id ?? '', characterId, characterId,
         ...(cursor ? [cursor.created_at, cursor.created_at, before] : []));
       const page = posts.slice(0, 30);
+      // Skip character posts whose media file is gone from storage; their
+      // poster and video URLs would return 404 on Home.
+      let livePage = page;
+      if (typeof env?.FILES?.head === 'function') {
+        const alive = [];
+        for (const post of page) {
+          const key = keysForPost(post)[0] || post.poster_key;
+          if (!key) { alive.push(post); continue; }
+          let exists = true;
+          try { exists = Boolean(await env.FILES.head(key)); } catch { exists = true; }
+          if (exists) alive.push(post);
+        }
+        livePage = alive;
+      }
       // The comments under each photo travel with the page, so Home shows them
       // without one request per post.
       const repliesByPost = new Map();
-      if (page.length) {
+      if (livePage.length) {
         // Character rows must exist in users before the comments join runs.
         await run(env, `INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
           SELECT id, handle, name, bio, avatar_key, 1, 'user', created_at FROM ai_characters WHERE active=1`).catch(() => {});
@@ -2173,7 +2187,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           bio=(SELECT bio FROM ai_characters WHERE id=users.id),
           avatar_key=(SELECT avatar_key FROM ai_characters WHERE id=users.id), is_ai=1
           WHERE id IN (SELECT id FROM ai_characters)`).catch(() => {});
-        const ids = page.map((post) => post.id);
+        const ids = livePage.map((post) => post.id);
         // Preview comments come from the same comments table the sheet reads.
         const rows = await all(env, `SELECT c.id, c.post_id, c.user_id AS character_id, c.body, c.parent_id, c.created_at,
           u.display_name AS author_name, u.username AS author_handle, u.avatar_key, u.is_ai
@@ -2195,13 +2209,13 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           repliesByPost.set(row.post_id, list);
         }
       }
-      for (const post of page) {
+      for (const post of livePage) {
         await mirrorPost(env, post, keysForPost(post), post.body, post.media_type === 'video', post.poster_key ?? null,
           post.thumb_key ?? (post.media_type === 'video' ? post.poster_key ?? null : keysForPost(post)[0] ?? null),
           post.preview_key ?? (post.media_type === 'video' ? post.poster_key ?? null : null));
       }
       return json({
-        posts: page.map((post) => {
+        posts: livePage.map((post) => {
           const replies = repliesByPost.get(post.id) ?? [];
           return { ...postUrl(request, post, env), replies, reply_count: replies.length };
         }),

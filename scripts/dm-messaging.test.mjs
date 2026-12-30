@@ -214,7 +214,7 @@ test('DM store sends a local dm- chat through its Worker thread, merges sync row
     '@/lib/dm/format': { previewOf: (message, mine) => ({ text: message.text ?? '', mine }) },
     '@/lib/dm/notifications': { notifyRequest: () => {} },
     '@/data/mockOrganize': { MAX_PINNED: 3, muteLength: () => 0 },
-    '@/store/profileStore': { useProfileStore: profileStore },
+    '@/store/profileStore': { useProfileStore: profileStore, profileSessionReady: async () => {} },
     '@/store/giftStore': { useGiftStore: { getState: () => giftStoreState } },
     '@/store/pollStore': { usePollStore: { getState: () => ({ polls: [], questions: [], quizzes: [] }) } },
     '@/lib/dmApi': api,
@@ -340,6 +340,16 @@ test('DM store sends a local dm- chat through its Worker thread, merges sync row
   merged = useDmStore.getState().threads;
   assert.deepEqual(merged[0].members, ['me', 'bob'], 'sync repairs direct thread members');
   assert.equal(summarizeThread({ messages: {} }, merged[0]).name, 'bob', 'the inbox row names the peer, not Conversation');
+
+  // A newer Worker preview wins over an older saved message bubble until the
+  // conversation is opened and loadMessages fills the newer reply.
+  const freshThread = { ...merged[0], lastPreview: 'Newest reply', lastPreviewAt: '2026-12-25T11:00:00.000Z' };
+  const stale = summarizeThread({
+    messages: {
+      [freshThread.id]: [{ id: 'old-1', threadId: freshThread.id, senderId: 'bob', kind: 'text', text: 'Old reply', reactions: {}, status: 'sent', createdAt: '2026-12-25T10:00:00.000Z' }],
+    },
+  }, freshThread);
+  assert.equal(stale.preview, 'Newest reply', 'the inbox preview uses the newest Worker reply');
 });
 
 test('accepting a request does not create a fake message bubble; UI keeps the Instagram-style layout', () => {

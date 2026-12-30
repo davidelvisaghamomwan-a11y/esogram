@@ -2377,6 +2377,20 @@ function parseEditorData(raw) {
 }
 
 async function mapPosts(request, env, rows, viewerId) {
+  // AI character posts whose stored image or video was removed would draw a
+  // broken card and log a 404 on Home. Drop them when R2 can answer a head.
+  if (Number.isFinite(rows.length) && typeof env?.FILES?.head === 'function') {
+    const alive = [];
+    for (const row of rows) {
+      if (Number(row.is_ai) !== 1) { alive.push(row); continue; }
+      const key = row.image_key || row.poster_key || row.thumb_key;
+      if (!key) { alive.push(row); continue; }
+      let exists = true;
+      try { exists = Boolean(await env.FILES.head(key)); } catch { exists = true; }
+      if (exists) alive.push(row);
+    }
+    rows = alive;
+  }
   const ids = rows.map((row) => row.id);
   const comments = await commentsFor(env, ids, request, viewerId ?? null);
   // The extra slides of a carousel, in the order they were picked.
@@ -9216,6 +9230,19 @@ async function removePlatformModerator(request, env, params) {
   if (row.user_id) await run(env, 'UPDATE users SET is_verified = 0 WHERE id = ?', row.user_id);
   await run(env, 'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)', crypto.randomUUID(), admin.id, row.user_id, 'moderator_removed', row.email, now());
   return json({ success: true });
+}
+// Lightweight staff probe: any signed-in account gets 200 with its own access
+// flags, so the app never logs a 403 while checking a normal user's rights.
+async function moderationAccess(request, env) {
+  const user = await requireUser(request, env);
+  const email = normalizedEmail(user.email);
+  const role = String(user.role ?? '').toLowerCase();
+  const isAdmin = email === ADMIN_EMAIL || role === 'admin';
+  let hasAccess = isAdmin || role === 'moderator';
+  if (!hasAccess) {
+    hasAccess = Boolean(await one(env, 'SELECT id FROM platform_moderators WHERE email = ? LIMIT 1', email));
+  }
+  return json({ has_access: hasAccess, is_admin: isAdmin });
 }
 async function moderationOverview(request, env) {
   const moderator = await requireModerator(request, env);
@@ -17502,6 +17529,7 @@ const ROUTES = [
   ['GET', /^\/api\/moderation\/account-appeals$/, moderationAccountAppeals],
   ['GET', /^\/api\/moderation\/account-appeals\/(?<id>[^/]+)\/attachments\/(?<kind>front|back|evidence)$/, moderationAccountAppealAttachment],
   ['PATCH', /^\/api\/moderation\/account-appeals\/(?<id>[^/]+)$/, decideAccountAppeal],
+  ['GET', /^\/api\/moderation\/access$/, moderationAccess],
   ['GET', /^\/api\/moderation\/overview$/, moderationOverview],
   ['POST', /^\/api\/moderation\/sightengine\/live-callback$/, sightengineLiveCallback],
   ['GET', /^\/api\/moderation\/ai\/status$/, moderationAiStatus],

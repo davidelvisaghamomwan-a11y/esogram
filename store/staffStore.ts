@@ -1,7 +1,7 @@
 /**
  * Whether the signed-in account is the administrator or a platform moderator.
  *
- * The answer comes from the Worker (`GET /api/moderation/overview`), which
+ * The answer comes from the Worker (`GET /api/moderation/access`), which
  * checks the verified Firebase identity and the `platform_moderators` table. The
  * app never grants staff rights from a cached email or username.
  *
@@ -33,9 +33,10 @@ export const useStaffStore = create<StaffState>((set, get) => ({
       try {
         // Imported here so this module stays free of a cycle with lib/api.
         const { apiRequest } = await import('@/lib/api');
-        const data = await apiRequest<{ is_admin?: boolean }>('/api/moderation/overview');
-        set({ hasAccess: true, isAdmin: Boolean(data?.is_admin) });
-        return true;
+        const data = await apiRequest<{ has_access?: boolean; is_admin?: boolean }>('/api/moderation/access');
+        const allowed = data?.has_access === true;
+        set({ hasAccess: allowed, isAdmin: allowed && Boolean(data?.is_admin) });
+        return allowed;
       } catch {
         set({ hasAccess: false, isAdmin: false });
         return false;

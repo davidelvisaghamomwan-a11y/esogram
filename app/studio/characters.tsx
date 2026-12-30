@@ -14,6 +14,7 @@ import { goBack } from '@/utils/navigation';
 import { pickMedia, toPickedMedia, validateMedia, type PickedMedia } from '@/lib/uploads';
 import { cancelAiUpload, enqueueAiPost, resumeAiUploads, retryAiUpload } from '@/lib/aiUploadQueue';
 import { useAiUploadStore } from '@/store/aiUploadStore';
+import { useStaffStore } from '@/store/staffStore';
 import { AiCharacterPostBrowser } from '@/components/AiCharacterPostBrowser';
 import { BulkScheduleCard } from '@/components/ai/BulkScheduleCard';
 import { groupCharacterProfiles, isCharacterFolderOpen, toggleOpenCharacterFolder } from '@/lib/characterProfileFolders';
@@ -119,6 +120,8 @@ export default function AiCharactersScreen() {
   const [notice, setNotice] = useState('');
   const uploadJobs = useAiUploadStore((state) => state.jobs);
   const completedUploads = useAiUploadStore((state) => state.completedTick);
+  const staffAccess = useStaffStore((state) => state.hasAccess);
+  const checkStaff = useStaffStore((state) => state.check);
   const uploadsSeen = useRef(0);
   const lock = useRef(true);
   const scroll = useRef<ScrollView>(null);
@@ -211,17 +214,23 @@ export default function AiCharactersScreen() {
   }, []);
 
   useEffect(() => {
+    void checkStaff();
+  }, [checkStaff]);
+
+  useEffect(() => {
     if (isStaff && (effectiveTab === 'home' || (effectiveTab === 'posts' && postsSection === 'schedule'))) void loadSchedule();
   }, [effectiveTab, isStaff, postsSection, loadSchedule]);
 
   useEffect(() => {
+    // Only signed-in staff load characters, posts, schedules and uploads.
+    if (staffAccess !== true) return;
     void load().catch((problem) => setError(message(problem))).finally(() => {
       lock.current = false;
       setBusy(false);
     });
     // Continue any upload that was saved before the app closed.
     void resumeAiUploads();
-  }, [load]);
+  }, [load, staffAccess]);
 
   useEffect(() => {
     if (effectiveTab !== 'posts' || postsSection !== 'highlights' || managed === null) return;
@@ -748,6 +757,36 @@ export default function AiCharactersScreen() {
       ))}
     </View>
   ) : null;
+
+  if (staffAccess === null) {
+    return (
+      <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top', 'left', 'right']}>
+        <View style={[styles.content, { maxWidth: contentMax, padding: gutter }]}>
+          <ActivityIndicator accessibilityLabel="Checking access" color={theme.ai} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (staffAccess === false) {
+    return (
+      <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top', 'left', 'right']}>
+        <View style={[styles.content, { maxWidth: contentMax, padding: gutter }]}>
+          <View style={styles.row}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => goBack('/studio')} style={styles.back}>
+              <Text style={{ color: theme.text }}>Back</Text>
+            </Pressable>
+            <Text style={[styles.title, { color: theme.text }]}>AI Characters Center</Text>
+          </View>
+          <View style={[styles.card, { borderColor: theme.border, backgroundColor: theme.surface, alignItems: 'center', gap: 8, paddingVertical: 32 }]}>
+            <Ionicons name="lock-closed-outline" size={32} color={theme.textMuted} />
+            <Text style={{ color: theme.text, fontWeight: '700', fontSize: 16 }}>Staff only</Text>
+            <Text style={{ color: theme.textMuted, textAlign: 'center' }}>AI Character Studio is for Esogram administrators and moderators.</Text>
+          </View>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   const tabs = managed === null ? [{ key: 'posts' as CenterTab, label: 'Posts' }] : STAFF_TABS;
 

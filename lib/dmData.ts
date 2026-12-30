@@ -178,6 +178,8 @@ export type DmThread = {
   lastReadAt?: string;
   /** Inbox preview from GET /api/threads before the messages are loaded. */
   lastPreview?: string;
+  /** When the Worker last changed the preview; newer than local messages wins. */
+  lastPreviewAt?: string;
   lastPreviewLike?: boolean;
 };
 

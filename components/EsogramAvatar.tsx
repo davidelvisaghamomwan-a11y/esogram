@@ -50,13 +50,29 @@ export function EsogramAvatar({
 }: EsogramAvatarProps) {
   const theme = useTheme();
   const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const image = toImageSource(imageUrl);
-  const showPhoto = Boolean(image) && !failed;
+  const hasImage = Boolean(image);
+  const retrying = failed && retry < 2;
+  const showPhoto = hasImage && (!failed || retrying);
 
   // A new URL is a new chance: a retry must not stay stuck on the old failure.
   useEffect(() => {
     setFailed(false);
+    setRetry(0);
   }, [imageUrl]);
+
+  // A slow first load can fail while the phone is still busy after sign-in.
+  // Try twice more before showing the letter, so a short network error does
+  // not leave the inbox with a letter avatar until the app restarts.
+  useEffect(() => {
+    if (!failed || !hasImage || retry >= 2) return;
+    const timer = setTimeout(() => {
+      setFailed(false);
+      setRetry((value) => value + 1);
+    }, 700 * (retry + 1));
+    return () => clearTimeout(timer);
+  }, [failed, hasImage, imageUrl, retry]);
 
   const circle = {
     width: size,
@@ -81,6 +97,7 @@ export function EsogramAvatar({
       <View style={[circle, { backgroundColor: showPhoto ? theme.skeleton : theme.danger }, styles.clip]}>
         {showPhoto ? (
           <Image
+            key={`${typeof imageUrl === 'string' ? imageUrl : username ?? 'avatar'}-${retry}`}
             source={image}
             style={StyleSheet.absoluteFill}
             contentFit="cover"

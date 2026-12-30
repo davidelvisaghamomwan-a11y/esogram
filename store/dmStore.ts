@@ -40,7 +40,7 @@ import {
 import { previewOf } from '@/lib/dm/format';
 import { notifyRequest } from '@/lib/dm/notifications';
 import { MAX_PINNED, muteLength, type MuteDuration } from '@/data/mockOrganize';
-import { useProfileStore } from '@/store/profileStore';
+import { profileSessionReady, useProfileStore } from '@/store/profileStore';
 import { useGiftStore } from '@/store/giftStore';
 import { usePollStore } from '@/store/pollStore';
 import { clearThreadMessagesRemote, deleteThreadMessage, deleteThreadRemote, fetchThreadMessages, fetchThreadTyping, fetchThreads, markThreadRead, openThread, postThreadMessage, postThreadMedia } from '@/lib/dmApi';
@@ -320,11 +320,18 @@ export function summarizeThread(state: Pick<DmState, 'messages'>, thread: DmThre
   const lastMessage = list[list.length - 1];
   const other = thread.kind === 'direct' ? thread.members.find((member) => member && member !== handle) : undefined;
   const mine = lastMessage?.senderId === handle;
-  const preview = lastMessage
-    ? thread.kind === 'group'
-      ? `${mine ? 'You' : lastMessage.senderId}: ${previewOf(lastMessage, mine)}`
-      : previewOf(lastMessage, mine)
-    : thread.lastPreview ?? previewOf(undefined);
+  // The thread list can be newer than the messages saved on this device
+  // (for example a reply sent from another phone). Prefer the server preview
+  // until loadMessages fills the newer bubbles.
+  const serverPreviewFresh = Boolean(thread.lastPreview) && Boolean(thread.lastPreviewAt) &&
+    (!lastMessage || new Date(thread.lastPreviewAt ?? 0).getTime() > new Date(lastMessage.createdAt).getTime());
+  const preview = serverPreviewFresh
+    ? thread.lastPreview ?? previewOf(undefined)
+    : lastMessage
+      ? thread.kind === 'group'
+        ? `${mine ? 'You' : lastMessage.senderId}: ${previewOf(lastMessage, mine)}`
+        : previewOf(lastMessage, mine)
+      : thread.lastPreview ?? previewOf(undefined);
   return {
     thread,
     lastMessage,
@@ -410,6 +417,9 @@ export const useDmStore = create<DmState>()((set, get) => ({
   // The Worker owns the shared threads. Saved device state keeps mute, theme
   // and pin choices; a thread the Worker no longer returns stays until deleted.
   syncThreads: async () => {
+    // Wait for the account cache to restore before naming direct thread
+    // members or filling avatars; an early sync can be wiped by hydration.
+    await profileSessionReady().catch(() => {});
     // Wait for the signed-in handle before naming direct thread members.
     if (!me()) return;
     const owner = auth?.currentUser?.uid;
@@ -497,6 +507,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
             createdAt: at,
           };
           const lastPreview = row.last_message ? previewOf(previewMessage, row.last_sender === handle) : undefined;
+          const lastPreviewAt = at;
           const lastPreviewLike = action === 'like';
           if (index >= 0) {
             if (fromCache) continue;
@@ -510,7 +521,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
               members: handle && peer ? [handle, peer] : threads[index].members,
               lastActivity: at,
               unread: state.activeThreadId === threads[index].id ? 0 : row.unread_count ?? threads[index].unread,
-              lastPreview, lastPreviewLike,
+              lastPreview, lastPreviewAt, lastPreviewLike,
               request: pending,
               requestId: pending ? request?.id : undefined,
               requestIncoming,
@@ -540,6 +551,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
             blocked: false,
             theme: 'default',
             lastPreview,
+            lastPreviewAt,
             lastPreviewLike,
           });
         }
