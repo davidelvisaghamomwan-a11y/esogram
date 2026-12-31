@@ -397,7 +397,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   );
 
   // The pager: reels in order, with a full-screen ad page only at session
-  // anchors, after at least 8 organic reels. No anchor is added without an
+  // anchors, after the configured number of organic reels (8 by default). No anchor is added without an
   // available ad, so the list never shows an empty or placeholder ad page.
   // Premium accounts never see ads. Admin and moderator accounts still do.
   const showAds = !profileMode && runtimeAdConfig?.placements.reelsEnabled !== false && (canModerate || (!adsRemoved && !isPremium));
