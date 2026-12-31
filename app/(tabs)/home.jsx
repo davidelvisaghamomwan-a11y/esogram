@@ -1187,7 +1187,7 @@ const Home = () => {
     });
     return mergeHomeCharacterPosts(feedPosts, eligible, aiAuthors, new Set(posts.map((post) => post.id)));
   }, [feedPosts, posts, aiPosts, aiAuthors, hiddenPostIds, pendingDeleteIds, blockedUsers, mutedPosts, goneAccounts, publicStatuses, feedView, me, followingList, followerList, favoriteAccounts]);
-  // Native ads are real FlatList rows, after every fifth content row. The same
+  // Sponsored ads are real FlatList rows, inserted at the server-configured interval. The same
   // viewability callback then selects a post or an advert, so exactly one
   // video owns playback at a time.
   const feedListItems = useMemo(() => {
