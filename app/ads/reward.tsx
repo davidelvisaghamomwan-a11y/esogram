@@ -65,7 +65,7 @@ export default function RewardScreen() {
           Choose an AI credit reward. Your credit is added after the advert is verified.
         </Text>
 
-        {AD_REWARDS.map((reward) => {
+        {AD_REWARDS.filter((reward) => reward.type === 'AI_GENERATION').map((reward) => {
           const active = selected.type === reward.type;
           return (
             <Pressable
