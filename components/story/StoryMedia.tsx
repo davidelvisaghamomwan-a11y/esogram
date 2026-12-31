@@ -7,6 +7,7 @@ import { toImageSource } from '@/lib/feed';
 import { STORY } from '@/lib/storyTheme';
 import { API_BASE_URL } from '@/lib/config';
 import { loadSession } from '@/lib/session';
+import { RESUME_MEDIA_DELAY_MS } from '@/lib/resumeOptimizer';
 
 type Props = {
   story: Pick<Story, 'kind' | 'image' | 'video' | 'background' | 'photoX' | 'photoY' | 'photoScale'>;
@@ -73,8 +74,23 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
   const [appActive, setAppActive] = useState(() => AppState.currentState == null || AppState.currentState === 'active');
   useEffect(() => {
     if (Platform.OS === 'web') return;
-    const subscription = AppState.addEventListener('change', (state) => setAppActive(state === 'active'));
-    return () => subscription.remove();
+    let resumeTimer: ReturnType<typeof setTimeout> | null = null;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (resumeTimer) { clearTimeout(resumeTimer); resumeTimer = null; }
+      if (state !== 'active') {
+        setAppActive(false);
+        return;
+      }
+      // Paint the first frame before the native player loads the video again.
+      resumeTimer = setTimeout(() => {
+        resumeTimer = null;
+        if (AppState.currentState === 'active') setAppActive(true);
+      }, RESUME_MEDIA_DELAY_MS);
+    });
+    return () => {
+      if (resumeTimer) clearTimeout(resumeTimer);
+      subscription.remove();
+    };
   }, []);
   const playerSource = appActive ? source : null;
   const player = useVideoPlayer(playerSource, (instance) => {

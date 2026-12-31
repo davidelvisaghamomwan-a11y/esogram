@@ -574,13 +574,31 @@ function RootNavigator() {
   useEffect(() => {
     if (Platform.OS !== 'android' && Platform.OS !== 'ios') return;
     let wasOffline = false;
-    return NetInfo.addEventListener((state) => {
+    let backgroundTimer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = NetInfo.addEventListener((state) => {
       const online = state.isConnected === true && state.isInternetReachable !== false;
-      if (online && wasOffline && AppState.currentState !== 'active') {
-        void import('@/lib/backgroundContentSync').then(({ syncBackgroundContent }) => syncBackgroundContent()).catch(() => {});
+      if (!online) {
+        wasOffline = true;
+        if (backgroundTimer) { clearTimeout(backgroundTimer); backgroundTimer = undefined; }
+        return;
       }
-      wasOffline = !online;
+      if (!wasOffline) return;
+      wasOffline = false;
+      if (backgroundTimer) { clearTimeout(backgroundTimer); backgroundTimer = undefined; }
+      // Only a true background reconnect may warm the cache. An inactive state
+      // is the app-switcher preview or a resume in progress; starting media
+      // sync there competes with the resumed screen.
+      if (AppState.currentState !== 'background') return;
+      backgroundTimer = setTimeout(() => {
+        backgroundTimer = undefined;
+        if (AppState.currentState !== 'background') return;
+        void import('@/lib/backgroundContentSync').then(({ syncBackgroundContent }) => syncBackgroundContent()).catch(() => {});
+      }, 400);
     });
+    return () => {
+      if (backgroundTimer) clearTimeout(backgroundTimer);
+      unsubscribe();
+    };
   }, []);
 
   // Resume: stop any background sync that would compete with the first frame,
@@ -623,6 +641,11 @@ function RootNavigator() {
           inFlightResumeRef.current = false;
           markResumeFrame();
           const resumeDuration = Date.now() - started;
+          // Temporary probe for the owner account: show the resume frame delay
+          // in a banner so the freeze can be measured on the phone.
+          if (resumeDuration >= 1200 && auth?.currentUser?.email === 'davidelvisaghamomwan@gmail.com') {
+            useNotificationStore.getState().flash(`Resume debug: ${resumeDuration} ms`);
+          }
           InteractionManager.runAfterInteractions(() => {
             if (AppState.currentState !== 'active') return;
             console.info('[resume]', { resume_duration_ms: resumeDuration });

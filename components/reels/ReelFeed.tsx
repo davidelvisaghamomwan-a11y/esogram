@@ -67,6 +67,7 @@ import { ensureReelProfile } from '@/lib/reelPeople';
 import { ReelTaggedSheet } from './ReelTaggedSheet';
 import { notifyScroll } from '@/lib/hooks/useOnScreen';
 import { sendRankingSignal } from '@/lib/rankingApi';
+import { REEL_NEIGHBOUR_DELAY_MS, RESUME_MEDIA_DELAY_MS } from '@/lib/resumeOptimizer';
 import { ReelActions } from './ReelActions';
 import { RepostSheet, type RepostSheetMode } from '@/components/posts/RepostSheet';
 import { setPostReposted } from '@/lib/feed';
@@ -224,6 +225,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const focused = useIsFocused();
   const { type: connectionType, isConnected, isInternetReachable } = useNetInfo();
   const [appActive, setAppActive] = useState(() => AppState.currentState === 'active' || AppState.currentState === null);
+  // True once the app has returned from the background: restore the reel on
+  // screen first, then its neighbours after that starts.
+  const resumeStagger = useRef(false);
   const [prefetch] = useState(createReelPrefetchQueue);
 
   const me = useProfileStore((state) => state.me);
@@ -469,8 +473,26 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   );
 
   useEffect(() => {
-    if (focused && appActive) syncReelPlayerPool(poolEntries);
-    else stopReelPlayerPool();
+    if (!focused || !appActive) {
+      stopReelPlayerPool();
+      setPoolVersion((value) => value + 1);
+      return;
+    }
+    if (resumeStagger.current) {
+      resumeStagger.current = false;
+      // Restore the reel on screen alone, so coming back from another app
+      // does not start several native players and their audio at one moment.
+      const current = poolEntries.filter((entry) => entry.key === currentReel?.id);
+      syncReelPlayerPool(current.length ? current : poolEntries.slice(0, 1));
+      setPoolVersion((value) => value + 1);
+      const timer = setTimeout(() => {
+        if (AppState.currentState !== 'active') return;
+        syncReelPlayerPool(poolEntries);
+        setPoolVersion((value) => value + 1);
+      }, REEL_NEIGHBOUR_DELAY_MS);
+      return () => clearTimeout(timer);
+    }
+    syncReelPlayerPool(poolEntries);
     setPoolVersion((value) => value + 1);
   }, [appActive, focused, poolSignature]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -481,15 +503,27 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   }, [activeReelKey, prefetch]);
 
   useEffect(() => {
+    let resumeTimer: ReturnType<typeof setTimeout> | null = null;
     const subscription = AppState.addEventListener('change', (state) => {
+      if (resumeTimer) { clearTimeout(resumeTimer); resumeTimer = null; }
       if (state !== 'active') {
+        resumeStagger.current = true;
         prefetch.setPausedForPlayback(true);
         stopReelPlayerPool();
         cancelAllVideoDownloads();
+        setAppActive(false);
+        return;
       }
-      setAppActive(state === 'active');
+      // Paint the visible screen first, then bring the players back.
+      resumeTimer = setTimeout(() => {
+        resumeTimer = null;
+        if (AppState.currentState === 'active') setAppActive(true);
+      }, RESUME_MEDIA_DELAY_MS);
     });
-    return () => subscription.remove();
+    return () => {
+      if (resumeTimer) clearTimeout(resumeTimer);
+      subscription.remove();
+    };
   }, [prefetch]);
 
   useEffect(() => () => {
