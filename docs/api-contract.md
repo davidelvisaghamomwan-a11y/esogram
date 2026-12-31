@@ -1680,6 +1680,11 @@ Client: `config/ads.ts` (units and placement rules), `store/adStore.ts`,
 | POST | `/api/ads/impression` | `{ adUnitId, placement, type, rewardType?, rewardAmount? }` → `{ id }` |
 | POST | `/api/ads/click` | `{ adUnitId, placement, type, impressionId? }` |
 | POST | `/api/ads/reward/claim` | `{ adUnitId, placement, rewardType }`; Worker grants +50 coins or +1 AI credit |
+| POST | `/api/ads/reward/sessions` | create authenticated AdMob SSV reward session |
+| GET | `/api/ads/reward/sessions/:id` | read the signed-in user's verified reward status |
+| POST | `/api/ads/reward/sessions/:id/cancel` | cancel an unfinished rewarded-ad session |
+| GET | `/api/webhooks/admob/rewarded` | public AdMob SSV callback; signature verified before crediting |
+| GET | `/api/admin/ai-credit-budget` | platform-admin view of the Admin AI credit reserve |
 | GET | `/api/ads/earnings` | impressions, clicks, rewards, coins, AI credits, by placement/type, recent |
 | GET/PATCH | `/api/ads/settings` | `personalizedAds`, `hideAds`, `hiddenAds`, `mutedAdvertisers` |
 | POST | `/api/ads/premium/remove-ads` | sets `hide_ads = 1` (entitlement flag; the store purchase is separate) |
