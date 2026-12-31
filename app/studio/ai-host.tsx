@@ -1,3 +1,4 @@
+import { useAndroidBackFallback } from '@/hooks/useAndroidBackFallback';
 /**
  * AI host: one persona per creator, with an avatar and a chat.
  *
@@ -28,6 +29,7 @@ import { useAiStudioStore } from '@/store/aiStudioStore';
 import { useNotificationStore } from '@/store/notificationStore';
 
 export default function AiHostScreen() {
+  useAndroidBackFallback('/studio');
   const theme = useTheme();
   const router = useRouter();
   const { gutter, contentMax, safeBottom } = useLayout();

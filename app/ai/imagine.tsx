@@ -1,3 +1,4 @@
+import { useAndroidBackFallback } from '@/hooks/useAndroidBackFallback';
 /**
  * AI Imagine Canvas — /ai/imagine
  *
@@ -40,6 +41,7 @@ function stylePrompt(text: string, style: string): string {
 }
 
 export default function ImagineCanvasScreen() {
+  useAndroidBackFallback('/ai');
   const theme = useTheme();
   const [prompt, setPrompt] = useState('');
   const [style, setStyle] = useState(STYLE_CHIPS[0]);

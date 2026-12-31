@@ -1,3 +1,4 @@
+import { useAndroidBackFallback } from '@/hooks/useAndroidBackFallback';
 /**
  * AI Studio drafts. Every result the creator kept, newest first.
  * A tap opens the draft; a long press asks before a delete.
@@ -57,6 +58,7 @@ function DraftRow({ draftId, type, snippet, date, theme }: { draftId: string; ty
 }
 
 export default function StudioDraftsScreen() {
+  useAndroidBackFallback('/studio');
   const theme = useTheme();
   const router = useRouter();
   const { gutter, contentMax, safeBottom } = useLayout();

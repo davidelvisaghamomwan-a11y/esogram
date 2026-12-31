@@ -1,3 +1,4 @@
+import { useAndroidBackFallback } from '@/hooks/useAndroidBackFallback';
 /**
  * One saved AI draft: what went in, what came out, and Copy.
  * The draft id comes from the deep link `/studio/drafts/:draftId`.
@@ -16,6 +17,7 @@ import { showDeleteError } from '@/utils/deleteError';
 import { useNotificationStore } from '@/store/notificationStore';
 
 export default function StudioDraftScreen() {
+  useAndroidBackFallback('/studio');
   const { draftId } = useLocalSearchParams<{ draftId: string }>();
   const theme = useTheme();
   const router = useRouter();

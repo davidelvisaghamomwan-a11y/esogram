@@ -1,3 +1,4 @@
+import { useAndroidBackFallback } from '@/hooks/useAndroidBackFallback';
 /**
  * One AI tool: input, "AI is thinking…" progress, then three results.
  *
@@ -80,6 +81,7 @@ function flash(text: string) {
 }
 
 export default function AiToolScreen() {
+  useAndroidBackFallback('/studio');
   const { tool } = useLocalSearchParams<{ tool: string }>();
   const config = useMemo(() => CONFIG[String(tool)], [tool]);
   const theme = useTheme();

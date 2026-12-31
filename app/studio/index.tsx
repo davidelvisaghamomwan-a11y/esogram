@@ -1,3 +1,4 @@
+import { useAndroidBackFallback } from '@/hooks/useAndroidBackFallback';
 /**
  * AI Creator Studio home.
  *
@@ -65,6 +66,7 @@ function ToolCard({ tool, theme, onPress }: { tool: Tool; theme: ThemeColors; on
 }
 
 export default function AiStudioScreen() {
+  useAndroidBackFallback('/profile');
   const theme = useTheme();
   const router = useRouter();
   const { gutter, contentMax, safeBottom } = useLayout();
