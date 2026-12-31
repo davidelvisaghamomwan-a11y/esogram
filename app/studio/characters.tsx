@@ -7,7 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import { ApiError } from '@/lib/api';
-import { aiCharacters, type AiAdminFollowCheck, type AiCharacter, type AiCharacterEntry, type CharacterComment, type HighlightAdminCharacter, type HighlightAdminEntry, type HighlightCheckResult, type InstagramImportJob, type InstagramImportProfile, type ManagedAiCharacter, type ScheduledAiFolder, type ScheduledAiPost, type GoogleDriveFolder, type GoogleDriveFile, type GoogleDriveConnection } from '@/lib/aiCharactersApi';
+import { aiCharacters, type AiAdminFollowCheck, type AiCharacter, type AiCharacterEntry, type CharacterComment, type HighlightAdminCharacter, type HighlightAdminEntry, type HighlightCheckResult, type InstagramImportJob, type InstagramImportProfile, type ManagedAiCharacter, type ScheduledAiFolder, type ScheduledAiPost, type GoogleDriveFolder, type GoogleDriveFile, type GoogleDriveConnection, type GoogleDriveLibraryItem } from '@/lib/aiCharactersApi';
 import { defaultLocalSchedule, localScheduleToIso } from '@/lib/aiSchedule';
 import { confirm } from '@/utils/confirm';
 import { goBack } from '@/utils/navigation';
@@ -73,6 +73,9 @@ export default function AiCharactersScreen() {
   const [googleDrivePreview, setGoogleDrivePreview] = useState<GoogleDriveFile | null>(null);
   const [googleDriveChoosingCharacter, setGoogleDriveChoosingCharacter] = useState(false);
   const [googleDriveAttaching, setGoogleDriveAttaching] = useState(false);
+  const [googleDriveLibrary, setGoogleDriveLibrary] = useState<GoogleDriveLibraryItem[]>([]);
+  const [googleDriveLibraryLoading, setGoogleDriveLibraryLoading] = useState(false);
+  const [selectedDriveMediaId, setSelectedDriveMediaId] = useState('');
 
   const [adminFollowOpen, setAdminFollowOpen] = useState(false);
   const [posts, setPosts] = useState<AiCharacterEntry[]>([]);
@@ -136,6 +139,7 @@ export default function AiCharactersScreen() {
   const scroll = useRef<ScrollView>(null);
   const activeActors = managed?.filter((character) => character.active && character.id !== open?.character_id) ?? [];
   const selected = activeActors.find((character) => character.id === actor);
+  const selectedDriveMedia = googleDriveLibrary.find((item) => item.id === selectedDriveMediaId && item.character_id === selected?.id);
   const activeCount = managed ? managed.filter((character) => character.active).length : characters.length;
   const pausedCount = managed ? managed.filter((character) => !character.active).length : 0;
   const totalPosts = managed ? managed.reduce((sum, character) => sum + (character.post_count ?? 0), 0) : 0;
@@ -216,6 +220,16 @@ export default function AiCharactersScreen() {
     setGoogleDriveParent(null);
   }, []);
 
+  const loadGoogleDriveLibrary = useCallback(async (characterId: string) => {
+    setGoogleDriveLibraryLoading(true);
+    try {
+      const result = await aiCharacters.googleDriveLibrary(characterId);
+      setGoogleDriveLibrary(Array.isArray(result.items) ? result.items : []);
+    } finally {
+      setGoogleDriveLibraryLoading(false);
+    }
+  }, []);
+
   const loadGoogleDriveFolders = useCallback(async (parentId?: string, parentName?: string) => {
     setGoogleDriveLoading(true);
     try {
@@ -240,6 +254,7 @@ export default function AiCharactersScreen() {
     setNotice('');
     try {
       const result = await aiCharacters.googleDriveAttach(googleDrivePreview.id, character.id);
+      if (actor === character.id) await loadGoogleDriveLibrary(character.id);
       setGoogleDrivePreview(null);
       setGoogleDriveChoosingCharacter(false);
       setNotice(result.alreadyAttached
@@ -250,7 +265,17 @@ export default function AiCharactersScreen() {
     } finally {
       setGoogleDriveAttaching(false);
     }
-  }, [googleDrivePreview, googleDriveAttaching]);
+  }, [googleDrivePreview, googleDriveAttaching, actor, loadGoogleDriveLibrary]);
+
+  useEffect(() => {
+    if (!selected?.id) {
+      setGoogleDriveLibrary([]);
+      setSelectedDriveMediaId('');
+      return;
+    }
+    setSelectedDriveMediaId('');
+    void loadGoogleDriveLibrary(selected.id).catch((problem) => setError(message(problem)));
+  }, [selected?.id, loadGoogleDriveLibrary]);
 
   useEffect(() => {
     if (managed === null) return;
@@ -570,6 +595,7 @@ export default function AiCharactersScreen() {
     setBrief('');
     setPhotos([]);
     setVideo(null);
+    setSelectedDriveMediaId('');
     setAudioId('');
     setAudioName('');
     setAudioArtist('');
@@ -620,6 +646,7 @@ export default function AiCharactersScreen() {
       }
       setError('');
       setVideo(null);
+      setSelectedDriveMediaId('');
       setPhotos(selectedPhotos);
     } catch (problem) { setError(message(problem)); }
   }
@@ -637,6 +664,7 @@ export default function AiCharactersScreen() {
       }
       setError('');
       setPhotos([]);
+      setSelectedDriveMediaId('');
       setVideo(selectedVideo);
     } catch (problem) { setError(message(problem)); }
   }
@@ -1559,6 +1587,29 @@ export default function AiCharactersScreen() {
                   {!open && <>
                     {button(photos.length ? 'Change post photos' : 'Choose post photos', () => void selectPostPhotos())}
                     {button(video ? 'Change post video' : 'Choose post video', () => void selectPostVideo())}
+                    {googleDriveLibraryLoading ? <ActivityIndicator accessibilityLabel="Loading attached Google Drive videos" color={theme.ai} /> : null}
+                    {googleDriveLibrary.length > 0 ? (
+                      <View style={[box, { backgroundColor: theme.background }]}>
+                        <Text style={{ color: theme.text, fontWeight: '700' }}>Attached Google Drive videos</Text>
+                        {googleDriveLibrary.map((item) => (
+                          <View key={item.id} style={[styles.row, { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border, paddingVertical: 8 }]}>
+                            <Ionicons name="videocam-outline" size={20} color={theme.ai} />
+                            <View style={styles.grow}>
+                              <Text style={{ color: theme.text }} numberOfLines={1}>{item.file_name}</Text>
+                              <Text style={{ color: theme.textMuted, fontSize: 12 }}>{(item.file_size / (1024 * 1024)).toFixed(1)} MB · {new Date(item.created_at).toLocaleDateString()}</Text>
+                            </View>
+                            {button(selectedDriveMediaId === item.id ? 'Selected' : 'Use video', () => {
+                              setSelectedDriveMediaId(item.id);
+                              setPhotos([]);
+                              setVideo(null);
+                              setAudioId('');
+                              setAudioName('');
+                              setAudioArtist('');
+                            }, false, selectedDriveMediaId === item.id)}
+                          </View>
+                        ))}
+                      </View>
+                    ) : null}
                     {photos.length > 0 && <ScrollView horizontal accessibilityLabel="Selected post photos">
                       {photos.map((photo, index) => <View key={`${photo.uri}-${index}`} style={styles.selectedPhoto}>
                         <Image source={{ uri: photo.uri }} accessibilityLabel={`Selected photo ${index + 1}`} style={styles.avatarPreview} />
@@ -1608,6 +1659,24 @@ export default function AiCharactersScreen() {
                       }
                       when = iso;
                     }
+                    if (selectedDriveMedia) {
+                      void perform(async () => {
+                        await aiCharacters.publishPrepared({
+                          characterId: selected.id,
+                          body: draft,
+                          scheduledAt: when,
+                          libraryMediaId: selectedDriveMedia.id,
+                        });
+                        resetComposer();
+                        setPostsRevision((value) => value + 1);
+                        if (when) await loadSchedule();
+                        setNotice(when
+                          ? `${selectedDriveMedia.file_name} saved and scheduled. The existing R2 video was reused.`
+                          : `${selectedDriveMedia.file_name} published. The existing R2 video was reused.`);
+                        goPosts('posts');
+                      });
+                      return;
+                    }
                     // Saved now and uploaded in the background: the composer is
                     // free at once and the same layout stays on screen.
                     enqueueAiPost({
@@ -1627,7 +1696,7 @@ export default function AiCharactersScreen() {
                     setError('');
                     setNotice(when ? 'Post saved and scheduled. It uploads in the background.' : 'Post saved. It uploads in the background.');
                     goPosts('posts');
-                  }, open ? !draft.trim() : photos.length === 0 && !video)}
+                  }, open ? !draft.trim() : photos.length === 0 && !video && !selectedDriveMedia)}
                 </>
               ) : <Text style={{ color: theme.textMuted }}>Choose an active character{open ? ' other than the post author' : ''}.</Text>}
                 </View>
