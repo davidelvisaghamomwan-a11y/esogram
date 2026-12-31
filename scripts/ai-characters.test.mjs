@@ -54,6 +54,10 @@ const env = { DB: {
     const object = objects.get(key);
     return object ? { body: object.bytes, writeHttpMetadata(headers) { headers.set('content-type', object.type); } } : null;
   },
+  async head(key) {
+    const object = objects.get(key);
+    return object ? { size: object.bytes.byteLength, httpMetadata: { contentType: object.type } } : null;
+  },
   async delete(key) { if (failDelete) throw Error('synthetic storage failure'); objects.delete(key); },
 } };
 const json = (data, status = 200) => Response.json(data, { status });
@@ -66,6 +70,7 @@ const routes = aiCharacterRoutes({
     if (!preview && request.headers.get('x-test-admin') !== 'verified') {
       throw new HttpError(403, 'admin_required', 'Administrator only');
     }
+    return { id: 'staff-1' };
   },
   currentUser: async (request) => request.headers.get('x-test-user') ? { id: request.headers.get('x-test-user') } : null,
   now: () => '2026-12-12T00:00:00.000Z',
@@ -184,6 +189,27 @@ if (preview) {
   const readMedia = (path) => dispatch(new Request(path));
   assert.equal((await readMedia(a.avatar_url)).status, 200);
   assert.equal((await readMedia(a.avatar_url)).headers.get('content-type'), 'image/png');
+  const driveCharacter = (await call('POST', admin, { ...profile, name: 'Drive Import', handle: 'drive-import' })).character;
+  db.prepare('INSERT INTO ai_character_google_drive_connections (user_id, encrypted_refresh_token, connected_at, updated_at) VALUES (?,?,?,?)')
+    .run('staff-1', 'test-encrypted-token', '2026-12-12T00:00:00.000Z', '2026-12-12T00:00:00.000Z');
+  const compressedDriveKey = 'ai-character/staff-1/drive-import.webp';
+  objects.set(compressedDriveKey, { bytes: new Uint8Array(2048), type: 'image/webp' });
+  const driveAttachResponse = await dispatch(new Request('https://example.test/api/admin/ai-characters/google-drive/attach', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-test-admin': 'verified' },
+    body: JSON.stringify({
+      fileId: 'drive-file-1', characterId: driveCharacter.id, mediaKey: compressedDriveKey,
+      fileName: 'drive-photo.webp', mimeType: 'image/webp',
+    }),
+  }));
+  assert.equal(driveAttachResponse.status, 200);
+  const driveLibraryRow = db.prepare('SELECT media_key, mime_type, file_size, source_file_id FROM ai_character_media_library WHERE character_id=?').get(driveCharacter.id);
+  assert.deepEqual(Object.values(driveLibraryRow), [compressedDriveKey, 'image/webp', 2048, 'drive-file-1']);
+  assert.equal((await dispatch(new Request('https://example.test/api/admin/ai-characters/google-drive/attach', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-test-admin': 'verified' },
+    body: JSON.stringify({ fileId: 'drive-file-2', characterId: driveCharacter.id }),
+  }))).status, 400);
   const b = (await call('POST', admin, { ...profile, name: 'Fern', handle: 'fern' })).character;
   const captionDraft = await call('POST', `${admin}/draft`, {
     kind: 'caption', characterId: a.id, brief: 'A relaxed weekend photo carousel.',
