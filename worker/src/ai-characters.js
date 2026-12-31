@@ -2744,7 +2744,11 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const checkedKey = async (value, label) => {
         const key = typeof value === 'string' ? value.trim() : '';
         if (!key) return null;
-        if (!key.startsWith(`${namespace}/`) || key.includes('..') || key.length > 300 || !(await objectExists(key))) {
+        const inUploadNamespace = key.startsWith(`${namespace}/`);
+        const ownedDriveMedia = !inUploadNamespace && key.startsWith(`ai-character/library/${params.id}/google-drive/`)
+          ? Boolean(await one(env, 'SELECT id FROM ai_character_media_library WHERE character_id=? AND media_key=?', params.id, key))
+          : false;
+        if ((!inUploadNamespace && !ownedDriveMedia) || key.includes('..') || key.length > 300 || !(await objectExists(key))) {
           throw new HttpError(400, `invalid_${label}`, 'Upload the media before publishing.');
         }
         cleanupKeys.add(key);
@@ -2853,6 +2857,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           thumbKeysJson, previewKeysJson, mediaMetadataJson,
           audioTrackId || null, audioTrackId ? title : (title || null), audioTrackId ? artist : (artist || null), params.id);
           if (!changed(result)) throw missing();
+          await run(env, 'DELETE FROM ai_character_media_library WHERE character_id=? AND media_key IN (' + keys.map(() => '?').join(',') + ')', params.id, ...keys);
           cleanupKeys.clear();
           return json({ id: postId, scheduled_at: scheduledAt }, 201);
         }
@@ -2873,6 +2878,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           ...tags.statements,
         ]);
         if (!changed(result)) throw missing();
+        await run(env, 'DELETE FROM ai_character_media_library WHERE character_id=? AND media_key IN (' + keys.map(() => '?').join(',') + ')', params.id, ...keys);
         cleanupKeys.clear();
       } catch (error) {
         await Promise.all([...cleanupKeys].map((key) => cleanupPhoto(env, key)));
@@ -3455,16 +3461,16 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       if (!metadataResponse.ok || metadata.trashed) {
         throw new HttpError(metadataResponse.status === 404 ? 404 : 502, 'google_drive_file_unavailable', 'Google Drive could not access this video file.');
       }
-      const allowedTypes = new Set(['video/mp4', 'video/quicktime', 'video/webm', 'video/3gpp']);
+      const allowedTypes = new Set(['video/mp4', 'video/quicktime', 'video/webm', 'video/3gpp', 'image/jpeg', 'image/png', 'image/webp']);
       const mimeType = String(metadata.mimeType || '').toLowerCase();
-      if (!allowedTypes.has(mimeType)) throw new HttpError(415, 'unsupported_drive_video', 'Choose an MP4, MOV, WebM or 3GPP video.');
+      if (!allowedTypes.has(mimeType)) throw new HttpError(415, 'unsupported_drive_media', 'Choose a JPEG, PNG, WebP photo or MP4, MOV, WebM or 3GPP video.');
       const declaredSize = Number(metadata.size || 0);
       if (!Number.isFinite(declaredSize) || declaredSize < 1 || declaredSize > MAX_IMPORT_VIDEO_BYTES) {
         throw new HttpError(413, 'invalid_video_size', 'Videos must be between 1 byte and 80 MB.');
       }
-      const existing = await one(env, 'SELECT id FROM ai_character_media_library WHERE character_id=? AND source=? AND source_file_id=?',
+      const existing = await one(env, 'SELECT id, media_key, mime_type, file_name, file_size FROM ai_character_media_library WHERE character_id=? AND source=? AND source_file_id=?',
         characterId, 'google_drive', fileId);
-      if (existing) return json({ attached: true, alreadyAttached: true, id: existing.id });
+      if (existing) return json({ attached: true, alreadyAttached: true, id: existing.id, characterId, mediaKey: existing.media_key, mimeType: existing.mime_type, fileName: existing.file_name, size: existing.file_size });
       const mediaResponse = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, { headers: authorization });
       if (!mediaResponse.ok) {
         await mediaResponse.body?.cancel?.();
@@ -3477,6 +3483,9 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       if (mimeType === 'video/mp4' && (bytes.byteLength < 12 || String.fromCharCode(...bytes.slice(4, 8)) !== 'ftyp')) {
         throw new HttpError(415, 'invalid_video_file', 'The downloaded file is not a valid MP4 video.');
       }
+      if (mimeType === 'image/jpeg' && (bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff)) throw new HttpError(415, 'invalid_drive_image', 'The downloaded file is not a valid JPEG image.');
+      if (mimeType === 'image/png' && (bytes[0] !== 0x89 || String.fromCharCode(...bytes.slice(1, 4)) !== 'PNG')) throw new HttpError(415, 'invalid_drive_image', 'The downloaded file is not a valid PNG image.');
+      if (mimeType === 'image/webp' && (String.fromCharCode(...bytes.slice(0, 4)) !== 'RIFF' || String.fromCharCode(...bytes.slice(8, 12)) !== 'WEBP')) throw new HttpError(415, 'invalid_drive_image', 'The downloaded file is not a valid WebP image.');
       const safeName = String(metadata.name || 'video').replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 180) || 'video';
       const key = `ai-character/library/${characterId}/google-drive/${crypto.randomUUID()}`;
       await env.FILES.put(key, bytes, { httpMetadata: { contentType: mimeType } });
@@ -3490,7 +3499,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         await env.FILES.delete(key).catch(() => {});
         throw error;
       }
-      return json({ attached: true, alreadyAttached: false, id, characterId, fileName: safeName, size: bytes.byteLength });
+      return json({ attached: true, alreadyAttached: false, id, characterId, mediaKey: key, mimeType, fileName: safeName, size: bytes.byteLength });
     }],
     ['DELETE', /^\/api\/admin\/ai-characters\/google-drive\/connection$/, async (request, env) => {
       const admin = await requireAdmin(request, env);
