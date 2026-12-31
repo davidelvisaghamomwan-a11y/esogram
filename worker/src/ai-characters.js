@@ -2751,7 +2751,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         if ((!inUploadNamespace && !ownedDriveMedia) || key.includes('..') || key.length > 300 || !(await objectExists(key))) {
           throw new HttpError(400, `invalid_${label}`, 'Upload the media before publishing.');
         }
-        cleanupKeys.add(key);
+        if (!ownedDriveMedia) cleanupKeys.add(key);
         return key;
       };
       const checkedKeyList = async (value, label) => {
