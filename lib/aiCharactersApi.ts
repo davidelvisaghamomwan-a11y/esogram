@@ -220,7 +220,8 @@ export const aiCharacters = {
       } else {
         const FileSystem = await import('expo-file-system/legacy');
         if (!FileSystem.cacheDirectory) throw new Error('The device cache is unavailable.');
-        const target = `${FileSystem.cacheDirectory}esogram-drive-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const extension = /\.[a-z0-9]{1,8}$/i.exec(safeName)?.[0] || (isVideo ? '.mp4' : '.jpg');
+        const target = `${FileSystem.cacheDirectory}esogram-drive-${Date.now()}-${Math.random().toString(36).slice(2)}${extension}`;
         const result = await FileSystem.downloadAsync(downloadUrl, target, { headers: authHeaders });
         if (result.status < 200 || result.status >= 300) throw new Error('Google Drive could not download this media file.');
         localUri = result.uri;
