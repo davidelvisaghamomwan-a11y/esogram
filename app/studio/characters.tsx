@@ -85,7 +85,10 @@ export default function AiCharactersScreen() {
   const [googleDriveChoosingCharacter, setGoogleDriveChoosingCharacter] = useState(false);
   const [googleDriveAttaching, setGoogleDriveAttaching] = useState(false);
   const [googleDriveAttachingCharacterId, setGoogleDriveAttachingCharacterId] = useState('');
-  const [googleDriveAttached, setGoogleDriveAttached] = useState<{ characterId: string; characterName: string; mediaKey: string; mimeType: string; fileName: string; size: number; originalSize: number } | null>(null);
+  const [googleDriveAttached, setGoogleDriveAttached] = useState<{ characterId: string; characterName: string; mediaKey: string; mediaKeys?: string[]; mimeType: string; fileName: string; size: number; originalSize: number } | null>(null);
+  const [googleDriveSelectMode, setGoogleDriveSelectMode] = useState(false);
+  const [googleDriveSelected, setGoogleDriveSelected] = useState<GoogleDriveFile[]>([]);
+  const [googleDriveBatch, setGoogleDriveBatch] = useState<GoogleDriveFile[]>([]);
   const [googleDriveCaption, setGoogleDriveCaption] = useState('');
   const [googleDriveScheduleEnabled, setGoogleDriveScheduleEnabled] = useState(false);
 
@@ -249,30 +252,62 @@ export default function AiCharactersScreen() {
   }, []);
 
   const attachGoogleDriveFile = useCallback(async (character: ManagedAiCharacter) => {
-    if (!googleDrivePreview || googleDriveAttaching) return;
+    const batch = googleDriveBatch.length > 1 ? googleDriveBatch : googleDrivePreview ? [googleDrivePreview] : [];
+    if (!batch.length || googleDriveAttaching) return;
     setGoogleDriveAttaching(true);
     setGoogleDriveAttachingCharacterId(character.id);
     setError('');
     setNotice('');
     try {
-      const result = await aiCharacters.googleDriveAttach(googleDrivePreview.id, character.id);
-      if (!result.mediaKey) throw new Error('Google Drive finished without returning the saved media file. Please retry.');
-      setGoogleDriveAttached({ characterId: character.id, characterName: character.name, mediaKey: result.mediaKey, mimeType: result.mimeType || googleDrivePreview.mimeType, fileName: googleDrivePreview.name, size: Number(result.size ?? 0), originalSize: Number(result.originalSize ?? result.size ?? 0) });
-      setGoogleDriveCompletedFileIds((current) => current.includes(googleDrivePreview.id) ? current : [...current, googleDrivePreview.id]);
+      const saved: { file: GoogleDriveFile; mediaKey: string; mimeType: string; size: number; originalSize: number }[] = [];
+      for (const file of batch) {
+        const result = await aiCharacters.googleDriveAttach(file.id, character.id);
+        if (!result.mediaKey) throw new Error(`Google Drive finished without returning the saved media file for ${file.name}. Please retry.`);
+        saved.push({ file, mediaKey: result.mediaKey, mimeType: result.mimeType || file.mimeType, size: Number(result.size ?? 0), originalSize: Number(result.originalSize ?? result.size ?? 0) });
+        setGoogleDriveCompletedFileIds((current) => current.includes(file.id) ? current : [...current, file.id]);
+      }
+      const isCarousel = saved.length > 1;
+      const totalSize = saved.reduce((sum, item) => sum + item.size, 0);
+      const totalOriginal = saved.reduce((sum, item) => sum + item.originalSize, 0);
+      setGoogleDriveAttached({
+        characterId: character.id, characterName: character.name, mediaKey: saved[0].mediaKey,
+        mediaKeys: isCarousel ? saved.map((item) => item.mediaKey) : undefined,
+        mimeType: saved[0].mimeType, fileName: isCarousel ? `Carousel (${saved.length} photos)` : saved[0].file.name,
+        size: totalSize, originalSize: totalOriginal,
+      });
       setGoogleDriveChoosingCharacter(false);
       const generated = await aiCharacters.draft({
         kind: 'post', characterId: character.id,
-        brief: `Write a natural, engaging Esogram caption for the attached ${googleDrivePreview.mimeType.startsWith('video/') ? 'video' : 'photo'} named “${googleDrivePreview.name}”. Do not claim details that cannot be established from the filename. Return only the caption.`,
+        brief: isCarousel
+          ? `Write a natural, engaging Esogram caption for a photo carousel of ${saved.length} attached photos. Do not claim details that cannot be established from the filenames. Return only the caption.`
+          : `Write a natural, engaging Esogram caption for the attached ${saved[0].file.mimeType.startsWith('video/') ? 'video' : 'photo'} named “${saved[0].file.name}”. Do not claim details that cannot be established from the filename. Return only the caption.`,
       });
       setGoogleDriveCaption(generated.draft);
-      setNotice(`${googleDrivePreview.name} compressed from ${(Number(result.originalSize ?? 0) / (1024 * 1024)).toFixed(1)} MB to ${(Number(result.size ?? 0) / (1024 * 1024)).toFixed(1)} MB, then saved to Esogram for ${character.name}. Review the caption before publishing.`);
+      const mb = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1);
+      setNotice(isCarousel
+        ? `${saved.length} photos compressed from ${mb(totalOriginal)} MB to ${mb(totalSize)} MB, then saved to Esogram for ${character.name} as one carousel. Review the caption before publishing.`
+        : `${saved[0].file.name} compressed from ${mb(totalOriginal)} MB to ${mb(totalSize)} MB, then saved to Esogram for ${character.name}. Review the caption before publishing.`);
     } catch (problem) {
       setError(message(problem));
     } finally {
       setGoogleDriveAttaching(false);
       setGoogleDriveAttachingCharacterId('');
     }
-  }, [googleDrivePreview, googleDriveAttaching]);
+  }, [googleDrivePreview, googleDriveBatch, googleDriveAttaching]);
+
+  const toggleGoogleDriveSelected = (file: GoogleDriveFile) => {
+    setGoogleDriveSelected((current) => {
+      if (current.some((item) => item.id === file.id)) return current.filter((item) => item.id !== file.id);
+      return current.length >= 10 ? current : [...current, file];
+    });
+  };
+
+  const openGoogleDriveCarousel = () => {
+    if (googleDriveSelected.length < 2) return;
+    setGoogleDriveBatch(googleDriveSelected);
+    setGoogleDrivePreview(googleDriveSelected[0]);
+    setGoogleDriveChoosingCharacter(false);
+  };
 
   const publishGoogleDrivePost = async () => {
     if (!googleDriveAttached) return;
@@ -281,14 +316,18 @@ export default function AiCharactersScreen() {
     await aiCharacters.publishPrepared({
       characterId: googleDriveAttached.characterId, body: googleDriveCaption.trim(),
       ...(scheduledAt ? { scheduledAt } : {}),
-      ...(googleDriveAttached.mimeType.startsWith('video/') ? { videoKey: googleDriveAttached.mediaKey } : { mediaKeys: [googleDriveAttached.mediaKey] }),
+      ...(googleDriveAttached.mimeType.startsWith('video/') ? { videoKey: googleDriveAttached.mediaKey } : { mediaKeys: googleDriveAttached.mediaKeys ?? [googleDriveAttached.mediaKey] }),
     });
     const completed = googleDriveAttached;
-    setGoogleDriveAttached(null); setGoogleDrivePreview(null); setGoogleDriveChoosingCharacter(false); setGoogleDriveScheduleEnabled(false);
+    setGoogleDriveAttached(null); setGoogleDrivePreview(null); setGoogleDriveChoosingCharacter(false); setGoogleDriveScheduleEnabled(false); setGoogleDriveBatch([]); setGoogleDriveSelected([]); setGoogleDriveSelectMode(false);
     setPostsRevision((value) => value + 1);
     await Promise.all([load().catch(() => {}), loadSchedule().catch(() => {})]);
     setNotice(scheduledAt ? `${completed.fileName} is scheduled for ${new Date(scheduledAt).toLocaleString()}.` : `${completed.fileName} was published for ${completed.characterName}.`);
   };
+
+  useEffect(() => {
+    if (!googleDrivePreview) setGoogleDriveBatch([]);
+  }, [googleDrivePreview]);
 
   useEffect(() => {
     if (managed === null) return;
@@ -1518,23 +1557,29 @@ export default function AiCharactersScreen() {
                           {googleDriveFiles.map((file) => {
                             const isVideo = file.mimeType.startsWith('video/');
                             const isMedia = isVideo || ['image/jpeg', 'image/png', 'image/webp'].includes(file.mimeType.toLowerCase());
+                            const isPhotoFile = isMedia && !isVideo;
                             return (
-                              <Pressable key={file.id} accessibilityRole={isMedia ? 'button' : undefined} disabled={!isMedia}
-                                accessibilityLabel={isMedia ? `Preview ${file.name}` : file.name}
-                                onPress={() => { setGoogleDrivePreview(file); setGoogleDriveChoosingCharacter(false); }}
+                              <Pressable key={file.id} accessibilityRole={isMedia ? 'button' : undefined} disabled={!isMedia || (googleDriveSelectMode && !isPhotoFile)}
+                                accessibilityLabel={isMedia ? (googleDriveSelectMode ? `Select ${file.name}` : `Preview ${file.name}`) : file.name}
+                                onPress={() => { if (googleDriveSelectMode) { toggleGoogleDriveSelected(file); return; } setGoogleDrivePreview(file); setGoogleDriveChoosingCharacter(false); }}
                                 style={[styles.row, { minHeight: 56, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}>
                                 <Ionicons name={isVideo ? 'videocam-outline' : 'image-outline'} size={22} color={theme.textMuted} />
                                 <View style={styles.grow}>
                                   <Text style={{ color: theme.text }} numberOfLines={1}>{file.name}</Text>
                                   <Text style={{ color: theme.textMuted, fontSize: 12 }}>{isVideo ? 'Video · Tap to preview and attach' : isMedia ? 'Photo · Tap to preview and attach' : 'Unsupported file'}{file.size ? ` · ${(Number(file.size) / (1024 * 1024)).toFixed(1)} MB` : ''}</Text>
                                 </View>
-                                {googleDriveCompletedFileIds.includes(file.id) ? <Ionicons name="checkmark-circle" size={20} color="#16A34A" /> : <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />}
+                                {googleDriveSelectMode ? (isPhotoFile ? <Ionicons name={googleDriveSelected.some((item) => item.id === file.id) ? 'checkbox' : 'square-outline'} size={22} color={theme.ai} /> : null) : googleDriveCompletedFileIds.includes(file.id) ? <Ionicons name="checkmark-circle" size={20} color="#16A34A" /> : <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />}
                               </Pressable>
                             );
                           })}
                           {!googleDriveFolders.length && !googleDriveFiles.length ? <Text style={{ color: theme.textMuted }}>No folders, photos or videos found here.</Text> : null}
                         </>
                       )}
+                      {button(googleDriveSelectMode ? 'Cancel photo selection' : 'Select multiple photos', () => { setGoogleDriveSelectMode((on) => !on); setGoogleDriveSelected([]); })}
+                      {googleDriveSelectMode ? <>
+                        <Text style={{ color: theme.textMuted }}>{googleDriveSelected.length} of 10 photos selected. Videos can’t join a carousel.</Text>
+                        {button(`Make carousel from ${googleDriveSelected.length} photos`, openGoogleDriveCarousel, googleDriveSelected.length < 2)}
+                      </> : null}
                       {button('Refresh', () => void perform(async () => { await loadGoogleDriveFolders(googleDriveParent?.id, googleDriveParent?.name); }))}
                       {button('Disconnect Google Drive', () => void perform(async () => {
                         await aiCharacters.googleDriveDisconnect();
@@ -1996,14 +2041,14 @@ export default function AiCharactersScreen() {
                         <Ionicons name={googleDrivePreview.mimeType.startsWith('video/') ? 'videocam' : 'image'} size={64} color={theme.ai} />
                       )}
                     </View>
-                    <Text style={{ color: theme.text, fontWeight: '700' }} numberOfLines={2}>{googleDrivePreview.name}</Text>
-                    <Text style={{ color: theme.textMuted }}>{googleDrivePreview.mimeType.startsWith('video/') ? 'Video' : 'Photo'}{googleDrivePreview.size ? ` · ${(Number(googleDrivePreview.size) / (1024 * 1024)).toFixed(1)} MB` : ''}</Text>
+                    <Text style={{ color: theme.text, fontWeight: '700' }} numberOfLines={2}>{googleDriveBatch.length > 1 ? `${googleDriveBatch.length} photos selected` : googleDrivePreview.name}</Text>
+                    <Text style={{ color: theme.textMuted }}>{googleDriveBatch.length > 1 ? 'They will post together as one carousel.' : `${googleDrivePreview.mimeType.startsWith('video/') ? 'Video' : 'Photo'}${googleDrivePreview.size ? ` · ${(Number(googleDrivePreview.size) / (1024 * 1024)).toFixed(1)} MB` : ''}`}</Text>
                     <View style={styles.actions}>
                       <Pressable accessibilityRole="button" onPress={() => {
                         if (googleDrivePreview.webViewLink) void Linking.openURL(googleDrivePreview.webViewLink);
                         else void Linking.openURL(`https://drive.google.com/file/d/${encodeURIComponent(googleDrivePreview.id)}/view`);
                       }} style={[styles.button, { borderColor: theme.border }]}><Text style={{ color: theme.text }}>Open in Google Drive</Text></Pressable>
-                      <Pressable accessibilityRole="button" onPress={() => setGoogleDriveChoosingCharacter(true)} style={[styles.button, { borderColor: theme.ai, backgroundColor: theme.aiSurface }]}><Text style={{ color: theme.text, fontWeight: '700' }}>Attach to Character</Text></Pressable>
+                      <Pressable accessibilityRole="button" onPress={() => setGoogleDriveChoosingCharacter(true)} style={[styles.button, { borderColor: theme.ai, backgroundColor: theme.aiSurface }]}><Text style={{ color: theme.text, fontWeight: '700' }}>{googleDriveBatch.length > 1 ? `Attach ${googleDriveBatch.length} photos to Character` : 'Attach to Character'}</Text></Pressable>
                     </View>
                   </>
                 ) : (
@@ -2017,7 +2062,7 @@ export default function AiCharactersScreen() {
                         {googleDriveAttaching && googleDriveAttachingCharacterId === character.id ? <ActivityIndicator color={theme.ai} /> : <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />}
                       </Pressable>
                     ))}
-                    {googleDriveAttaching ? <Text accessibilityLiveRegion="polite" style={{ color: theme.textMuted }}>Downloading {googleDrivePreview.name} from Google Drive and saving it to Esogram for {managed?.find((item) => item.id === googleDriveAttachingCharacterId)?.name || 'the selected character'}. Keep this screen open.</Text> : null}
+                    {googleDriveAttaching ? <Text accessibilityLiveRegion="polite" style={{ color: theme.textMuted }}>Downloading {googleDriveBatch.length > 1 ? `${googleDriveBatch.length} photos` : googleDrivePreview.name} from Google Drive and saving to Esogram for {managed?.find((item) => item.id === googleDriveAttachingCharacterId)?.name || 'the selected character'}. Keep this screen open.</Text> : null}
                     {!(managed ?? []).length ? (
                       <Text style={{ color: theme.textMuted }}>There are no active AI characters to attach this media to.</Text>
                     ) : null}
