@@ -90,8 +90,8 @@ function HomePreview() {
         <Ionicons name="ellipsis-horizontal" size={22} color={theme.text} />
       </View>
       <View style={[styles.feedMedia, { backgroundColor: theme.mediaBackground }]}>
-        <Ionicons name="image-outline" size={42} color="#FFFFFF" />
-        <Text style={styles.mediaHint}>Sponsored image or video</Text>
+        <Ionicons name="image-outline" size={42} color={theme.overlayText} />
+        <Text style={[styles.mediaHint, { color: theme.overlayText }]}>Sponsored image or video</Text>
       </View>
       <View style={[styles.cta, { backgroundColor: theme.accent }]}>
         <Text style={[styles.ctaText, { color: theme.onAccent }]}>Learn more</Text>
@@ -116,32 +116,32 @@ function ReelsPreview() {
   const theme = useTheme();
   return (
     <View style={[styles.reelCanvas, { backgroundColor: theme.mediaBackground }]}>
-      <View style={styles.sponsoredPill}>
-        <Text style={styles.sponsoredText}>Sponsored</Text>
+      <View style={[styles.sponsoredPill, { backgroundColor: theme.overlaySurface }]}>
+        <Text style={[styles.sponsoredText, { color: theme.overlayText }]}>Sponsored</Text>
       </View>
       <View style={styles.reelCenter}>
-        <Ionicons name="play-circle-outline" size={58} color="#FFFFFF" />
+        <Ionicons name="play-circle-outline" size={58} color={theme.overlayText} />
         <Text style={styles.mediaHint}>Sponsored vertical video</Text>
-        <Text style={styles.reelSub}>A separate page between organic Reels</Text>
+        <Text style={[styles.reelSub, { color: theme.overlayMuted }]}>A separate page between organic Reels</Text>
       </View>
       <View style={styles.reelFooter}>
         <View style={styles.reelIdentity}>
-          <View style={styles.reelAvatar}>
-            <Ionicons name="storefront-outline" size={18} color="#FFFFFF" />
+          <View style={[styles.reelAvatar, { backgroundColor: theme.surfaceAlt }]}>
+            <Ionicons name="storefront-outline" size={18} color={theme.overlayText} />
           </View>
-          <Text style={styles.reelName}>Advertiser name</Text>
+          <Text style={[styles.reelName, { color: theme.overlayText }]}>Advertiser name</Text>
         </View>
-        <Text style={styles.reelDescription}>Your short video advert message appears here.</Text>
-        <View style={styles.reelCta}>
-          <Text style={styles.reelCtaText}>Learn more</Text>
-          <Ionicons name="chevron-forward" size={17} color="#111111" />
+        <Text style={[styles.reelDescription, { color: theme.overlayText }]}>Your short video advert message appears here.</Text>
+        <View style={[styles.reelCta, { backgroundColor: theme.surface }]}>
+          <Text style={[styles.reelCtaText, { color: theme.text }]}>Learn more</Text>
+          <Ionicons name="chevron-forward" size={17} color={theme.text} />
         </View>
       </View>
       <View style={styles.reelRail}>
-        <Ionicons name="heart-outline" size={25} color="#FFFFFF" />
-        <Ionicons name="chatbubble-outline" size={24} color="#FFFFFF" />
-        <Ionicons name="paper-plane-outline" size={24} color="#FFFFFF" />
-        <Ionicons name="ellipsis-horizontal" size={24} color="#FFFFFF" />
+        <Ionicons name="heart-outline" size={25} color={theme.overlayText} />
+        <Ionicons name="chatbubble-outline" size={24} color={theme.overlayText} />
+        <Ionicons name="paper-plane-outline" size={24} color={theme.overlayText} />
+        <Ionicons name="ellipsis-horizontal" size={24} color={theme.overlayText} />
       </View>
     </View>
   );
@@ -152,9 +152,9 @@ function RewardedPreview() {
   return (
     <View style={[styles.rewardCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
       <View style={[styles.rewardStage, { backgroundColor: theme.mediaBackground }]}>
-        <Ionicons name="play-circle-outline" size={58} color="#FFFFFF" />
-        <Text style={styles.rewardStageTitle}>Optional rewarded video</Text>
-        <Text style={styles.rewardStageBody}>The user chooses to watch the full advert.</Text>
+        <Ionicons name="play-circle-outline" size={58} color={theme.overlayText} />
+        <Text style={[styles.rewardStageTitle, { color: theme.overlayText }]}>Optional rewarded video</Text>
+        <Text style={[styles.rewardStageBody, { color: theme.overlayMuted }]}>The user chooses to watch the full advert.</Text>
       </View>
       <View style={styles.rewardDetails}>
         <View style={[styles.rewardIcon, { backgroundColor: theme.aiSurface }]}>
@@ -195,28 +195,28 @@ const styles = StyleSheet.create({
   strong: { fontSize: 13, fontWeight: '800' },
   small: { fontSize: 11, marginTop: 3 },
   feedMedia: { width: '100%', aspectRatio: 4 / 5, alignItems: 'center', justifyContent: 'center', gap: 8 },
-  mediaHint: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  mediaHint: { fontSize: 12, fontWeight: '700' },
   cta: { minHeight: 46, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   ctaText: { fontSize: 13, fontWeight: '800' },
   actionRow: { minHeight: 48, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 16 },
   bodyCopy: { fontSize: 12, lineHeight: 18, paddingHorizontal: 12, paddingBottom: 14 },
   reelCanvas: { minHeight: 590, borderRadius: 14, overflow: 'hidden', justifyContent: 'space-between', padding: 16 },
-  sponsoredPill: { alignSelf: 'flex-start', marginTop: 4, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 5, paddingHorizontal: 9, paddingVertical: 5 },
-  sponsoredText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
+  sponsoredPill: { alignSelf: 'flex-start', marginTop: 4, backgroundColor: theme.overlaySurface, borderRadius: 5, paddingHorizontal: 9, paddingVertical: 5 },
+  sponsoredText: { fontSize: 11, fontWeight: '800' },
   reelCenter: { alignItems: 'center', justifyContent: 'center', gap: 8, flex: 1 },
-  reelSub: { color: '#D0D0D0', fontSize: 11, textAlign: 'center' },
+  reelSub: { fontSize: 11, textAlign: 'center' },
   reelFooter: { paddingRight: 58, gap: 8 },
   reelIdentity: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  reelAvatar: { width: 34, height: 34, borderRadius: 17, backgroundColor: '#555555', alignItems: 'center', justifyContent: 'center' },
-  reelName: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
-  reelDescription: { color: '#FFFFFF', fontSize: 12, lineHeight: 17 },
-  reelCta: { minHeight: 42, borderRadius: 8, backgroundColor: '#FFFFFF', paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  reelCtaText: { color: '#111111', fontSize: 12, fontWeight: '800' },
+  reelAvatar: { width: 34, height: 34, borderRadius: 17, backgroundColor: theme.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
+  reelName: { fontSize: 13, fontWeight: '800' },
+  reelDescription: { fontSize: 12, lineHeight: 17 },
+  reelCta: { minHeight: 42, borderRadius: 8, backgroundColor: theme.surface, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  reelCtaText: { fontSize: 12, fontWeight: '800' },
   reelRail: { position: 'absolute', right: 12, bottom: 112, alignItems: 'center', gap: 22 },
   rewardCard: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 14, padding: 12, gap: 14 },
   rewardStage: { minHeight: 260, borderRadius: 10, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 20 },
-  rewardStageTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
-  rewardStageBody: { color: '#D0D0D0', fontSize: 12, textAlign: 'center' },
+  rewardStageTitle: { fontSize: 16, fontWeight: '800' },
+  rewardStageBody: { fontSize: 12, textAlign: 'center' },
   rewardDetails: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   rewardIcon: { width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   disabledButton: { minHeight: 46, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
