@@ -2057,6 +2057,26 @@ export async function refreshAiCharacterStories(env, timestamp = new Date().toIS
       summary.skipped += 1;
     }
   }
+  // Give existing live AI picture stories a catalogue track now, so the music
+  // change applies before their 24h lifetime ends. AI video stories stay silent
+  // of added music and keep their original sound.
+  if (storyMusicTracks.length) {
+    try {
+      const liveImages = await socialAll(env, `SELECT s.id, s.user_id FROM stories s
+        JOIN ai_characters c ON c.id=s.user_id
+        WHERE s.media_type='IMAGE' AND s.expires_at>?
+          AND (s.music_track_id IS NULL OR s.music_track_id='')
+        ORDER BY s.created_at DESC LIMIT 100`, timestamp);
+      for (const row of liveImages) {
+        const music = pickAiStoryMusic(storyMusicTracks, `${row.user_id}|${row.id}`);
+        if (!music) continue;
+        await socialTryRun(env, `UPDATE stories
+          SET music_track_id=?, music_start_at=?, music_duration=?, music_title=?, music_artist=?, music_cover_url=?
+          WHERE id=? AND user_id=? AND media_type='IMAGE' AND (music_track_id IS NULL OR music_track_id='')`,
+        music.id, music.startAt, music.duration, music.title, music.artist, music.coverUrl, row.id, row.user_id);
+      }
+    } catch { /* The next tick retries the picture story music backfill. */ }
+  }
   return summary;
 }
 
