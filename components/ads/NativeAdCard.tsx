@@ -179,23 +179,23 @@ export function NativeAdCard({ ad, placement, active = false, onHidden }: Props)
         </Pressable>
       </View>
 
-      <Pressable onPress={open} accessibilityRole="link" accessibilityLabel={`Open ${advertiser}`}>
-        {ad.media_type === 'IMAGE' && ad.media_url ? (
+      {ad.media_type === 'IMAGE' && ad.media_url ? (
+        <Pressable onPress={open} accessibilityRole="link" accessibilityLabel={`Open ${advertiser}`}>
           <Image
             source={{ uri: ad.media_url }}
             style={styles.media}
             contentFit="cover"
             transition={160}
           />
-        ) : ad.media_type === 'VIDEO' && ad.media_url ? (
-          <AdVideo uri={ad.media_url} active={active} />
-        ) : (
-          <View style={[styles.media, styles.mediaFallback]}>
-            <Ionicons name="sparkles" size={26} color={AD_COLORS.ctaBg} />
-            <Text style={styles.fallbackText}>Esogram Premium</Text>
-          </View>
-        )}
-      </Pressable>
+        </Pressable>
+      ) : ad.media_type === 'VIDEO' && ad.media_url ? (
+        <AdVideo uri={ad.media_url} active={active} tapToPlay={placement === 'feed'} />
+      ) : (
+        <View style={[styles.media, styles.mediaFallback]}>
+          <Ionicons name="sparkles" size={26} color={AD_COLORS.ctaBg} />
+          <Text style={styles.fallbackText}>Esogram Premium</Text>
+        </View>
+      )}
 
       <Pressable
         onPress={open}
@@ -264,10 +264,11 @@ export function NativeAdCard({ ad, placement, active = false, onHidden }: Props)
   );
 }
 
-function AdVideo({ uri, active }: { uri: string; active: boolean }) {
-  // The feed's single viewability owner sends `active` to exactly one item, so
-  // an advert never plays beside an organic post. Off-screen cards stay paused.
+function AdVideo({ uri, active, tapToPlay = false }: { uri: string; active: boolean; tapToPlay?: boolean }) {
+  // Feed ads remain paused until tapped. Reels placements retain their existing
+  // viewability-driven playback behavior.
   const [muted, setMuted] = useState(true);
+  const [playing, setPlaying] = useState(false);
   const player = useVideoPlayer(uri, (instance) => {
     instance.loop = true;
     instance.muted = true;
@@ -278,19 +279,32 @@ function AdVideo({ uri, active }: { uri: string; active: boolean }) {
     try {
       if (!active) {
         player.pause();
+        setPlaying(false);
         return;
       }
-      // The first play() can arrive before the video is ready and be dropped.
-      // Start once the player reports that the first frame is ready.
-      if (status === 'readyToPlay') player.play();
+      if (!tapToPlay && status === 'readyToPlay') {
+        player.play();
+        setPlaying(true);
+      }
     } catch {
       // The player may be releasing while the list scrolls.
     }
-  }, [active, player, status]);
+  }, [active, player, status, tapToPlay]);
 
   useEffect(() => {
     player.muted = muted;
   }, [muted, player]);
+
+  const togglePlayback = () => {
+    if (!active || status !== 'readyToPlay') return;
+    if (playing) {
+      player.pause();
+      setPlaying(false);
+    } else {
+      player.play();
+      setPlaying(true);
+    }
+  };
 
   return (
     <View style={[styles.media, { overflow: 'hidden' }]}>
@@ -300,6 +314,19 @@ function AdVideo({ uri, active }: { uri: string; active: boolean }) {
         contentFit="cover"
         nativeControls={false}
       />
+      {tapToPlay ? (
+        <Pressable
+          onPress={togglePlayback}
+          style={styles.videoTapTarget}
+          accessibilityRole="button"
+          accessibilityLabel={playing ? 'Pause advert video' : 'Play advert video'}>
+          {!playing ? (
+            <View style={styles.playButton}>
+              <Ionicons name="play" size={28} color="#FFFFFF" />
+            </View>
+          ) : null}
+        </Pressable>
+      ) : null}
       <Pressable
         onPress={(event) => {
           event.stopPropagation?.();
@@ -368,6 +395,19 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
+  },
+  videoTapTarget: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  playButton: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: 'rgba(0,0,0,0.58)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   muteButton: {
     position: 'absolute',
