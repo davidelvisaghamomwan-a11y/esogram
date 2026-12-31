@@ -95,7 +95,7 @@ export type ScheduledAiFolder = {
 export type InstagramImportUnavailable = { shortcode: string; kind: string; reason: string; url?: string | null };
 export type GoogleDriveFolder = { id: string; name: string; mimeType: 'application/vnd.google-apps.folder'; parents?: string[] };
 export type GoogleDriveFile = { id: string; name: string; mimeType: string; size?: string; thumbnailLink?: string; webViewLink?: string; modifiedTime?: string; parents?: string[] };
-export type GoogleDriveConnection = { connected: boolean; email: string | null; connectedAt: string | null };
+export type GoogleDriveConnection = { connected: boolean; email: string | null; connectedAt: string | null };\nexport type GoogleDriveLibraryItem = { id: string; character_id: string; media_key: string; file_name: string; mime_type: string; file_size: number; source: string; created_at: string };
 
 export type InstagramImportProfile = {
   username: string; fullName?: string | null; bio?: string | null; externalUrl?: string | null; avatar?: string | null;
@@ -197,6 +197,8 @@ export const aiCharacters = {
     write<{ attached: boolean; alreadyAttached: boolean; id: string; characterId?: string; fileName?: string; size?: number }>(
       `${adminPath}/google-drive/attach`, 'POST', { fileId, characterId }, 180000
     ),
+  googleDriveLibrary: (characterId: string) =>
+    apiRequest<{ items: GoogleDriveLibraryItem[] }>(`${adminPath}/${encodeURIComponent(characterId)}/google-drive/library`),
   googleDriveDisconnect: () =>
     write<{ disconnected: boolean }>(`${adminPath}/google-drive/connection`, 'DELETE'),
   startInstagramImport: (profileUrl: string, ownershipConfirmed: boolean, resumeExisting = false) =>
@@ -247,7 +249,7 @@ export const aiCharacters = {
    * each key, saves the post row at once and mirrors it to the profile grid.
    */
   publishPrepared: (input: {
-    characterId: string; body: string; scheduledAt?: string;
+    characterId: string; body: string; scheduledAt?: string; libraryMediaId?: string;
     mediaKeys?: string[]; videoKey?: string; posterKey?: string; thumbKey?: string;
     previewKey?: string; lowKey?: string; thumbKeys?: string[]; previewKeys?: string[];
     mediaMetadata?: object | null;
@@ -255,6 +257,7 @@ export const aiCharacters = {
   }) => {
     const payload: Record<string, unknown> = { body: input.body ?? '', ...input.soundtrack };
     if (input.scheduledAt) payload.scheduledAt = input.scheduledAt;
+    if (input.libraryMediaId) payload.library_media_id = input.libraryMediaId;
     if (input.mediaKeys?.length) payload.media_keys = input.mediaKeys;
     if (input.videoKey) payload.video_key = input.videoKey;
     if (input.posterKey) payload.poster_key = input.posterKey;
