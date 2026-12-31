@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import { ApiError } from '@/lib/api';
@@ -64,6 +64,7 @@ const CREATE_SECTIONS: { key: CreateSection; label: string }[] = [
 ];
 
 export default function AiCharactersScreen() {
+  const insets = useSafeAreaInsets();
   const theme = useTheme();
   const { gutter, contentMax, safeBottom } = useLayout();
   const [characters, setCharacters] = useState<AiCharacter[]>([]);
@@ -1998,7 +1999,7 @@ export default function AiCharactersScreen() {
         setGoogleDriveAttached(null);
       }}>
         <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: '#0009' }}>
-          <View style={{ maxHeight: '88%', minHeight: '48%', borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 18, gap: 14, backgroundColor: theme.surface }}>
+          <View style={{ maxHeight: '88%', minHeight: '48%', borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 18, paddingTop: 18, paddingBottom: Math.max(insets.bottom, 12) + 18, gap: 14, backgroundColor: theme.surface }}>
             <View style={styles.row}>
               <Text style={[styles.heading, styles.grow, { color: theme.text }]} numberOfLines={2}>
                 {googleDriveAttached ? 'Review and publish' : googleDriveChoosingCharacter ? 'Choose an AI character' : 'Google Drive preview'}
@@ -2012,7 +2013,7 @@ export default function AiCharactersScreen() {
               </Pressable>
             </View>
             {googleDrivePreview ? (
-              <>
+              <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: 14 }} keyboardShouldPersistTaps="handled">
                 {googleDriveAttached ? (
                   <View style={{ gap: 12 }}>
                     <View style={styles.row}>
@@ -2071,7 +2072,7 @@ export default function AiCharactersScreen() {
                     </Pressable>
                   </ScrollView>
                 )}
-              </>
+              </ScrollView>
             ) : null}
           </View>
         </View>
