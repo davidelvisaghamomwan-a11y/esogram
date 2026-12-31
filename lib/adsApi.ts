@@ -78,32 +78,6 @@ export function recordAdClick(input: {
     .catch(() => false);
 }
 
-export type RewardClaim = {
-  granted: boolean;
-  rewardType: 'COINS' | 'AI_GENERATION';
-  rewardAmount: number;
-  balance: number;
-  aiCredits: number;
-  alreadyClaimed: boolean;
-  message?: string;
-};
-
-/** POST /api/ads/reward/claim */
-export async function claimAdReward(input: {
-  adUnitId: string;
-  placement: AdPlacement;
-  rewardType: 'COINS' | 'AI_GENERATION';
-}): Promise<RewardClaim | null> {
-  try {
-    return await apiRequest<RewardClaim>('/api/ads/reward/claim', {
-      method: 'POST',
-      body: JSON.stringify(input),
-    });
-  } catch {
-    return null;
-  }
-}
-
 /** GET /api/ads/earnings */
 export async function fetchAdEarnings(): Promise<AdEarnings | null> {
   try {
