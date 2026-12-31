@@ -1973,7 +1973,7 @@ export default function AiCharactersScreen() {
                     {googleDriveScheduleEnabled ? <View style={{ gap: 8 }}>
                       {input('Date (YYYY-MM-DD)', scheduleDate, setScheduleDate, 10)}
                       {input('Time (HH:MM)', scheduleTime, setScheduleTime, 5)}
-                      <Text style={{ color: theme.textMuted }}>Uses your device's local time. The post appears in Scheduled.</Text>
+                      <Text style={{ color: theme.textMuted }}>Uses your device local time. The post appears in Scheduled.</Text>
                     </View> : null}
                     <Pressable accessibilityRole="button" disabled={googleDriveAttaching || !googleDriveCaption.trim()} onPress={() => void perform(publishGoogleDrivePost)} style={[styles.button, { minHeight: 48, borderColor: theme.ai, backgroundColor: theme.aiSurface }]}><Text style={{ color: theme.text, fontWeight: '800', textAlign: 'center' }}>{googleDriveScheduleEnabled ? 'Schedule post' : 'Publish post'}</Text></Pressable>
                   </View>
