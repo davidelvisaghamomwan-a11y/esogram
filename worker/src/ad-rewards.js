@@ -94,7 +94,7 @@ async function verifyAdMobCallback(url) {
 
   const signatureText = suffix.slice(0, keyAt);
   const keyId = suffix.slice(keyAt + keyMarker.length);
-  if (!signatureText || !/^\\d+$/.test(keyId)) {
+  if (!signatureText || !/^\d+$/.test(keyId)) {
     throw new Error('Malformed signature metadata');
   }
 
