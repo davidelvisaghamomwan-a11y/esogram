@@ -4,6 +4,7 @@ import {SafeAreaView} from 'react-native-safe-area-context';
 import {useFocusEffect} from 'expo-router';
 import {apiRequest,fetchAccountAppealAttachment} from '@/lib/api';
 import {useTheme} from '@/lib/theme';
+import { ModeratorHeader } from '@/components/ModeratorHeader';
 type Appeal={id:string;user_id:string;reason:string;status:string;created_at:string;username:string;email:string;restriction_type:string;restriction_reason:string;expires_at:string|null;review_note?:string|null};
 export default function AccountAppeals(){
  const t=useTheme();const [rows,setRows]=useState<Appeal[]>([]),[loading,setLoading]=useState(true),[busy,setBusy]=useState(''),[notes,setNotes]=useState<Record<string,string>>({}),[error,setError]=useState(''),[preview,setPreview]=useState<string|null>(null);
@@ -12,7 +13,7 @@ export default function AccountAppeals(){
  const view=async(id:string,kind:'front'|'back'|'evidence')=>{try{const result=await fetchAccountAppealAttachment(id,kind);setPreview(result.uri)}catch(e:any){setError(e?.message||'Attachment could not be loaded')}};
  const decide=async(item:Appeal,decision:'approved'|'rejected')=>{const note=(notes[item.id]||'').trim();if(note.length<5){setError('Add a review note of at least five characters before deciding.');return;}setBusy(item.id);setError('');try{await apiRequest('/api/moderation/account-appeals/'+encodeURIComponent(item.id),{method:'PATCH',body:JSON.stringify({decision,note})});await load()}catch(e:any){setError(e?.message||'Decision failed')}finally{setBusy('')}};
  return <SafeAreaView style={[s.screen,{backgroundColor:t.background}]}><ScrollView contentContainerStyle={s.body}>
-  <Text style={[s.title,{color:t.text}]}>Account appeals</Text><Text style={{color:t.textMuted,fontSize:13,lineHeight:19,marginBottom:16}}>Review identity documents and the submitted explanation. Approving an appeal immediately restores normal API access. Every decision is recorded in the moderation audit log.</Text>
+  <ModeratorHeader title="Account appeals" /><Text style={{color:t.textMuted,fontSize:13,lineHeight:19,marginBottom:16}}>Review identity documents and the submitted explanation. Approving an appeal immediately restores normal API access. Every decision is recorded in the moderation audit log.</Text>
   <Pressable onPress={load} style={{alignSelf:'flex-end',padding:8}}><Text style={{color:t.accent,fontWeight:'800'}}>Refresh</Text></Pressable>
   {loading?<ActivityIndicator color={t.accent} style={{margin:25}}/>:error?<Text style={{color:t.danger,marginBottom:12}}>{error}</Text>:rows.length===0?<Text style={{color:t.textMuted,marginTop:18}}>There are no pending account appeals.</Text>:rows.map(item=><View key={item.id} style={[s.card,{backgroundColor:t.surface,borderColor:t.border}]}>
    <Text style={{color:t.text,fontSize:15,fontWeight:'900'}}>@{item.username}</Text><Text style={{color:t.textMuted,fontSize:11,marginTop:4}}>{item.email} · {new Date(item.created_at).toLocaleString()}</Text>

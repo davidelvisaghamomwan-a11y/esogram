@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { apiRequest } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
+import { ModeratorHeader } from '@/components/ModeratorHeader';
 
 type VerificationRequest = {
   id: string;
@@ -91,7 +92,7 @@ export default function VerifiedRequestsScreen() {
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
       <ScrollView contentContainerStyle={styles.body}>
-        <Text style={[styles.title, { color: theme.text }]}>Verified requests</Text>
+        <ModeratorHeader title="Verified requests" />
         <Text style={[styles.subtitle, { color: theme.textMuted }]}>
           Review applications. An approved account receives its public blue tick only while its verification subscription is active.
         </Text>

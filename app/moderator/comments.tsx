@@ -18,6 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { apiRequest } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
+import { ModeratorHeader } from '@/components/ModeratorHeader';
 
 type ModerationComment = {
   id: string;
@@ -199,7 +200,7 @@ export default function CommentProtectionScreen() {
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={() => void load(filter, true)} tintColor={theme.accent} colors={[theme.accent]} />
         }>
-        <Text style={[s.title, { color: theme.text }]}>Comment protection</Text>
+        <ModeratorHeader title="Comment protection" />
         <Text style={{ color: theme.textMuted, marginBottom: 12 }}>
           Review hate, harassment, threats and hidden comments. Internal scores and reporter details stay in the moderator view.
         </Text>

@@ -4,6 +4,7 @@ import {SafeAreaView} from 'react-native-safe-area-context';
 import {useFocusEffect} from 'expo-router';
 import {apiRequest} from '@/lib/api';
 import {useTheme} from '@/lib/theme';
+import { ModeratorHeader } from '@/components/ModeratorHeader';
 type UserRow={id:string;username:string;email?:string|null;display_name?:string|null;location?:string|null;created_at:string;report_count:number;latest_enforcement?:string|null;enforcement_reason?:string|null;enforcement_expires_at?:string|null};
 export default function Users(){
  const t=useTheme();const [q,setQ]=useState(''),[rows,setRows]=useState<UserRow[]>([]),[loading,setLoading]=useState(false),[reason,setReason]=useState<Record<string,string>>({}),[busy,setBusy]=useState(''),[error,setError]=useState('');
@@ -19,7 +20,7 @@ export default function Users(){
  };
  const disabled=(u:UserRow)=>['suspend','ban'].includes(u.latest_enforcement||'')&&(u.latest_enforcement==='ban'||!u.enforcement_expires_at||Date.parse(u.enforcement_expires_at)>Date.now());
  return <SafeAreaView style={[s.screen,{backgroundColor:t.background}]}><ScrollView contentContainerStyle={{padding:16,paddingBottom:40}}>
-  <Text style={[s.title,{color:t.text}]}>User investigations</Text><Text style={{color:t.textMuted,marginBottom:12}}>Search accounts, review account metadata and apply audited enforcement actions. Every action requires a reason.</Text>
+  <ModeratorHeader title="User investigations" /><Text style={{color:t.textMuted,marginBottom:12}}>Search accounts, review account metadata and apply audited enforcement actions. Every action requires a reason.</Text>
   <View style={[s.search,{borderColor:t.border}]}><TextInput value={q} onChangeText={setQ} placeholder="Username, email or user ID" placeholderTextColor={t.textMuted} style={{flex:1,color:t.text}}/><Pressable onPress={search}><Text style={{color:t.accent,fontWeight:'800'}}>Search</Text></Pressable></View>
   {!!error&&<Text style={{color:t.danger,marginBottom:12}}>{error}</Text>}
   {loading?<ActivityIndicator color={t.accent}/>:rows.map(u=><View key={u.id} style={[s.card,{backgroundColor:t.surface,borderColor:t.border}]}>
