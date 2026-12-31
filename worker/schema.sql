@@ -1049,6 +1049,8 @@ CREATE TABLE IF NOT EXISTS ad_reward_sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_ad_reward_sessions_user
   ON ad_reward_sessions(user_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ad_reward_sessions_one_pending
+  ON ad_reward_sessions(user_id) WHERE status = 'pending';
 CREATE TABLE IF NOT EXISTS admin_ai_credit_budget (
   id INTEGER PRIMARY KEY CHECK(id = 1),
   ai_credits INTEGER NOT NULL DEFAULT 0,
