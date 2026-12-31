@@ -73,6 +73,8 @@ export default function AiCharactersScreen() {
   const [googleDrivePreview, setGoogleDrivePreview] = useState<GoogleDriveFile | null>(null);
   const [googleDriveChoosingCharacter, setGoogleDriveChoosingCharacter] = useState(false);
   const [googleDriveAttaching, setGoogleDriveAttaching] = useState(false);
+  const [googleDriveAttachStatusLoading, setGoogleDriveAttachStatusLoading] = useState(false);
+  const [googleDriveAttachedCharacterIds, setGoogleDriveAttachedCharacterIds] = useState<string[]>([]);
   const [googleDriveLibrary, setGoogleDriveLibrary] = useState<GoogleDriveLibraryItem[]>([]);
   const [googleDriveLibraryLoading, setGoogleDriveLibraryLoading] = useState(false);
   const [selectedDriveMediaId, setSelectedDriveMediaId] = useState('');
@@ -247,6 +249,17 @@ export default function AiCharactersScreen() {
     await Linking.openURL(result.authorizationUrl);
   }, []);
 
+  const loadGoogleDriveAttachStatus = useCallback(async (fileId: string) => {
+    setGoogleDriveAttachStatusLoading(true);
+    setGoogleDriveAttachedCharacterIds([]);
+    try {
+      const result = await aiCharacters.googleDriveAttachStatus(fileId);
+      setGoogleDriveAttachedCharacterIds(Array.isArray(result.characterIds) ? result.characterIds : []);
+    } finally {
+      setGoogleDriveAttachStatusLoading(false);
+    }
+  }, []);
+
   const attachGoogleDriveFile = useCallback(async (character: ManagedAiCharacter) => {
     if (!googleDrivePreview || googleDriveAttaching) return;
     setGoogleDriveAttaching(true);
@@ -254,6 +267,7 @@ export default function AiCharactersScreen() {
     setNotice('');
     try {
       const result = await aiCharacters.googleDriveAttach(googleDrivePreview.id, character.id);
+      setGoogleDriveAttachedCharacterIds((current) => current.includes(character.id) ? current : [...current, character.id]);
       if (actor === character.id) await loadGoogleDriveLibrary(character.id);
       setGoogleDrivePreview(null);
       setGoogleDriveChoosingCharacter(false);
@@ -2016,7 +2030,10 @@ export default function AiCharactersScreen() {
                       }} style={[styles.button, { borderColor: theme.border }]}>
                         <Text style={{ color: theme.text }}>Open video in Google Drive</Text>
                       </Pressable>
-                      <Pressable accessibilityRole="button" onPress={() => setGoogleDriveChoosingCharacter(true)}
+                      <Pressable accessibilityRole="button" onPress={() => {
+                        setGoogleDriveChoosingCharacter(true);
+                        void loadGoogleDriveAttachStatus(googleDrivePreview.id).catch((problem) => setError(message(problem)));
+                      }}
                         style={[styles.button, { borderColor: theme.ai, backgroundColor: theme.aiSurface }]}>
                         <Text style={{ color: theme.text, fontWeight: '700' }}>Attach to Character</Text>
                       </Pressable>
@@ -2024,15 +2041,21 @@ export default function AiCharactersScreen() {
                   </>
                 ) : (
                   <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 8 }}>
-                    {(managed ?? []).map((character) => (
-                      <Pressable key={character.id} accessibilityRole="button" disabled={googleDriveAttaching}
-                        onPress={() => void attachGoogleDriveFile(character)}
-                        style={[styles.row, styles.button, { justifyContent: 'flex-start', borderColor: theme.border, opacity: googleDriveAttaching ? 0.5 : 1 }]}>
-                        <Ionicons name="person-circle-outline" size={24} color={theme.ai} />
-                        <Text style={{ color: theme.text, fontWeight: '600', flex: 1 }}>{character.name}</Text>
-                        {googleDriveAttaching ? <ActivityIndicator color={theme.ai} /> : <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />}
-                      </Pressable>
-                    ))}
+                    {googleDriveAttachStatusLoading ? <ActivityIndicator accessibilityLabel="Checking which characters already have this video" color={theme.ai} /> : null}
+                    {(managed ?? []).map((character) => {
+                      const alreadyAttached = googleDriveAttachedCharacterIds.includes(character.id);
+                      return (
+                        <Pressable key={character.id} accessibilityRole="button" disabled={googleDriveAttaching || googleDriveAttachStatusLoading || alreadyAttached}
+                          onPress={() => void attachGoogleDriveFile(character)}
+                          style={[styles.row, styles.button, { justifyContent: 'flex-start', borderColor: alreadyAttached ? theme.ai : theme.border, opacity: googleDriveAttaching || (googleDriveAttachStatusLoading && !alreadyAttached) ? 0.5 : 1 }]}>
+                          <Ionicons name="person-circle-outline" size={24} color={theme.ai} />
+                          <Text style={{ color: theme.text, fontWeight: '600', flex: 1 }}>{character.name}</Text>
+                          {alreadyAttached
+                            ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}><Ionicons name="checkmark-circle" size={20} color={theme.ai} /><Text style={{ color: theme.ai, fontWeight: '700' }}>Attached</Text></View>
+                            : googleDriveAttaching ? <ActivityIndicator color={theme.ai} /> : <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />}
+                        </Pressable>
+                      );
+                    })}
                     {!(managed ?? []).length ? (
                       <Text style={{ color: theme.textMuted }}>There are no active AI characters to attach this video to.</Text>
                     ) : null}
