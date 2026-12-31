@@ -185,9 +185,38 @@ if (preview) {
   assert.equal((await readMedia(a.avatar_url)).status, 200);
   assert.equal((await readMedia(a.avatar_url)).headers.get('content-type'), 'image/png');
   const b = (await call('POST', admin, { ...profile, name: 'Fern', handle: 'fern' })).character;
+  const captionDraft = await call('POST', `${admin}/draft`, {
+    kind: 'caption', characterId: a.id, brief: 'A relaxed weekend photo carousel.',
+  });
+  assert.equal(captionDraft.status, 200);
+  assert.match(captionDraft.draft, /Nova/);
+
+  const photoWithMusic = await withPhoto(`${admin}/${b.id}/posts`, {
+    body: 'A carousel with music', audioId: 'catalogue-fixture', audioName: 'Soft Horizon', audioArtist: 'Esogram Artist',
+  }, png);
+  assert.equal(photoWithMusic.status, 201);
+  assert.deepEqual(
+    Object.values(db.prepare('SELECT audio_track_id, audio_title, audio_artist FROM posts WHERE id=?').get(photoWithMusic.id)),
+    ['catalogue-fixture', 'Soft Horizon', 'Esogram Artist'],
+  );
+  const photoMusicFeedEntry = (await feed()).posts.find((item) => item.id === photoWithMusic.id);
+  assert.equal(photoMusicFeedEntry.audio_id, 'catalogue-fixture');
+  assert.equal(photoMusicFeedEntry.audio_name, 'Soft Horizon');
+  await call('DELETE', `${postPath}/${photoWithMusic.id}`);
+
+  const c = (await call('POST', admin, { ...profile, name: 'Luna', handle: 'luna' })).character;
   assert.equal((await call('POST', admin, { ...profile, handle: 'NOVA' })).status, 409);
   const schedules = 'admin/ai-character-scheduled-posts';
   const scheduleFor = '2026-12-12T00:05:00.000Z';
+  const scheduledPhotoMusic = await withPhoto(`${admin}/${c.id}/posts`, {
+    body: 'Scheduled carousel with music', scheduledAt: scheduleFor,
+    audioId: 'scheduled-catalogue-fixture', audioName: 'Blue Hour', audioArtist: 'Night Garden',
+  }, png);
+  assert.equal(scheduledPhotoMusic.status, 201);
+  assert.deepEqual(
+    Object.values(db.prepare('SELECT audio_track_id, audio_title, audio_artist FROM ai_character_scheduled_posts WHERE id=?').get(scheduledPhotoMusic.id)),
+    ['scheduled-catalogue-fixture', 'Blue Hour', 'Night Garden'],
+  );
   const generatedImage = await call('POST', `${admin}/${a.id}/generate-and-schedule`, {
     body: 'A new caption', prompt: 'A bright editorial garden photograph', scheduledAt: scheduleFor,
   });
