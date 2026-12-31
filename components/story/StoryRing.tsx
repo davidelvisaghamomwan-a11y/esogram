@@ -12,8 +12,8 @@
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import type { ReactNode } from 'react';
 
-/** The colours of the TikTok-style story ring, ending where they start. */
-const STOPS = ['#25F4EE', '#20D5EC', '#00B2FF', '#20D5EC', '#25F4EE'];
+/** The Instagram colours of the ring, in order, ending where they start. */
+const STOPS = ['#F9CE34', '#F58529', '#EE2A7B', '#C13584', '#6228D7', '#F9CE34'];
 
 const SEGMENTS = 60;
 

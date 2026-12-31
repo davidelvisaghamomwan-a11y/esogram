@@ -87,7 +87,7 @@ export function NotificationToast() {
           </View>
         )}
         <View style={styles.textBlock}>
-          <Text style={styles.text} numberOfLines={9}>
+          <Text style={styles.text} numberOfLines={2}>
             {toast.text}
           </Text>
           <Text style={styles.hint}>Tap to open · swipe up to dismiss</Text>

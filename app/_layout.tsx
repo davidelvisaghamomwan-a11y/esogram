@@ -1,17 +1,9 @@
 import { initReelVideoCache } from '@/lib/videoCache';
-import * as FileSystem from 'expo-file-system/legacy';
-import { armResumeProbe, disarmResumeProbe, readResumeStack } from '@esogram/theme';
-import {
-  endResumeProbe,
-  getResumeProbeStats,
-  noteResumeRender,
-  summarizeNativeProbe,
-} from '@/lib/resumeProbe';
 import NetInfo from '@react-native-community/netinfo';
 import * as Linking from "expo-linking";
 import { router, Stack, usePathname, type Href } from "expo-router";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { Profiler, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Animated, AppState, Image, InteractionManager, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
@@ -617,14 +609,11 @@ function RootNavigator() {
   useEffect(() => {
     let frame: number | null = null;
     let watchdog: ReturnType<typeof setTimeout> | undefined;
-    let timerProbe: ReturnType<typeof setTimeout> | undefined;
     const clear = () => {
       if (frame !== null) cancelAnimationFrame(frame);
       frame = null;
       clearTimeout(watchdog);
-      clearTimeout(timerProbe);
       inFlightResumeRef.current = false;
-      endResumeProbe();
     };
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'inactive' || state === 'background') {
@@ -632,7 +621,6 @@ function RootNavigator() {
         if (backgroundAtRef.current === null) {
           backgroundAtRef.current = Date.now();
           markResumeBackground();
-          armResumeProbe();
         }
         cancelBackgroundSync();
         return;
@@ -643,14 +631,6 @@ function RootNavigator() {
       backgroundAtRef.current = null;
       markResumeActive();
       cancelBackgroundSync();
-      // Compare a zero-delay JS timer with the next frame. A late timer means
-      // the JS thread is busy; an early timer with a late frame means the UI
-      // thread or the OS is busy.
-      let jsDelay = -1;
-      timerProbe = setTimeout(() => {
-        timerProbe = undefined;
-        jsDelay = Date.now() - started;
-      }, 0);
       watchdog = setTimeout(() => {
         console.warn('[resume] watchdog', { resume_duration_ms: Date.now() - started });
       }, 4000);
@@ -661,34 +641,10 @@ function RootNavigator() {
           inFlightResumeRef.current = false;
           markResumeFrame();
           const resumeDuration = Date.now() - started;
-          const probe = getResumeProbeStats();
-          endResumeProbe();
-          void (async () => {
-            let uiSummary = 'ui=none';
-            let uiRaw = '';
-            try {
-              uiRaw = await FileSystem.readAsStringAsync(`${FileSystem.cacheDirectory ?? ''}resume-ui.log`);
-              uiSummary = summarizeNativeProbe(uiRaw, started - 2000);
-            } catch {
-              uiSummary = 'ui=none';
-            }
-            const hotSummary = readResumeStack().slice(0, 180);
-            disarmResumeProbe();
-            const slowTask = probe.slowest[0];
-            const taskDetail = slowTask && slowTask.ms >= 200 ? ` src=${slowTask.src.slice(0, 60)}` : '';
-            // Temporary probe for the owner account: show the resume delays
-            // in a banner so the freeze can be measured on the phone.
-            if (resumeDuration >= 800 && auth?.currentUser?.email === 'davidelvisaghamomwan@gmail.com') {
-              useNotificationStore.getState().flash(
-                `Resume js=${jsDelay} frame=${resumeDuration} task=${probe.taskMax}/${probe.taskTotal}x${probe.taskCount}${taskDetail} ${uiSummary} ${hotSummary}`
-              );
-            }
-            console.info('[resume-probe]', { jsDelay, resumeDuration, ...probe, uiSummary, hotSummary, uiTail: uiRaw.slice(-1200) });
-            InteractionManager.runAfterInteractions(() => {
-              if (AppState.currentState !== 'active') return;
-              console.info('[resume]', { resume_duration_ms: resumeDuration });
-            });
-          })();
+          InteractionManager.runAfterInteractions(() => {
+            if (AppState.currentState !== 'active') return;
+            console.info('[resume]', { resume_duration_ms: resumeDuration });
+          });
         });
       });
     });
@@ -955,9 +911,7 @@ export default function RootLayout() {
             <BottomSheetModalProvider>
               {/* A screen that throws shows a message instead of closing the app. */}
               <AppErrorBoundary>
-                <Profiler id="resume-root" onRender={noteResumeRender}>
-                  <RootNavigator />
-                </Profiler>
+                <RootNavigator />
               </AppErrorBoundary>
             </BottomSheetModalProvider>
             {/* One host for every interstitial, so no screen draws its own. */}
