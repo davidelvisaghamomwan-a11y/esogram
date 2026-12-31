@@ -189,7 +189,7 @@ if (preview) {
   const readMedia = (path) => dispatch(new Request(path));
   assert.equal((await readMedia(a.avatar_url)).status, 200);
   assert.equal((await readMedia(a.avatar_url)).headers.get('content-type'), 'image/png');
-  const driveCharacter = (await call('POST', admin, { ...profile, name: 'Drive Import', handle: 'drive-import' })).character;
+  const driveCharacter = (await call('POST', admin, { ...profile, name: 'Drive Import', handle: 'drive_import' })).character;
   db.prepare('INSERT INTO ai_character_google_drive_connections (user_id, encrypted_refresh_token, connected_at, updated_at) VALUES (?,?,?,?)')
     .run('staff-1', 'test-encrypted-token', '2026-12-12T00:00:00.000Z', '2026-12-12T00:00:00.000Z');
   const compressedDriveKey = 'ai-character/staff-1/drive-import.webp';
