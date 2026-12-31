@@ -783,7 +783,7 @@ if (preview) {
   assert.equal(scheduledDriveVideo.status, 201);
   const scheduledDriveRow = db.prepare('SELECT media_key, media_type FROM ai_character_scheduled_posts WHERE id=?').get(scheduledDriveVideo.id);
   assert.equal(scheduledDriveRow.media_type, 'video');
-  assert.match(scheduledDriveRow.media_key, /^ai-scheduled\\//);
+  assert.match(scheduledDriveRow.media_key, /^ai-scheduled\//);
   assert.ok(objects.has(scheduledDriveRow.media_key), 'scheduled post must get its own private R2 object');
   assert.ok(objects.has(driveVideoKey), 'scheduling must preserve the library source');
 
