@@ -94,7 +94,7 @@ export function platformAdConfigRoutes({ requireAdmin, json, HttpError }) {
   }
 
   return [
-    ['GET', /^\\/api\\/admin\\/ads\\/config$/, getConfig],
-    ['PATCH', /^\\/api\\/admin\\/ads\\/config$/, updateConfig],
+    ['GET', new RegExp('^/api/admin/ads/config$'), getConfig],
+    ['PATCH', new RegExp('^/api/admin/ads/config$'), updateConfig],
   ];
 }
