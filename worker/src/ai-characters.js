@@ -2839,9 +2839,33 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           }
           if (!Array.isArray(photoKeys)) photoKeys = [];
           const videoUpload = typeof input.video_key === 'string' && input.video_key.trim();
-          if (photoKeys.length && videoUpload) throw invalid('Choose photos or one video, not both.');
+          const libraryMediaId = typeof input.library_media_id === 'string' ? input.library_media_id.trim() : '';
+          if (photoKeys.length && (videoUpload || libraryMediaId)) throw invalid('Choose photos or one video, not both.');
+          if (videoUpload && libraryMediaId) throw invalid('Choose one video source.');
           if (photoKeys.length > 10) throw invalid('Choose at most 10 photos.');
-          if (videoUpload) {
+          if (libraryMediaId) {
+            const libraryMedia = await one(env, `SELECT media_key, mime_type FROM ai_character_media_library
+              WHERE id=? AND character_id=?`, libraryMediaId, params.id);
+            if (!libraryMedia || !String(libraryMedia.mime_type || '').toLowerCase().startsWith('video/')) {
+              throw new HttpError(404, 'library_video_not_found', 'This attached video is no longer available for the selected character.');
+            }
+            if (!(await objectExists(libraryMedia.media_key))) {
+              throw new HttpError(404, 'library_video_missing', 'The attached video file is missing from storage.');
+            }
+            isVideo = true;
+            if (scheduledAt) {
+              const source = await env.FILES.get(libraryMedia.media_key);
+              const sourceBody = source?.body ?? source?.bytes;
+              if (!sourceBody) throw new HttpError(404, 'library_video_missing', 'The attached video file could not be read from storage.');
+              const scheduledKey = `ai-scheduled/${params.id}/google-drive/${crypto.randomUUID()}`;
+              await env.FILES.put(scheduledKey, sourceBody, { httpMetadata: { contentType: libraryMedia.mime_type } });
+              keys.push(scheduledKey);
+              cleanupKeys.add(scheduledKey);
+            } else {
+              // Published posts can reference the existing immutable library object without uploading it again.
+              keys.push(libraryMedia.media_key);
+            }
+          } else if (videoUpload) {
             isVideo = true;
             const saved = await checkedKey(input.video_key, 'video');
             if (saved) keys.push(saved);
@@ -3468,6 +3492,13 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       }
       return json({ files: filesData.files || [], nextPageToken: filesData.nextPageToken || null });
     }],
+    ['GET', /^\/api\/admin\/ai-characters\/(?<id>[\\w-]+)\/google-drive\/library$/, asAdmin(async (_request, env, params) => {
+      const character = await one(env, 'SELECT id FROM ai_characters WHERE id=?', params.id);
+      if (!character) throw missing();
+      const items = await all(env, `SELECT id, character_id, media_key, file_name, mime_type, file_size, source, created_at
+        FROM ai_character_media_library WHERE character_id=? ORDER BY created_at DESC LIMIT 100`, params.id);
+      return json({ items });
+    })],
     ['POST', /^\/api\/admin\/ai-characters\/google-drive\/attach$/, async (request, env) => {
       const admin = await requireAdmin(request, env);
       const input = await request.json().catch(() => ({}));
