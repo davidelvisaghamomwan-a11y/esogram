@@ -860,6 +860,22 @@ same name into the Cloudflare Worker. It also requires `CLOUDFLARE_API_TOKEN` an
 `CLOUDFLARE_ACCOUNT_ID`. The health endpoint reports only whether the key exists,
 never its value.
 
+### Google Drive media attachments (AI Character Studio, admin only)
+
+Google Drive originals are streamed through the authenticated Worker to the staff device.
+The app runs the existing native Smart Media Engine before uploading the result to R2.
+A failed image/video encode stops the import; the original is never silently uploaded as a
+fallback. Google Drive originals are not modified.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/admin/ai-characters/google-drive/download?fileId=<id>` | Authenticated, staff-only streaming proxy. Returns the original Drive bytes and media dimensions/duration headers for local processing. Source files are limited to 80 MB before optimization. |
+| POST | `/api/admin/ai-characters/google-drive/attach` | Body `{ fileId, characterId, mediaKey, fileName, mimeType }`. The app must first compress and upload the media through `POST /api/uploads` with `kind=ai-character`. The Worker verifies the R2 object belongs to the signed-in staff account, checks its stored MIME type and final size (image 8 MB, MP4 video 60 MB), then creates the D1 library row. No raw Drive-to-R2 attachment path is accepted. |
+
+The D1 media-library row is created only after the optimized object exists in R2.
+The R2 object is removed if the D1 insert fails. The optimization runs on the device so
+the Cloudflare Worker does not attempt to run FFmpeg or buffer large source videos.
+
 ## Settings and two-factor authentication (built)
 
 Settings are stored against the account, so another phone sees the same choices.
