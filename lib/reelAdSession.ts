@@ -30,7 +30,8 @@ const session: ReelAdSession = {
  * When 8 reels have been counted and an ad is available, an ad anchor is
  * placed after this reel. The caller rebuilds the pager with that anchor.
  */
-export function recordDisplayedReel(reelId: string, adsAvailable: boolean): { counted: boolean; anchored: boolean } {
+export function recordDisplayedReel(reelId: string, adsAvailable: boolean, minimumReelsBetweenAds = MIN_ORGANIC_REELS_BETWEEN_ADS): { counted: boolean; anchored: boolean } {
+  const frequency = Number.isInteger(minimumReelsBetweenAds) ? Math.min(20, Math.max(2, minimumReelsBetweenAds)) : MIN_ORGANIC_REELS_BETWEEN_ADS;
   let counted = false;
   if (!session.seenReelIds.has(reelId)) {
     session.seenReelIds.add(reelId);
@@ -42,7 +43,7 @@ export function recordDisplayedReel(reelId: string, adsAvailable: boolean): { co
   let anchored = false;
   if (
     adsAvailable &&
-    session.reelsSinceAd >= MIN_ORGANIC_REELS_BETWEEN_ADS &&
+    session.reelsSinceAd >= frequency &&
     !session.anchors.has(reelId) &&
     (counted || session.lastCountedReelId === reelId)
   ) {
