@@ -200,6 +200,8 @@ export const aiCharacters = {
     ),
   googleDriveLibrary: (characterId: string) =>
     apiRequest<{ items: GoogleDriveLibraryItem[] }>(`${adminPath}/${encodeURIComponent(characterId)}/google-drive/library`),
+  googleDriveAttachStatus: (fileId: string) =>
+    apiRequest<{ characterIds: string[] }>(`${adminPath}/google-drive/attach-status?${new URLSearchParams({ fileId })}`),
   googleDriveDisconnect: () =>
     write<{ disconnected: boolean }>(`${adminPath}/google-drive/connection`, 'DELETE'),
   startInstagramImport: (profileUrl: string, ownershipConfirmed: boolean, resumeExisting = false) =>
