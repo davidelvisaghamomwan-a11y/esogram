@@ -18,9 +18,6 @@ import { create } from 'zustand';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
-import { AD_UNITS } from '@/config/ads';
-import { claimAdReward } from '@/lib/adsApi';
-import { isApiConfigured } from '@/lib/config';
 import { useGiftStore } from '@/store/giftStore';
 import { useProfileStore } from '@/store/profileStore';
 
@@ -134,25 +131,6 @@ function credit(amount: number) {
   useGiftStore.getState().creditCoins(amount);
 }
 
-/**
- * A watched ad is paid by the Worker when the API is on. Once it pays, the
- * coins are in the server wallet, so they stop counting as pending.
- */
-function claimServerAdCoins() {
-  if (!isApiConfigured) return;
-  void claimAdReward({
-    adUnitId: AD_UNITS.rewardedCoins,
-    placement: 'ai_studio',
-    rewardType: 'COINS',
-  })
-    .then((claim) => {
-      if (!claim?.granted) return;
-      useGiftStore.getState().settlePending(claim.rewardAmount);
-      return useGiftStore.getState().syncFromServer();
-    })
-    .catch(() => {});
-}
-
 /** A free Rose lands in the account's gift list, sent by Esogram. */
 function addMysteryRose() {
   const me = useProfileStore.getState().me;
@@ -225,7 +203,6 @@ export const useEarnStore = create<EarnState>((set, get) => ({
     }
     set({ lastWatchDate: day, watchedToday: watched + 1 });
     credit(AD_REWARD_COINS);
-    claimServerAdCoins();
     persist(get());
     return { granted: true, amount: AD_REWARD_COINS, watched: watched + 1 };
   },
