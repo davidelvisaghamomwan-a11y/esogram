@@ -7507,22 +7507,60 @@ async function archiveExpiredStories(env) {
 }
 
 // A story that was never archived is ephemeral: it lives until its 24h
-// expires_at, then the row and its R2 media are removed.
+// expires_at, then the row and its R2 media are removed. The loop clears the
+// whole backlog in one tick, not only the first 100 rows.
 async function pruneExpiredStories(env) {
-  const rows = await all(env, `SELECT user_id, id FROM stories
-    WHERE expires_at<=?
-      AND (COALESCE(save_to_archive, 0)!=1 OR user_id IN (SELECT id FROM ai_characters))
-    ORDER BY expires_at LIMIT 100`, now());
-  if (!rows.length) return;
-  const byUser = new Map();
-  for (const row of rows) {
-    if (!byUser.has(row.user_id)) byUser.set(row.user_id, []);
-    byUser.get(row.user_id).push(row.id);
+  for (let round = 0; round < 20; round += 1) {
+    const rows = await all(env, `SELECT user_id, id FROM stories
+      WHERE expires_at<=?
+        AND (COALESCE(save_to_archive, 0)!=1 OR user_id IN (SELECT id FROM ai_characters))
+      ORDER BY expires_at LIMIT 100`, now());
+    if (!rows.length) break;
+    const byUser = new Map();
+    for (const row of rows) {
+      if (!byUser.has(row.user_id)) byUser.set(row.user_id, []);
+      byUser.get(row.user_id).push(row.id);
+    }
+    let failed = false;
+    for (const [userId, ids] of byUser) {
+      try {
+        await deleteStoriesRigid(env, userId, ids);
+      } catch { failed = true; /* Best effort: the next tick retries. */ }
+    }
+    if (failed || rows.length < 100) break;
   }
-  for (const [userId, ids] of byUser) {
-    try {
-      await deleteStoriesRigid(env, userId, ids);
-    } catch { /* Best effort: the next tick retries. */ }
+  await pruneUnreferencedStoryMedia(env).catch(() => {});
+}
+
+// Wipe old story files from R2 when no live story, highlight or archive row
+// points at them anymore. Fresh uploads stay untouched so an upload in
+// progress is never removed.
+async function pruneUnreferencedStoryMedia(env) {
+  if (typeof env.FILES?.list !== 'function' || typeof env.FILES?.delete !== 'function') return;
+  const usedRows = await all(env, `SELECT media_key AS key FROM stories WHERE media_key IS NOT NULL
+    UNION SELECT poster_key AS key FROM stories WHERE poster_key IS NOT NULL
+    UNION SELECT cover_key AS key FROM story_highlights WHERE cover_key IS NOT NULL
+    UNION SELECT media_key AS key FROM story_archive WHERE media_key IS NOT NULL`);
+  const used = new Set(usedRows.map((row) => row.key).filter(Boolean));
+  const nowMs = Date.now();
+  let deleted = 0;
+  for (const prefix of ['ai-character/stories/', 'story/']) {
+    let cursor;
+    for (let page = 0; page < 10 && deleted < 500; page += 1) {
+      const listed = await env.FILES.list({ prefix, cursor, limit: 1000 });
+      for (const object of listed.objects ?? []) {
+        const key = String(object.key ?? '');
+        if (!key || used.has(key)) continue;
+        const uploaded = object.uploaded ? new Date(object.uploaded).getTime() : 0;
+        // Keep anything under 26h old: a live story upload or cleanup retry.
+        if (!(uploaded > 0) || nowMs - uploaded < 26 * 60 * 60 * 1000) continue;
+        await env.FILES.delete(key).catch(() => {});
+        deleted += 1;
+        if (deleted >= 500) break;
+      }
+      if (deleted >= 500 || !listed.truncated || !listed.cursor) break;
+      cursor = listed.cursor;
+    }
   }
 }
 

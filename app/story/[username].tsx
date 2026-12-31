@@ -180,7 +180,12 @@ export default function StoryViewerScreen() {
       seen: seenNow,
       isEligible: storyAllowed,
     });
-    return [...own, ...followed];
+    const fullQueue = [...own, ...followed];
+    // A story opened from one account's ring (or your own) plays only that
+    // account's slides, then closes. It never jumps to another AI character or
+    // friend when the last slide ends.
+    const openedOwner = raw && (raw === me || following.includes(raw)) ? raw : null;
+    return openedOwner ? fullQueue.filter((entry) => entry.owner === openedOwner) : fullQueue;
     // Seen changes alone must not reorder the open queue. It rebuilds next open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storiesByUser, me, following, storyAllowed, routeKey]);

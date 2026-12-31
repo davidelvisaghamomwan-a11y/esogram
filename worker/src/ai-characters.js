@@ -82,6 +82,11 @@ export const AI_CHARACTER_SCHEMA = [
     post_id TEXT NOT NULL, user_id TEXT NOT NULL, viewed_at TEXT NOT NULL,
     PRIMARY KEY (post_id, user_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS ai_character_auto_likes (
+    post_id TEXT NOT NULL, user_id TEXT NOT NULL, scheduled_at TEXT NOT NULL, created_at TEXT NOT NULL,
+    PRIMARY KEY (post_id, user_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_character_auto_likes_due ON ai_character_auto_likes(scheduled_at)`,
   `CREATE INDEX IF NOT EXISTS idx_post_views_post ON post_views(post_id, viewed_at DESC)`,
   ...AI_COMMENT_SCHEMA,
   AI_ADMIN_FOLLOW_SCHEMA,
@@ -264,17 +269,54 @@ export async function liveAiMediaKeys(env, keys) {
   return checked.filter(Boolean);
 }
 
-// Other AI characters like each new post. A failure here never undoes a post.
+// AI characters like each new post over a few hours, not all at once. Each
+// post gets a small group of likers with spaced times; the social cron moves
+// each due like into the real likes table when its time arrives.
+const AI_AUTO_LIKE_MAX_LIKERS = 6;
+const AI_AUTO_LIKE_FIRST_DELAY_MS = 10 * 60 * 1000;
+const AI_AUTO_LIKE_GAP_MIN_MS = 18 * 60 * 1000;
+const AI_AUTO_LIKE_GAP_MAX_MS = 35 * 60 * 1000;
+
+async function scheduleAutomaticLikes(env, post, timestamp, options = {}) {
+  if (!post?.id || !env?.DB) return 0;
+  const postId = String(post.id);
+  const baseMs = Number.isFinite(Date.parse(timestamp)) ? Date.parse(timestamp) : Date.now();
+  try {
+    let authorId = options.authorId ?? post.character_id ?? post.user_id ?? null;
+    if (!authorId) {
+      const row = await socialFirst(env, 'SELECT user_id FROM posts WHERE id=?', postId);
+      authorId = row?.user_id ?? null;
+    }
+    const characters = await socialAll(env, 'SELECT id FROM ai_characters WHERE active=1 ORDER BY id');
+    const likers = rotateCharacters(
+      characters.filter((character) => character.id !== authorId),
+      textSeed(postId),
+    ).slice(0, Math.max(1, Math.min(Number(options.max ?? AI_AUTO_LIKE_MAX_LIKERS), AI_AUTO_LIKE_MAX_LIKERS)));
+    if (!likers.length) return 0;
+    const windowMs = AI_AUTO_LIKE_GAP_MAX_MS - AI_AUTO_LIKE_GAP_MIN_MS + 1;
+    let at = baseMs + AI_AUTO_LIKE_FIRST_DELAY_MS + (textSeed(`${postId}|first`) % (10 * 60 * 1000));
+    let scheduled = 0;
+    for (const character of likers) {
+      const result = await socialTryRun(env, `INSERT OR IGNORE INTO ai_character_auto_likes (post_id, user_id, scheduled_at, created_at)
+        VALUES (?, ?, ?, ?)`, postId, character.id, new Date(at).toISOString(), new Date(baseMs).toISOString());
+      if (changes(result) > 0) scheduled += 1;
+      at += AI_AUTO_LIKE_GAP_MIN_MS + (textSeed(`${postId}|${character.id}`) % windowMs);
+    }
+    return scheduled;
+  } catch {
+    return 0;
+  }
+}
+
+// Other AI characters like each new post later, spread over a few hours.
+// A failure here never undoes a post.
 async function addAutomaticLikes(env, post, timestamp) {
   try {
     // Characters are normal users; make sure each liker has a user row.
     await env.DB.prepare(`INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
       SELECT id, handle, name, bio, avatar_key, 1, 'user', created_at FROM ai_characters WHERE active=1`).run();
-    await env.DB.prepare(`INSERT OR IGNORE INTO likes (post_id, user_id, created_at)
-      SELECT p.id, c.id, ? FROM ai_character_posts p
-      JOIN ai_characters c ON c.active=1 AND c.id!=p.character_id
-      WHERE p.id=?`).bind(timestamp, post.id).run();
   } catch { /* The post is already published. */ }
+  await scheduleAutomaticLikes(env, post, timestamp);
 }
 
 /** Every stored key of a character post, including thumbnails and video qualities. */
@@ -511,6 +553,29 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
 
   const addChanges = (result, key) => { summary[key] += changes(result); };
 
+  // Move scheduled AI likes into the real likes table when their time is due.
+  try {
+    const due = await socialAll(env, `SELECT l.post_id, l.user_id, l.scheduled_at
+      FROM ai_character_auto_likes l
+      JOIN ai_characters c ON c.id=l.user_id AND c.active=1
+      JOIN posts p ON p.id=l.post_id AND p.deleted_at IS NULL
+      WHERE l.scheduled_at<=?
+        AND NOT EXISTS (SELECT 1 FROM likes x WHERE x.post_id=l.post_id AND x.user_id=l.user_id)
+      ORDER BY l.scheduled_at ASC, l.post_id, l.user_id LIMIT 30`, timestamp);
+    for (const row of due) {
+      addChanges(await socialTryRun(env, 'INSERT OR IGNORE INTO likes (post_id, user_id, created_at) VALUES (?, ?, ?)',
+        row.post_id, row.user_id, row.scheduled_at), 'likes');
+    }
+    // Drop schedules for paused characters, deleted posts and old finished rows.
+    await socialTryRun(env, `DELETE FROM ai_character_auto_likes
+      WHERE user_id IN (SELECT id FROM ai_characters WHERE active=0)
+         OR NOT EXISTS (SELECT 1 FROM posts p WHERE p.id=ai_character_auto_likes.post_id AND p.deleted_at IS NULL)`);
+    const oldCutoff = new Date(Date.parse(timestamp) - 8 * 24 * 60 * 60 * 1000).toISOString();
+    if (Number.isFinite(Date.parse(oldCutoff))) {
+      await socialTryRun(env, 'DELETE FROM ai_character_auto_likes WHERE scheduled_at<?', oldCutoff);
+    }
+  } catch { /* Auto-like scheduling is best effort. */ }
+
   // Characters follow each other.
   try {
     const result = await env.DB.prepare(`INSERT OR IGNORE INTO follows (follower_id, following_id, created_at)
@@ -526,10 +591,10 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
 
   // Keep AI-to-AI engagement bounded. The previous whole-table cross join
   // re-scanned every AI post against every active character on every cron tick.
-  // New posts already receive their initial likes in addAutomaticLikes().
-  // This small recent window adds a little ongoing activity without quadratic reads.
+  // Views stay immediate; likes are scheduled for later so they do not all
+  // arrive at once.
   try {
-    const recentPosts = await socialAll(env, `SELECT p.id, p.character_id
+    const recentPosts = await socialAll(env, `SELECT p.id, p.character_id, p.created_at
       FROM ai_character_posts p
       JOIN ai_characters author ON author.id=p.character_id AND author.active=1
       ORDER BY p.created_at DESC, p.id DESC LIMIT 10`);
@@ -540,15 +605,15 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
         textSeed(post.id),
       ).slice(0, 3);
       for (const character of candidates) interactions.push([post.id, character.id, timestamp]);
+      if (Number.isFinite(Date.parse(post.created_at)) &&
+          Date.parse(timestamp) - Date.parse(post.created_at) <= 7 * 24 * 60 * 60 * 1000) {
+        await scheduleAutomaticLikes(env, post, timestamp, { max: 3 });
+      }
     }
     if (interactions.length) {
       const values = interactions.map(() => '(?,?,?)').join(',');
       const params = interactions.flat();
-      const [likesResult, viewsResult] = await env.DB.batch([
-        env.DB.prepare(`INSERT OR IGNORE INTO likes (post_id, user_id, created_at) VALUES ${values}`).bind(...params),
-        env.DB.prepare(`INSERT OR IGNORE INTO post_views (post_id, user_id, viewed_at) VALUES ${values}`).bind(...params),
-      ]);
-      addChanges(likesResult, 'likes');
+      const viewsResult = await env.DB.prepare(`INSERT OR IGNORE INTO post_views (post_id, user_id, viewed_at) VALUES ${values}`).bind(...params).run();
       addChanges(viewsResult, 'views');
     }
   } catch { /* Social activity is best effort. */ }
@@ -573,10 +638,8 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
       for (const character of picks.slice(0, Math.min(3, picks.length))) {
         addChanges(await socialTryRun(env, 'INSERT OR IGNORE INTO post_views (post_id, user_id, viewed_at) VALUES (?, ?, ?)', post.id, character.id, timestamp), 'views');
       }
-      // Like the post.
-      for (const character of picks.slice(0, Math.min(2, picks.length))) {
-        addChanges(await socialTryRun(env, 'INSERT OR IGNORE INTO likes (post_id, user_id, created_at) VALUES (?, ?, ?)', post.id, character.id, timestamp), 'likes');
-      }
+      // Like the post later: a few likes spread over hours, not all at once.
+      await scheduleAutomaticLikes(env, post, timestamp, { max: 4 });
       // Follow the author.
       for (const character of picks.slice(0, Math.min(2, picks.length))) {
         addChanges(await socialTryRun(env, `INSERT OR IGNORE INTO follows (follower_id,following_id,created_at)
@@ -1665,15 +1728,116 @@ export async function syncConnectedAiCharacters(env, timestamp = new Date().toIS
   return summary;
 }
 
+/* Picture stories pick a track from the app music catalogue. Video stories
+ * keep their own original sound and never get added catalogue music. */
+const AI_STORY_MUSIC_BASES = [
+  'https://discoveryprovider.audius.co/v1',
+  'https://api.audius.co/v1',
+];
+const AI_STORY_MUSIC_TTL_MS = 10 * 60 * 1000;
+let aiStoryMusicCache = { at: 0, tracks: [] };
+
+async function aiStoryMusicCatalog(env) {
+  const at = Date.now();
+  if (aiStoryMusicCache.tracks.length && at - aiStoryMusicCache.at < AI_STORY_MUSIC_TTL_MS) {
+    return aiStoryMusicCache.tracks;
+  }
+  const tracks = [];
+  const seen = new Set();
+  const add = (track) => {
+    if (!track?.id || !track.title || seen.has(track.id)) return;
+    seen.add(track.id);
+    tracks.push(track);
+  };
+  const attempts = [];
+  if (env.AUDIUS_API_KEY) attempts.push({ base: 'https://api.audius.co/v1', key: env.AUDIUS_API_KEY, appName: false });
+  for (const base of AI_STORY_MUSIC_BASES) attempts.push({ base, key: '', appName: true });
+  for (const attempt of attempts) {
+    if (tracks.length) break;
+    try {
+      const url = new URL(`${attempt.base}/tracks/trending`);
+      if (attempt.appName) url.searchParams.set('app_name', 'esogram');
+      url.searchParams.set('limit', '30');
+      const response = await fetch(url.toString(), {
+        headers: { Accept: 'application/json', ...(attempt.key ? { 'x-api-key': attempt.key } : {}) },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!response.ok) {
+        await response.body?.cancel?.().catch(() => {});
+        continue;
+      }
+      const payload = await response.json().catch(() => null);
+      const list = Array.isArray(payload?.data) ? payload.data : [];
+      for (const track of list) {
+        const id = String(track?.id ?? '').trim();
+        const title = String(track?.title ?? '').trim();
+        const duration = Number(track?.duration ?? 0);
+        if (!/^[A-Za-z0-9-]{1,64}$/.test(id) || !title || !(duration > 5)) continue;
+        const artwork = track?.artwork ?? {};
+        const avatar = track?.user?.profile_picture ?? {};
+        add({
+          id,
+          title,
+          artist: String(track?.user?.name ?? track?.user?.handle ?? 'Audius').trim() || 'Audius',
+          duration,
+          coverUrl: artwork['480x480'] ?? artwork['150x150'] ?? avatar['480x480'] ?? avatar['150x150'] ?? null,
+        });
+      }
+    } catch { /* Try the next catalogue source. */ }
+  }
+  if (!tracks.length) {
+    // Without Audius, use named original sounds from the AI music catalogue.
+    try {
+      const rows = await socialAll(env, `SELECT p.id, p.audio_title, p.audio_artist, p.duration_ms, u.username
+        FROM posts p JOIN users u ON u.id=p.user_id
+        WHERE p.deleted_at IS NULL AND p.media_type='video' AND COALESCE(u.is_ai,0)=1
+          AND COALESCE(p.moderation_status,'approved')='approved'
+          AND COALESCE(p.audience,'EVERYONE')='EVERYONE'
+          AND (COALESCE(p.audio_track_id,'')='' OR p.audio_track_id LIKE 'audio-original-%')
+        ORDER BY p.created_at DESC LIMIT 25`);
+      for (const row of rows) {
+        const title = String(row.audio_title ?? '').trim();
+        if (!title || /^original audio$/i.test(title)) continue;
+        add({
+          id: `audio-original-${row.id}`,
+          title,
+          artist: String(row.audio_artist ?? row.username ?? 'AI character').trim() || 'AI character',
+          duration: Math.max(8, Math.round(Number(row.duration_ms ?? 0) / 1000) || 15),
+          coverUrl: null,
+        });
+      }
+    } catch { /* No music is available. */ }
+  }
+  if (tracks.length) aiStoryMusicCache = { at, tracks };
+  return tracks;
+}
+
+function pickAiStoryMusic(tracks, seed) {
+  if (!Array.isArray(tracks) || !tracks.length) return null;
+  const track = tracks[textSeed(seed) % tracks.length];
+  if (!track?.id || !track.title) return null;
+  return {
+    id: String(track.id),
+    title: String(track.title),
+    artist: String(track.artist || 'Audio'),
+    coverUrl: track.coverUrl ?? null,
+    startAt: 0,
+    // A picture story is one 5 second slide; play at most 15 seconds.
+    duration: Math.max(1, Math.min(15, Math.floor(Number(track.duration) || 15))),
+  };
+}
+
 /**
  * Give each active character a fresh story at most once in a rolling 2-day
  * window. The story reuses the character's own reel video, or a picture when
- * the character has no video. Stories expire after 24 hours, like normal
- * stories.
+ * the character has no video. Picture stories get a track from the music
+ * catalogue; video stories keep their original sound. Stories expire after
+ * 24 hours, like normal stories.
  */
 export async function refreshAiCharacterStories(env, timestamp = new Date().toISOString()) {
   const nowMs = Date.parse(timestamp);
   const summary = { created: 0, skipped: 0, live: 0, fallback: 0 };
+  const storyMusicTracks = await aiStoryMusicCatalog(env).catch(() => []);
   const liveCharacters = new Set();
 
   // First sync live 24h Instagram stories for up to 2 due active characters.
@@ -1755,14 +1919,26 @@ export async function refreshAiCharacterStories(env, timestamp = new Date().toIS
               await discard();
               continue;
             }
-            const inserted = await socialTryRun(env, `INSERT INTO stories
-              (id, user_id, media_key, media_type, poster_key, duration, caption, created_at, expires_at, moderation_status,
-               save_to_archive, audience, source, source_story_id)
-              SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'approved', 0, 'EVERYONE', 'instagram', ?
-              WHERE EXISTS (SELECT 1 FROM users WHERE id=?)
-                AND NOT EXISTS (SELECT 1 FROM stories WHERE user_id=? AND source='instagram' AND source_story_id=?)`,
-            crypto.randomUUID(), character.id, mediaKey, isVideo ? 'VIDEO' : 'IMAGE', posterKey, isVideo ? 15 : 5,
-            createdAt, expiresAt, storyId, character.id, character.id, storyId);
+            const storyMusic = isVideo ? null : pickAiStoryMusic(storyMusicTracks, `${character.id}|${storyId}`);
+            const inserted = storyMusic
+              ? await socialTryRun(env, `INSERT INTO stories
+                (id, user_id, media_key, media_type, poster_key, duration, caption, created_at, expires_at, moderation_status,
+                 save_to_archive, audience, source, source_story_id,
+                 music_track_id, music_start_at, music_duration, music_title, music_artist, music_cover_url)
+                SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'approved', 0, 'EVERYONE', 'instagram', ?, ?, ?, ?, ?, ?, ?
+                WHERE EXISTS (SELECT 1 FROM users WHERE id=?)
+                  AND NOT EXISTS (SELECT 1 FROM stories WHERE user_id=? AND source='instagram' AND source_story_id=?)`,
+              crypto.randomUUID(), character.id, mediaKey, isVideo ? 'VIDEO' : 'IMAGE', posterKey, isVideo ? 15 : 5,
+              createdAt, expiresAt, storyId, storyMusic.id, storyMusic.startAt, storyMusic.duration,
+              storyMusic.title, storyMusic.artist, storyMusic.coverUrl, character.id, character.id, storyId)
+              : await socialTryRun(env, `INSERT INTO stories
+                (id, user_id, media_key, media_type, poster_key, duration, caption, created_at, expires_at, moderation_status,
+                 save_to_archive, audience, source, source_story_id)
+                SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'approved', 0, 'EVERYONE', 'instagram', ?
+                WHERE EXISTS (SELECT 1 FROM users WHERE id=?)
+                  AND NOT EXISTS (SELECT 1 FROM stories WHERE user_id=? AND source='instagram' AND source_story_id=?)`,
+              crypto.randomUUID(), character.id, mediaKey, isVideo ? 'VIDEO' : 'IMAGE', posterKey, isVideo ? 15 : 5,
+              createdAt, expiresAt, storyId, character.id, character.id, storyId);
             if (changes(inserted) > 0) {
               createdHere += 1;
               summary.created += 1;
@@ -1858,11 +2034,18 @@ export async function refreshAiCharacterStories(env, timestamp = new Date().toIS
           storyPosterKey = await copyStoryPostMedia(env, character.id, pick.poster_key, 'IMAGE', true);
         } catch { storyPosterKey = null; }
       }
-      // Never copy post captions onto character stories.
+      // Never copy post captions onto character stories. Picture stories get
+      // catalogue music; video stories keep their original sound.
       const expiresAt = new Date(nowMs + AI_CHARACTER_STORY_LIFETIME_MS).toISOString();
-      const result = await socialTryRun(env, `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, caption, created_at, expires_at, moderation_status, save_to_archive, audience)
-        SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'approved', 0, 'EVERYONE' WHERE EXISTS (SELECT 1 FROM users WHERE id=?)`,
-      crypto.randomUUID(), character.id, storyKey, mediaType, storyPosterKey, mediaType === 'VIDEO' ? 15 : 5, timestamp, expiresAt, character.id);
+      const storyMusic = mediaType === 'IMAGE' ? pickAiStoryMusic(storyMusicTracks, `${character.id}|${pick.id}`) : null;
+      const result = storyMusic
+        ? await socialTryRun(env, `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, caption, created_at, expires_at, moderation_status, save_to_archive, audience, music_track_id, music_start_at, music_duration, music_title, music_artist, music_cover_url)
+          SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'approved', 0, 'EVERYONE', ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id=?)`,
+        crypto.randomUUID(), character.id, storyKey, mediaType, storyPosterKey, mediaType === 'VIDEO' ? 15 : 5, timestamp, expiresAt,
+        storyMusic.id, storyMusic.startAt, storyMusic.duration, storyMusic.title, storyMusic.artist, storyMusic.coverUrl, character.id)
+        : await socialTryRun(env, `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, caption, created_at, expires_at, moderation_status, save_to_archive, audience)
+          SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'approved', 0, 'EVERYONE' WHERE EXISTS (SELECT 1 FROM users WHERE id=?)`,
+        crypto.randomUUID(), character.id, storyKey, mediaType, storyPosterKey, mediaType === 'VIDEO' ? 15 : 5, timestamp, expiresAt, character.id);
       if (changes(result) > 0) {
         await socialTryRun(env, 'UPDATE ai_characters SET story_post_id=? WHERE id=?', pick.id, character.id);
         summary.created += 1;
@@ -2653,6 +2836,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         env.DB.prepare('DELETE FROM user_blocks WHERE blocker_id=? OR blocked_id=?').bind(params.id, params.id),
         env.DB.prepare('DELETE FROM user_mutes WHERE muter_id=? OR muted_id=?').bind(params.id, params.id),
         env.DB.prepare(`DELETE FROM ai_character_replies WHERE character_id=? OR post_id IN (${ownedPosts})`).bind(params.id, params.id),
+        env.DB.prepare(`DELETE FROM ai_character_auto_likes WHERE user_id=? OR post_id IN (${ownedPosts})`).bind(params.id, params.id),
         env.DB.prepare(`DELETE FROM post_media WHERE post_id IN (${ownedPosts})`).bind(params.id),
         env.DB.prepare('DELETE FROM posts WHERE user_id=?').bind(params.id),
         env.DB.prepare('DELETE FROM ai_character_posts WHERE character_id=?').bind(params.id),
@@ -2933,6 +3117,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         } catch { /* Optional table not present in this database. */ }
       };
       await removeRows('DELETE FROM ai_character_replies WHERE post_id=?');
+      await removeRows('DELETE FROM ai_character_auto_likes WHERE post_id=?');
       await removeRows('DELETE FROM comments WHERE post_id=?');
       await removeRows('DELETE FROM likes WHERE post_id=?');
       await removeRows('DELETE FROM saves WHERE post_id=?');

@@ -1334,6 +1334,11 @@ CREATE TABLE IF NOT EXISTS post_views (
     PRIMARY KEY (post_id, user_id)
   );
 CREATE INDEX IF NOT EXISTS idx_post_views_post ON post_views(post_id, viewed_at DESC);
+CREATE TABLE IF NOT EXISTS ai_character_auto_likes (
+    post_id TEXT NOT NULL, user_id TEXT NOT NULL, scheduled_at TEXT NOT NULL, created_at TEXT NOT NULL,
+    PRIMARY KEY (post_id, user_id)
+  );
+CREATE INDEX IF NOT EXISTS idx_ai_character_auto_likes_due ON ai_character_auto_likes(scheduled_at);
 
 CREATE TABLE IF NOT EXISTS voice_messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT NOT NULL, media_key TEXT NOT NULL, duration_ms INTEGER NOT NULL DEFAULT 0, waveform_json TEXT, created_at TEXT NOT NULL, deleted_at TEXT);
 CREATE TABLE IF NOT EXISTS voice_transcription_limits (user_id TEXT PRIMARY KEY, day TEXT NOT NULL, requests INTEGER NOT NULL);
