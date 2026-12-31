@@ -17556,7 +17556,7 @@ const ROUTES = [
   ['GET', /^\/api\/ads$/, listMyAds],
   ['GET', /^\/api\/ads\/delivery$/, deliverAds],
   ['GET', /^\/api\/ads\/config$/, adConfigRoute],
-  ['GET', /^\/api\/admin\/ai-credit-budget$/, (r,e)=>getAdminAiCreditBudget(r,e,requireModerator)],
+  ['GET', /^\/api\/admin\/ai-credit-budget$/, (r,e)=>getAdminAiCreditBudget(r,e,requireAdmin)],
   ['POST', /^\/api\/ads\/impression$/, adImpressionRoute],
   ['POST', /^\/api\/ads\/click$/, adClickRoute],
   ['POST', /^\/api\/ads\/reward\/sessions$/, (r,e)=>createAdRewardSession(r,e,requireUser)],
