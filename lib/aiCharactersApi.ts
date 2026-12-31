@@ -1,8 +1,10 @@
-import { apiRequest } from '@/lib/api';
+import { apiRequest, getTwoFactorDeviceToken } from '@/lib/api';
+import { API_BASE_URL as API_BASE } from '@/lib/config';
+import { getMediaAuthHeaders } from '@/lib/media-auth';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media/optimize';
 import { rememberCharacterDirectory } from '@/lib/profileCache';
 import { Platform } from 'react-native';
-import type { PickedMedia } from '@/lib/uploads';
+import { uploadAiMedia, type PickedMedia } from '@/lib/uploads';
 
 export type AiCharacter = { id: string; handle: string; name: string; bio: string; avatar_url?: string | null };
 export type AiAdminFollowCheck = {
@@ -94,7 +96,7 @@ export type ScheduledAiFolder = {
 };
 export type InstagramImportUnavailable = { shortcode: string; kind: string; reason: string; url?: string | null };
 export type GoogleDriveFolder = { id: string; name: string; mimeType: 'application/vnd.google-apps.folder'; parents?: string[] };
-export type GoogleDriveFile = { id: string; name: string; mimeType: string; size?: string; thumbnailLink?: string; webViewLink?: string; modifiedTime?: string; parents?: string[] };
+export type GoogleDriveFile = { id: string; name: string; mimeType: string; size?: string; thumbnailLink?: string; webViewLink?: string; modifiedTime?: string; parents?: string[]; imageMediaMetadata?: { width?: number; height?: number }; videoMediaMetadata?: { width?: number; height?: number; durationMillis?: string } };
 export type GoogleDriveConnection = { connected: boolean; email: string | null; connectedAt: string | null };
 
 export type InstagramImportProfile = {
@@ -193,10 +195,75 @@ export const aiCharacters = {
     apiRequest<{ files: GoogleDriveFile[]; nextPageToken: string | null }>(
       `${adminPath}/google-drive/files?${new URLSearchParams({ ...(parentId ? { parentId } : {}) })}`
     ),
-  googleDriveAttach: (fileId: string, characterId: string) =>
-    write<{ attached: boolean; alreadyAttached: boolean; id: string; characterId?: string; fileName?: string; size?: number }>(
-      `${adminPath}/google-drive/attach`, 'POST', { fileId, characterId }, 180000
-    ),
+  googleDriveAttach: async (file: GoogleDriveFile, characterId: string) => {
+    const isVideo = file.mimeType.startsWith('video/');
+    const mimeType = file.mimeType.toLowerCase();
+    const kind = isVideo ? 'video' as const : 'image' as const;
+    const safeName = String(file.name || (isVideo ? 'video.mp4' : 'photo.jpg')).replace(/[\\\\/\\u0000-\\u001f]/g, '_').slice(0, 180);
+    const authHeaders = { ...(getMediaAuthHeaders() ?? {}) };
+    const deviceToken = getTwoFactorDeviceToken();
+    if (deviceToken) authHeaders['x-2fa-device'] = deviceToken;
+    const downloadUrl = `${API_BASE}${adminPath}/google-drive/download?fileId=${encodeURIComponent(file.id)}`;
+    let localUri = '';
+    let revokeUri = false;
+    let fileSize = Number(file.size || 0);
+    try {
+      if (Platform.OS === 'web') {
+        const response = await fetch(downloadUrl, { headers: authHeaders });
+        if (!response.ok) throw new Error('Google Drive could not download this media file.');
+        const blob = await response.blob();
+        fileSize = blob.size;
+        localUri = URL.createObjectURL(blob);
+        revokeUri = true;
+      } else {
+        const FileSystem = await import('expo-file-system/legacy');
+        if (!FileSystem.cacheDirectory) throw new Error('The device cache is unavailable.');
+        const target = `${FileSystem.cacheDirectory}esogram-drive-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const result = await FileSystem.downloadAsync(downloadUrl, target, { headers: authHeaders });
+        if (result.status < 200 || result.status >= 300) throw new Error('Google Drive could not download this media file.');
+        localUri = result.uri;
+        const info = await FileSystem.getInfoAsync(localUri);
+        if (info.exists && typeof info.size === 'number') fileSize = info.size;
+      }
+      const media: PickedMedia = {
+        uri: localUri,
+        kind,
+        fileName: safeName,
+        mimeType,
+        width: Number(file.videoMediaMetadata?.width || file.imageMediaMetadata?.width || 0),
+        height: Number(file.videoMediaMetadata?.height || file.imageMediaMetadata?.height || 0),
+        fileSize: fileSize || null,
+        durationMs: isVideo ? Number(file.videoMediaMetadata?.durationMillis || 0) || null : null,
+      };
+      if (!media.width || !media.height) throw new Error('Google Drive did not provide the media dimensions needed to optimize this file.');
+      const optimized = await optimizeMedia(media, DEFAULT_QUALITY);
+      if (optimized.report.warning || optimized.report.fallback) {
+        throw new Error(optimized.report.warning || 'This file could not be compressed. The original was not uploaded.');
+      }
+      const limit = isVideo ? 60 * 1024 * 1024 : 8 * 1024 * 1024;
+      if (optimized.media.fileSize !== null && optimized.media.fileSize > limit) {
+        throw new Error(isVideo ? 'The compressed video is still larger than 60 MB.' : 'The compressed photo is still larger than 8 MB.');
+      }
+      const uploaded = await uploadAiMedia(optimized.media, 'ai-character');
+      return write<{ attached: boolean; alreadyAttached: boolean; id: string; characterId?: string; fileName?: string; size?: number }>(
+        `${adminPath}/google-drive/attach`, 'POST', {
+          fileId: file.id,
+          characterId,
+          mediaKey: uploaded.key,
+          fileName: optimized.media.fileName,
+          mimeType: optimized.media.mimeType,
+        }, 180000
+      );
+    } finally {
+      if (localUri) {
+        if (revokeUri) URL.revokeObjectURL(localUri);
+        else {
+          const FileSystem = await import('expo-file-system/legacy').catch(() => null);
+          if (FileSystem) await FileSystem.deleteAsync(localUri, { idempotent: true }).catch(() => {});
+        }
+      }
+    }
+  },
   googleDriveDisconnect: () =>
     write<{ disconnected: boolean }>(`${adminPath}/google-drive/connection`, 'DELETE'),
   startInstagramImport: (profileUrl: string, ownershipConfirmed: boolean, resumeExisting = false) =>
