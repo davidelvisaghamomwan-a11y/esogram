@@ -3474,15 +3474,10 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       }
       return json({ files: filesData.files || [], nextPageToken: filesData.nextPageToken || null });
     }],
-    ['POST', /^\/api\/admin\/ai-characters\/google-drive\/attach$/, async (request, env) => {
+    ['GET', /^\/api\/admin\/ai-characters\/google-drive\/download$/, async (request, env) => {
       const admin = await requireAdmin(request, env);
-      const input = await request.json().catch(() => ({}));
-      const fileId = String(input.fileId || '');
-      const characterId = String(input.characterId || '');
+      const fileId = new URL(request.url).searchParams.get('fileId') || '';
       if (!/^[a-zA-Z0-9_-]{1,200}$/.test(fileId)) throw new HttpError(400, 'invalid_drive_file', 'The Google Drive file ID is invalid.');
-      if (!/^[a-zA-Z0-9_-]{1,200}$/.test(characterId)) throw new HttpError(400, 'invalid_character', 'Choose a valid AI character.');
-      const character = await one(env, 'SELECT id FROM ai_characters WHERE id=?', characterId);
-      if (!character) throw new HttpError(404, 'character_not_found', 'The selected AI character is not active or no longer exists.');
       const connection = await one(env, 'SELECT encrypted_refresh_token FROM ai_character_google_drive_connections WHERE user_id = ?', admin.id);
       if (!connection) throw new HttpError(404, 'google_drive_not_connected', 'Connect Google Drive first.');
       const secret = env.GOOGLE_DRIVE_TOKEN_ENCRYPTION_KEY;
@@ -3504,47 +3499,75 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         throw new HttpError(502, 'google_drive_token_refresh_failed', 'Google Drive authorization expired. Disconnect and connect the account again.');
       }
       const authorization = { authorization: `Bearer ${tokenData.access_token}` };
-      const metadataResponse = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size,trashed`, { headers: authorization });
+      const metadataResponse = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size,trashed,imageMediaMetadata(width,height),videoMediaMetadata(width,height,durationMillis)`, { headers: authorization });
       const metadata = await metadataResponse.json().catch(() => ({}));
       if (!metadataResponse.ok || metadata.trashed) {
-        throw new HttpError(metadataResponse.status === 404 ? 404 : 502, 'google_drive_file_unavailable', 'Google Drive could not access this video file.');
+        throw new HttpError(metadataResponse.status === 404 ? 404 : 502, 'google_drive_file_unavailable', 'Google Drive could not access this media file.');
       }
-      const allowedTypes = new Set(['video/mp4', 'video/quicktime', 'video/webm', 'video/3gpp']);
       const mimeType = String(metadata.mimeType || '').toLowerCase();
-      if (!allowedTypes.has(mimeType)) throw new HttpError(415, 'unsupported_drive_video', 'Choose an MP4, MOV, WebM or 3GPP video.');
+      const isImage = /^image\/(?:jpeg|png|webp|gif)$/.test(mimeType);
+      const isVideo = new Set(['video/mp4', 'video/quicktime', 'video/webm', 'video/3gpp']).has(mimeType);
+      if (!isImage && !isVideo) throw new HttpError(415, 'unsupported_drive_media', 'Choose a JPEG, PNG, WebP, GIF or supported video.');
       const declaredSize = Number(metadata.size || 0);
       if (!Number.isFinite(declaredSize) || declaredSize < 1 || declaredSize > 80 * 1024 * 1024) {
-        throw new HttpError(413, 'invalid_video_size', 'Videos must be between 1 byte and 80 MB.');
+        throw new HttpError(413, 'invalid_drive_media_size', 'Google Drive media must be 80 MB or smaller before compression.');
       }
-      const existing = await one(env, 'SELECT id FROM ai_character_media_library WHERE character_id=? AND source=? AND source_file_id=?',
-        characterId, 'google_drive', fileId);
-      if (existing) return json({ attached: true, alreadyAttached: true, id: existing.id });
       const mediaResponse = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, { headers: authorization });
       if (!mediaResponse.ok) {
         await mediaResponse.body?.cancel?.();
-        throw new HttpError(502, 'google_drive_download_failed', 'Google Drive could not download this video.');
+        throw new HttpError(502, 'google_drive_download_failed', 'Google Drive could not download this media file.');
       }
-      const bytes = new Uint8Array(await mediaResponse.arrayBuffer());
-      if (!bytes.length || bytes.byteLength > 80 * 1024 * 1024 || (declaredSize && bytes.byteLength !== declaredSize)) {
-        throw new HttpError(413, 'invalid_video_download', 'The downloaded video is empty, incomplete or larger than 80 MB.');
-      }
-      if (mimeType === 'video/mp4' && (bytes.byteLength < 12 || String.fromCharCode(...bytes.slice(4, 8)) !== 'ftyp')) {
-        throw new HttpError(415, 'invalid_video_file', 'The downloaded file is not a valid MP4 video.');
-      }
-      const safeName = String(metadata.name || 'video').replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 180) || 'video';
-      const key = `ai-character/library/${characterId}/google-drive/${crypto.randomUUID()}`;
-      await env.FILES.put(key, bytes, { httpMetadata: { contentType: mimeType } });
+      const headers = new Headers({
+        'content-type': mimeType,
+        'cache-control': 'no-store',
+        'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(String(metadata.name || 'drive-media').replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 180))}`,
+        'x-esogram-media-width': String(Number(metadata.videoMediaMetadata?.width || metadata.imageMediaMetadata?.width || 0)),
+        'x-esogram-media-height': String(Number(metadata.videoMediaMetadata?.height || metadata.imageMediaMetadata?.height || 0)),
+        'x-esogram-media-duration-ms': String(Number(metadata.videoMediaMetadata?.durationMillis || 0)),
+        'x-esogram-original-size': String(declaredSize),
+      });
+      if (mediaResponse.headers.get('content-length')) headers.set('content-length', mediaResponse.headers.get('content-length'));
+      return new Response(mediaResponse.body, { status: 200, headers });
+    }],
+    ['POST', /^\/api\/admin\/ai-characters\/google-drive\/attach$/, async (request, env) => {
+      const admin = await requireAdmin(request, env);
+      const input = await request.json().catch(() => ({}));
+      const fileId = String(input.fileId || '');
+      const characterId = String(input.characterId || '');
+      const mediaKey = String(input.mediaKey || '');
+      const fileName = String(input.fileName || 'drive-media').replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 180) || 'drive-media';
+      const mimeType = String(input.mimeType || '').toLowerCase();
+      if (!/^[a-zA-Z0-9_-]{1,200}$/.test(fileId)) throw new HttpError(400, 'invalid_drive_file', 'The Google Drive file ID is invalid.');
+      if (!/^[a-zA-Z0-9_-]{1,200}$/.test(characterId)) throw new HttpError(400, 'invalid_character', 'Choose a valid AI character.');
+      if (!mediaKey.startsWith(`ai-character/${characterId}/`)) throw new HttpError(400, 'invalid_processed_media', 'Upload the compressed media to the selected character first.');
+      const character = await one(env, 'SELECT id FROM ai_characters WHERE id=?', characterId);
+      if (!character) throw new HttpError(404, 'character_not_found', 'The selected AI character is not active or no longer exists.');
+      const connection = await one(env, 'SELECT user_id FROM ai_character_google_drive_connections WHERE user_id = ?', admin.id);
+      if (!connection) throw new HttpError(404, 'google_drive_not_connected', 'Connect Google Drive first.');
+      const isImage = /^image\/(?:jpeg|webp|png|gif)$/.test(mimeType);
+      const isVideo = mimeType === 'video/mp4';
+      if (!isImage && !isVideo) throw new HttpError(415, 'unsupported_processed_media', 'The processed file must be a supported image or MP4 video.');
+      const existing = await one(env, 'SELECT id FROM ai_character_media_library WHERE character_id=? AND source=? AND source_file_id=?',
+        characterId, 'google_drive', fileId);
+      if (existing) return json({ attached: true, alreadyAttached: true, id: existing.id });
+      const object = await env.FILES.head(mediaKey);
+      if (!object) throw new HttpError(400, 'processed_media_missing', 'The compressed media was not found in storage.');
+      const size = Number(object.size || 0);
+      const maxBytes = isVideo ? 60 * 1024 * 1024 : 8 * 1024 * 1024;
+      if (size < 1 || size > maxBytes) throw new HttpError(413, 'processed_media_size_invalid', 'The compressed media is outside Esogram’s upload size limit.');
+      const storedMime = String(object.httpMetadata?.contentType || mimeType).split(';')[0].trim().toLowerCase();
+      if (storedMime !== mimeType) throw new HttpError(415, 'processed_media_type_mismatch', 'The stored media type does not match the compressed file.');
       const id = crypto.randomUUID();
       try {
         await run(env, `INSERT INTO ai_character_media_library
           (id, character_id, media_key, file_name, mime_type, file_size, source, source_file_id, created_at)
           VALUES (?,?,?,?,?,?,?,?,?)`,
-        id, characterId, key, safeName, mimeType, bytes.byteLength, 'google_drive', fileId, now());
+        id, characterId, mediaKey, fileName, mimeType, size, 'google_drive', fileId, now());
       } catch (error) {
-        await env.FILES.delete(key).catch(() => {});
+        await env.FILES.delete(mediaKey).catch(() => {});
         throw error;
       }
-      return json({ attached: true, alreadyAttached: false, id, characterId, fileName: safeName, size: bytes.byteLength });
+      return json({ attached: true, alreadyAttached: false, id, characterId, fileName, size });
     }],
     ['DELETE', /^\/api\/admin\/ai-characters\/google-drive\/connection$/, async (request, env) => {
       const admin = await requireAdmin(request, env);
