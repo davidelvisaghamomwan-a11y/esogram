@@ -159,6 +159,18 @@ export default function ModeratorHome() {
             )}
             {data?.is_admin && (
               <Pressable
+                onPress={() => router.push('/moderator/ad-settings' as never)}
+                style={[s.link, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+                <Text style={s.icon}>⚙</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={[s.linkTitle, { color: theme.text }]}>Ad placement controls</Text>
+                  <Text style={[s.linkSub, { color: theme.textMuted }]}>Global Home Feed, Reels and rewarded-ad settings</Text>
+                </View>
+                <Text style={{ color: theme.textMuted, fontSize: 22 }}>›</Text>
+              </Pressable>
+            )}
+            {data?.is_admin && (
+              <Pressable
                 onPress={() => router.push('/moderator/team' as never)}
                 style={[s.link, { backgroundColor: theme.surface, borderColor: theme.border }]}>
                 <Text style={s.icon}>✚</Text>
