@@ -1,9 +1,14 @@
 import { initReelVideoCache } from '@/lib/videoCache';
+import {
+  endResumeProbe,
+  getResumeProbeStats,
+  noteResumeRender,
+} from '@/lib/resumeProbe';
 import NetInfo from '@react-native-community/netinfo';
 import * as Linking from "expo-linking";
 import { router, Stack, usePathname, type Href } from "expo-router";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { useEffect, useRef, useState } from "react";
+import { Profiler, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Animated, AppState, Image, InteractionManager, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
@@ -616,6 +621,7 @@ function RootNavigator() {
       clearTimeout(watchdog);
       clearTimeout(timerProbe);
       inFlightResumeRef.current = false;
+      endResumeProbe();
     };
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'inactive' || state === 'background') {
@@ -651,11 +657,16 @@ function RootNavigator() {
           inFlightResumeRef.current = false;
           markResumeFrame();
           const resumeDuration = Date.now() - started;
-          // Temporary probe for the owner account: show the resume frame delay
+          const probe = getResumeProbeStats();
+          endResumeProbe();
+          // Temporary probe for the owner account: show the resume delays
           // in a banner so the freeze can be measured on the phone.
           if (resumeDuration >= 800 && auth?.currentUser?.email === 'davidelvisaghamomwan@gmail.com') {
-            useNotificationStore.getState().flash(`Resume js=${jsDelay}ms frame=${resumeDuration}ms`);
+            useNotificationStore.getState().flash(
+              `Resume js=${jsDelay} frame=${resumeDuration} render=${probe.renderMax} listen=${probe.listenMax}`
+            );
           }
+          console.info('[resume-probe]', { jsDelay, resumeDuration, ...probe });
           InteractionManager.runAfterInteractions(() => {
             if (AppState.currentState !== 'active') return;
             console.info('[resume]', { resume_duration_ms: resumeDuration });
@@ -926,7 +937,9 @@ export default function RootLayout() {
             <BottomSheetModalProvider>
               {/* A screen that throws shows a message instead of closing the app. */}
               <AppErrorBoundary>
-                <RootNavigator />
+                <Profiler id="resume-root" onRender={noteResumeRender}>
+                  <RootNavigator />
+                </Profiler>
               </AppErrorBoundary>
             </BottomSheetModalProvider>
             {/* One host for every interstitial, so no screen draws its own. */}
