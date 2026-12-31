@@ -1058,7 +1058,18 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [videoOverlays, setVideoOverlays] = useState<VideoOverlay[]>(draft?.videoOverlays ?? []);
   const [selectedVideoOverlay, setSelectedVideoOverlay] = useState<string | null>(null);
   const videoOverlayPicking = useRef(false);
-  const clips = useMemo(() => storySelected ? originalClips.map(storyClip) : originalClips, [originalClips, storySelected]);
+  const clips = useMemo(() => {
+    const baseClips = storySelected ? originalClips.map(storyClip) : originalClips;
+    if (storySelected) {
+      const maxDuration = (clip: typeof baseClips[number]) => storyDuration(clip.type, clip.sourceDuration);
+      return baseClips.map((clip) => ({
+        ...clip,
+        start: Math.max(0, clip.start),
+        end: Math.min(maxDuration(clip), Math.max(clip.start + MIN_CLIP_SECONDS, clip.end)),
+      }));
+    }
+    return baseClips;
+  }, [originalClips, storySelected]);
   const createType = useEditorStore((state) => state.createType);
   const currentClip = useEditorStore((state) => state.currentClip);
   const originalTrimStart = useEditorStore((state) => state.trimStart);

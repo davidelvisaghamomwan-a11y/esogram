@@ -169,6 +169,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const [splitting, setSplitting] = useState(false);
   const [voiceClipId, setVoiceClipId] = useState<string | null>(null);
   const [speedClipId, setSpeedClipId] = useState<string | null>(null);
+  const [musicSelected, setMusicSelected] = useState(false);
   const [curveCustomOpen, setCurveCustomOpen] = useState(false);
   const curveSessionRef = useRef(curveSession);
   curveSessionRef.current = curveSession;
@@ -184,6 +185,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   };
   const splitPending = useRef(false);
   const [trimDragging, setTrimDragging] = useState(false);
+  const [trimHandle, setTrimHandle] = useState<'left' | 'right' | null>(null);
   const [scrollX, setScrollX] = useState(0);
   const [frames, setFrames] = useState<Record<string, string[]>>({});
   const [trackWidth, setTrackWidth] = useState(Math.max(1, width - 52));
@@ -246,6 +248,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderGrant: () => {
+      setTrimHandle('left');
       const current = trimRef.current;
       trimOrigin.current = { start: current.start, end: current.end };
       isTrimmingRef.current = true;
@@ -253,18 +256,30 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
       onTrimInteractionRef.current(true);
     },
     onPanResponderMove: (_event, gesture) => {
+      setTrimHandle('left');
       const current = trimRef.current;
       const deltaSource = (gesture.dx / Math.max(1, current.pps)) * current.speed;
       const nextStart = Math.min(Math.max(trimOrigin.current.start + deltaSource, 0), trimOrigin.current.end - MIN_CLIP_SECONDS);
       onTrimRef.current(nextStart, trimOrigin.current.end);
     },
-    onPanResponderRelease: () => { isTrimmingRef.current = false; setTrimDragging(false); onTrimInteractionRef.current(false); },
-    onPanResponderTerminate: () => { isTrimmingRef.current = false; setTrimDragging(false); onTrimInteractionRef.current(false); },
+    onPanResponderRelease: () => {
+      setTrimHandle(null);
+      isTrimmingRef.current = false;
+      setTrimDragging(false);
+      onTrimInteractionRef.current(false);
+    },
+    onPanResponderTerminate: () => {
+      setTrimHandle(null);
+      isTrimmingRef.current = false;
+      setTrimDragging(false);
+      onTrimInteractionRef.current(false);
+    },
   }), []);
   const rightTrimPan = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderGrant: () => {
+      setTrimHandle('right');
       const current = trimRef.current;
       trimOrigin.current = { start: current.start, end: current.end };
       isTrimmingRef.current = true;
@@ -272,13 +287,24 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
       onTrimInteractionRef.current(true);
     },
     onPanResponderMove: (_event, gesture) => {
+      setTrimHandle('right');
       const current = trimRef.current;
       const deltaSource = (gesture.dx / Math.max(1, current.pps)) * current.speed;
       const nextEnd = Math.max(Math.min(trimOrigin.current.end + deltaSource, current.sourceDuration), trimOrigin.current.start + MIN_CLIP_SECONDS);
       onTrimRef.current(trimOrigin.current.start, nextEnd);
     },
-    onPanResponderRelease: () => { isTrimmingRef.current = false; setTrimDragging(false); onTrimInteractionRef.current(false); },
-    onPanResponderTerminate: () => { isTrimmingRef.current = false; setTrimDragging(false); onTrimInteractionRef.current(false); },
+    onPanResponderRelease: () => {
+      setTrimHandle(null);
+      isTrimmingRef.current = false;
+      setTrimDragging(false);
+      onTrimInteractionRef.current(false);
+    },
+    onPanResponderTerminate: () => {
+      setTrimHandle(null);
+      isTrimmingRef.current = false;
+      setTrimDragging(false);
+      onTrimInteractionRef.current(false);
+    },
   }), []);
   const clipKey = clips.map((clip) => `${clip.id}|${clip.uri}|${clip.start}|${clip.end}`).join('\n');
 
@@ -536,6 +562,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                 style={[styles.audio, { width: Math.max(80, Math.min(total, music?.duration ?? total) * pixelsPerSecond) }]}>
                 <Ionicons name="musical-note" size={16} color="#101326" />
                 <Text numberOfLines={1} style={styles.audioText}>{music?.title ?? names[1]}</Text>
+                {musicSelected && <View style={styles.selectedMusicBorder} />}
               </Pressable>
               {voiceoverDuration > 0 && voiceoverStart < total ? <View style={[styles.extraAudio, {
                 marginLeft: voiceoverStart * pixelsPerSecond, width: Math.max(1, Math.min(total - voiceoverStart, voiceoverDuration) * pixelsPerSecond),
@@ -626,14 +653,21 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
         { id: 'voice', icon: 'stats-chart-outline', name: editNames[3] },
         { id: 'motion', icon: 'walk-outline', name: editNames[4] },
       ] as const).map((item) => {
-        const disabled = splitting || (item.id === 'delete' ? clips.length <= 1 : item.id === 'motion' ? activeClip?.type !== 'video' || !onOpenMotionBlur : (item.id === 'speed' || item.id === 'voice') ? activeClip?.type !== 'video' : item.id !== 'split');
+        const disabled = splitting || (item.id === 'delete' ? clips.length <= 1 && !musicSelected : item.id === 'motion' ? activeClip?.type !== 'video' || !onOpenMotionBlur : (item.id === 'speed' || item.id === 'voice') ? activeClip?.type !== 'video' : item.id !== 'split');
         return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={item.name} accessibilityState={{ disabled }} disabled={disabled}
           onPress={() => {
             if (splitPending.current) return;
             if (item.id === 'delete') {
-              if (activeClip && onDelete(activeClip.id)) setEditNotice('');
-              return;
-            }
+              if (activeClip) {
+                if (clips.length <= 1 && !musicSelected) {
+                  // Single clip delete: exit editor instead of removing (preserves discardClip guard)
+                  setEditNotice('');
+                  onBack();
+                  return;
+                }
+                if (onDelete(activeClip.id)) setEditNotice('');
+                return;
+              }
             if (item.id === 'voice') {
               if (activeClip?.type !== 'video') return;
               onOpenVoiceEffects();
@@ -728,6 +762,7 @@ const styles = StyleSheet.create({
   playhead: { position: 'absolute', top: 20, bottom: 16, width: 2, backgroundColor: '#FFFFFF', borderRadius: 1 },
   trimHandle: { position: 'absolute', width: TRIM_HANDLE_W, height: 58, borderRadius: 9, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', zIndex: 6, elevation: 6, borderWidth: 1, borderColor: 'rgba(0,0,0,0.28)' },
   trimGrip: { width: 4, height: 26, borderRadius: 2, backgroundColor: chrome.primary },
+  trimGhost: { position: 'absolute', top: 29, bottom: 29, backgroundColor: 'rgba(0,0,0,0.15)', zIndex: 5, pointerEvents: 'none' },
   trimDuration: { position: 'absolute', top: 32, alignSelf: 'center', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: 'rgba(18,18,18,0.85)', zIndex: 7, elevation: 7 },
   trimDurationText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] },
   dock: { flexGrow: 0, maxHeight: 80 },
