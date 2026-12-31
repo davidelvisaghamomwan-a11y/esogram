@@ -74,6 +74,7 @@ export default function AiCharactersScreen() {
   const [googleDrivePreview, setGoogleDrivePreview] = useState<GoogleDriveFile | null>(null);
   const [googleDriveChoosingCharacter, setGoogleDriveChoosingCharacter] = useState(false);
   const [googleDriveAttaching, setGoogleDriveAttaching] = useState(false);
+  const [googleDriveAttachingCharacterId, setGoogleDriveAttachingCharacterId] = useState('');
   const [googleDriveAttached, setGoogleDriveAttached] = useState<{ characterId: string; characterName: string; mediaKey: string; mimeType: string; fileName: string } | null>(null);
   const [googleDriveCaption, setGoogleDriveCaption] = useState('');
   const [googleDriveScheduleEnabled, setGoogleDriveScheduleEnabled] = useState(false);
@@ -240,6 +241,7 @@ export default function AiCharactersScreen() {
   const attachGoogleDriveFile = useCallback(async (character: ManagedAiCharacter) => {
     if (!googleDrivePreview || googleDriveAttaching) return;
     setGoogleDriveAttaching(true);
+    setGoogleDriveAttachingCharacterId(character.id);
     setError('');
     setNotice('');
     try {
@@ -258,6 +260,7 @@ export default function AiCharactersScreen() {
       setError(message(problem));
     } finally {
       setGoogleDriveAttaching(false);
+      setGoogleDriveAttachingCharacterId('');
     }
   }, [googleDrivePreview, googleDriveAttaching]);
 
@@ -1510,7 +1513,7 @@ export default function AiCharactersScreen() {
                           ))}
                           {googleDriveFiles.map((file) => {
                             const isVideo = file.mimeType.startsWith('video/');
-                            const isMedia = isVideo || file.mimeType.startsWith('image/');
+                            const isMedia = isVideo || ['image/jpeg', 'image/png', 'image/webp'].includes(file.mimeType.toLowerCase());
                             return (
                               <Pressable key={file.id} accessibilityRole={isMedia ? 'button' : undefined} disabled={!isMedia}
                                 accessibilityLabel={isMedia ? `Preview ${file.name}` : file.name}
@@ -2001,10 +2004,10 @@ export default function AiCharactersScreen() {
                         style={[styles.row, styles.button, { justifyContent: 'flex-start', borderColor: theme.border, opacity: googleDriveAttaching ? 0.5 : 1 }]}>
                         <Ionicons name="person-circle-outline" size={24} color={theme.ai} />
                         <Text style={{ color: theme.text, fontWeight: '600', flex: 1 }}>{character.name}</Text>
-                        {googleDriveAttaching ? <ActivityIndicator color={theme.ai} /> : <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />}
+                        {googleDriveAttaching && googleDriveAttachingCharacterId === character.id ? <ActivityIndicator color={theme.ai} /> : <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />}
                       </Pressable>
                     ))}
-                    {googleDriveAttaching ? <Text accessibilityLiveRegion="polite" style={{ color: theme.textMuted }}>Downloading from Google Drive and saving to Esogram storage. Keep this screen open.</Text> : null}
+                    {googleDriveAttaching ? <Text accessibilityLiveRegion="polite" style={{ color: theme.textMuted }}>Downloading {googleDrivePreview.name} from Google Drive and saving it to Esogram for {managed?.find((item) => item.id === googleDriveAttachingCharacterId)?.name || 'the selected character'}. Keep this screen open.</Text> : null}
                     {!(managed ?? []).length ? (
                       <Text style={{ color: theme.textMuted }}>There are no active AI characters to attach this media to.</Text>
                     ) : null}
