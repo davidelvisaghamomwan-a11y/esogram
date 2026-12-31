@@ -6,11 +6,12 @@
  *
  * It covers the rules, not the encoders: an encoder needs a phone. The plan
  * decides the size, the format and the bitrate; these tests prove those
- * numbers and prove that Original Quality never re-encodes.
+ * numbers and that large videos are compressed toward the 10 MB target.
  */
 import assert from 'node:assert/strict';
 import {
   DATA_SAVER,
+  TARGET_VIDEO_BYTES,
   ORIGINAL,
   QUALITY_PRESETS,
   RECOMMENDED,
@@ -19,6 +20,7 @@ import {
   planVideo,
   sizeReport,
   videoBitrate,
+  videoBitrateForSize,
   type MediaInfo,
 } from '../lib/media/plan.ts';
 
@@ -137,6 +139,16 @@ equal(vertical.maxDimension, 1920, 'a portrait video keeps its long side');
 const originalVideo = planVideo(video(), 'original');
 equal(originalVideo.action, 'keep', 'Original Quality never re-encodes a video');
 equal(originalVideo.bitrate, null, 'no bitrate is set for an original upload');
+
+const raw47 = planVideo(video({ mimeType: 'video/mp4', width: 720, height: 1280, bytes: 47 * 1024 * 1024, durationMs: 20_000 }), 'recommended');
+equal(raw47.action, 'reencode', 'a raw 47 MB MP4 is compressed before upload');
+ok((raw47.bitrate ?? Infinity) <= (videoBitrateForSize(20_000) ?? 0), 'a 20 second clip aims for the 10 MB target');
+const raw47Long = planVideo(video({ mimeType: 'video/mp4', width: 720, height: 1280, bytes: 47 * 1024 * 1024, durationMs: 103_000 }), 'recommended');
+equal(raw47Long.action, 'reencode', 'a long raw clip is compressed too');
+ok((raw47Long.bitrate ?? 0) >= 800_000, 'a long clip keeps a watchable bitrate above the target may allow');
+equal(TARGET_VIDEO_BYTES, 10 * 1024 * 1024, 'the compression target is 10 MB');
+ok((videoBitrateForSize(60_000) ?? 0) * 60 / 8 < TARGET_VIDEO_BYTES, 'a one minute clip fits the target');
+ok((videoBitrateForSize(15_000) ?? 0) > (videoBitrateForSize(60_000) ?? 0), 'a shorter clip may use a higher bitrate');
 
 const saverVideo = planVideo(video({ width: 3840, height: 2160, bytes: 100 * 1024 * 1024 }), 'data_saver');
 equal(saverVideo.maxDimension, 1440, 'Data Saver caps a video at 1440');

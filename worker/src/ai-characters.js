@@ -1,4 +1,6 @@
 import { brightDataInstagramPage } from './brightdata-instagram.js';
+import { MAX_IMPORT_VIDEO_BYTES } from './mediaLimits.js';
+import { transcodeInstagramVideoToMp4 } from './instagramVideoTranscode.js';
 import { AI_ADMIN_FOLLOW_SCHEMA, adminFollowStatements, aiAdminFollowStatus, getAiFollowAdmin, repairAiAdminFollows } from './ai-admin-follow.js';
 import { AI_COMMENT_SCHEMA, runGroundedAiComments } from './ai-comments.js';
 import { boundGeneratedCaption, captionIssue } from '../../lib/textLimits.js';
@@ -1198,7 +1200,7 @@ function imageTypeFromBytes(bytes) {
   return null;
 }
 async function downloadMedia(urls, kind, deadline) {
-  const max = kind === 'video' ? 80 * 1024 * 1024 : 8 * 1024 * 1024;
+  const max = kind === 'video' ? MAX_IMPORT_VIDEO_BYTES : 8 * 1024 * 1024;
   for (const url of urls.filter((value) => typeof value === 'string' && /^https?:\/\//.test(value))) {
     if (deadline?.aborted) break;
     try {
@@ -1248,63 +1250,6 @@ async function downloadMedia(urls, kind, deadline) {
     } catch { /* Try the next URL for this media item. */ }
   }
   return null;
-}
-async function transcodeInstagramVideoToMp4(env, sourceUrl, deadline) {
-  const token = String(env.STREAM_API_TOKEN ?? '').trim();
-  const accountId = String(env.CLOUDFLARE_ACCOUNT_ID ?? '').trim();
-  if (!token || !accountId) return null;
-  const base = `https://api.cloudflare.com/client/v4/accounts/${accountId}/stream`;
-  const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
-  const request = async (path, method = 'GET', body) => {
-    const response = await fetch(`${base}${path}`, {
-      method, headers, ...(body ? { body: JSON.stringify(body) } : {}),
-      signal: instagramTimeout(12000, deadline),
-    });
-    const payload = await response.json().catch(() => null);
-    if (!response.ok || payload?.success === false) {
-      const detail = payload?.errors?.map((item) => item.message).filter(Boolean).join('; ');
-      throw new Error(`Cloudflare Stream request failed (${response.status})${detail ? `: ${detail}` : ''}`);
-    }
-    return payload?.result ?? {};
-  };
-  let uid = null;
-  try {
-    const created = await request('/copy', 'POST', {
-      url: sourceUrl,
-      meta: { name: 'Esogram Instagram import' },
-      requireSignedURLs: false,
-    });
-    uid = String(created.uid ?? '');
-    if (!/^[a-f0-9]{32}$/i.test(uid)) throw new Error('Cloudflare Stream did not return a valid video ID.');
-    let video = created;
-    for (let attempt = 0; attempt < 18 && !video.readyToStream; attempt += 1) {
-      if (deadline?.aborted) throw new Error('Instagram import deadline reached during video encoding.');
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      video = await request(`/${uid}`);
-      if (video.status?.state === 'error') throw new Error('Cloudflare Stream could not encode the imported video.');
-    }
-    if (!video.readyToStream) throw new Error('Cloudflare Stream video encoding is still processing.');
-    let download = await request(`/${uid}/downloads/default`, 'POST', {});
-    for (let attempt = 0; attempt < 18 && download.default?.status !== 'ready'; attempt += 1) {
-      if (deadline?.aborted) throw new Error('Instagram import deadline reached while preparing the MP4.');
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      download = await request(`/${uid}/downloads`);
-      if (download.default?.status === 'error') throw new Error('Cloudflare Stream MP4 generation failed.');
-    }
-    const mp4Url = download.default?.url;
-    if (download.default?.status !== 'ready' || !mp4Url) throw new Error('Cloudflare Stream MP4 is not ready yet.');
-    const mp4Response = await fetch(mp4Url, { redirect: 'follow', signal: instagramTimeout(20000, deadline) });
-    if (!mp4Response.ok) throw new Error(`Cloudflare Stream MP4 download failed (${mp4Response.status}).`);
-    const bytes = new Uint8Array(await mp4Response.arrayBuffer());
-    if (!bytes.length || bytes.length > 80 * 1024 * 1024) throw new Error('Encoded MP4 is empty or exceeds the import size limit.');
-    const type = (mp4Response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-    if (type && type !== 'video/mp4' && type !== 'application/octet-stream') throw new Error('Cloudflare Stream returned an unexpected video format.');
-    return { bytes, type: 'video/mp4', streamUid: uid };
-  } finally {
-    if (uid) {
-      await fetch(`${base}/${uid}`, { method: 'DELETE', headers, signal: instagramTimeout(5000, deadline) }).catch(() => {});
-    }
-  }
 }
 /** True when the bytes start with a JPEG, PNG or WebP header. */
 export function isImageBytes(bytes) {
@@ -1754,8 +1699,15 @@ export async function refreshAiCharacterStories(env, timestamp = new Date().toIS
             let poster = null;
             if (isVideo) {
               if (!videoUrl) continue;
-              media = await downloadMedia([videoUrl], 'video', instagramTimeout(45000));
-              if (!media || !(media.bytes?.byteLength >= 1024)) continue;
+              // Compress with Cloudflare Stream first, like Instagram does.
+              // The raw file is only a fallback when Stream is not available.
+              try {
+                media = await transcodeInstagramVideoToMp4(env, videoUrl, instagramTimeout(45000));
+              } catch {
+                media = null;
+              }
+              if (!media) media = await downloadMedia([videoUrl], 'video', instagramTimeout(45000));
+              if (!media || !(media.bytes?.byteLength >= 1024) || media.bytes.byteLength > MAX_IMPORT_VIDEO_BYTES) continue;
               poster = await downloadMedia([story?.posterUrl, story?.poster_url, story?.thumbnailUrl, story?.thumbnail_url,
                 story?.imageUrl, story?.image_url].filter(Boolean), 'image', instagramTimeout(20000));
               if (poster && !(poster.bytes?.byteLength >= 512)) poster = null;
@@ -2023,7 +1975,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     if (videos.some((file) => typeof file.arrayBuffer !== 'function')) throw invalid('Choose a video file.');
     if (files.length && videos.length) throw invalid('Choose photos or one video, not both.');
     if (files.reduce((total, file) => total + file.size, 0) > 32 * 1024 * 1024) throw new HttpError(413, 'photos_too_large', 'Photos must total no more than 32 MB.');
-    if (videos.some((file) => file.size > 80 * 1024 * 1024)) throw new HttpError(413, 'video_too_large', 'Videos must be 80 MB or less.');
+    if (videos.some((file) => file.size > MAX_IMPORT_VIDEO_BYTES)) throw new HttpError(413, 'video_too_large', 'Videos must be 80 MB or less.');
     return { body: Object.fromEntries([...form.entries()].filter(([, value]) => typeof value === 'string')), files, videos };
   };
   const savePhoto = async (env, file, namespace = 'ai-character') => {
@@ -2048,7 +2000,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     if (!file) return null;
     const allowed = ['video/mp4', 'video/quicktime', 'video/webm', 'video/3gpp'];
     if (!allowed.includes(file.type)) throw new HttpError(415, 'unsupported_type', 'Choose an MP4, MOV or WebM video.');
-    if (!file.size || file.size > 80 * 1024 * 1024) throw new HttpError(413, 'invalid_video_size', 'Videos must be between 1 byte and 80 MB.');
+    if (!file.size || file.size > MAX_IMPORT_VIDEO_BYTES) throw new HttpError(413, 'invalid_video_size', 'Videos must be between 1 byte and 80 MB.');
     const bytes = new Uint8Array(await file.arrayBuffer());
     const key = `${namespace}/${id()}/${id()}.mp4`;
     await env.FILES.put(key, bytes, { httpMetadata: { contentType: file.type } });
@@ -3507,7 +3459,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const mimeType = String(metadata.mimeType || '').toLowerCase();
       if (!allowedTypes.has(mimeType)) throw new HttpError(415, 'unsupported_drive_video', 'Choose an MP4, MOV, WebM or 3GPP video.');
       const declaredSize = Number(metadata.size || 0);
-      if (!Number.isFinite(declaredSize) || declaredSize < 1 || declaredSize > 80 * 1024 * 1024) {
+      if (!Number.isFinite(declaredSize) || declaredSize < 1 || declaredSize > MAX_IMPORT_VIDEO_BYTES) {
         throw new HttpError(413, 'invalid_video_size', 'Videos must be between 1 byte and 80 MB.');
       }
       const existing = await one(env, 'SELECT id FROM ai_character_media_library WHERE character_id=? AND source=? AND source_file_id=?',
@@ -3519,7 +3471,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         throw new HttpError(502, 'google_drive_download_failed', 'Google Drive could not download this video.');
       }
       const bytes = new Uint8Array(await mediaResponse.arrayBuffer());
-      if (!bytes.length || bytes.byteLength > 80 * 1024 * 1024 || (declaredSize && bytes.byteLength !== declaredSize)) {
+      if (!bytes.length || bytes.byteLength > MAX_IMPORT_VIDEO_BYTES || (declaredSize && bytes.byteLength !== declaredSize)) {
         throw new HttpError(413, 'invalid_video_download', 'The downloaded video is empty, incomplete or larger than 80 MB.');
       }
       if (mimeType === 'video/mp4' && (bytes.byteLength < 12 || String.fromCharCode(...bytes.slice(4, 8)) !== 'ftyp')) {

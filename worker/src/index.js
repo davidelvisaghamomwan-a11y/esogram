@@ -1,4 +1,5 @@
 import { OPEN_LUT_SOURCES } from './online-lut-sources.js';
+import { MAX_VIDEO_UPLOAD_BYTES } from './mediaLimits.js';
 import { AR_ENGINE_FILES, AR_EFFECTS, AR_EFFECT_CATEGORIES, arEffectManifest, arEffectThumbnailSvg } from '../../lib/arEffectCatalog.js';
 import { d1AdminRoutes } from './d1-admin.js';
 import { r2AdminRoutes } from './r2-admin.js';
@@ -8139,7 +8140,7 @@ async function upload(request, env) {
     throw new HttpError(415, 'unsupported_type', 'Unsupported message attachment type');
   }
   const bytes = await file.arrayBuffer();
-  const max = isAudio ? 25 * 1024 * 1024 : isVideo ? 60 * 1024 * 1024 : 8 * 1024 * 1024;
+  const max = isAudio ? 25 * 1024 * 1024 : isVideo ? MAX_VIDEO_UPLOAD_BYTES : 8 * 1024 * 1024;
   if (bytes.byteLength > max) throw new HttpError(413, 'too_large', 'File is too big');
 
   const subtype = (type.split('/')[1] ?? 'bin')
