@@ -668,6 +668,8 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                 if (onDelete(activeClip.id)) setEditNotice('');
                 return;
               }
+              return;
+            }
             if (item.id === 'voice') {
               if (activeClip?.type !== 'video') return;
               onOpenVoiceEffects();
@@ -749,6 +751,7 @@ const styles = StyleSheet.create({
   add: { width: 44, height: 44, marginLeft: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: '#232326', borderRadius: 8 },
   audio: { height: 34, flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, paddingHorizontal: 9, borderRadius: 8, backgroundColor: '#2DD4BF' },
   audioText: { color: '#0B1F1C', flex: 1, fontSize: 12, fontWeight: '600' },
+  selectedMusicBorder: { position: 'absolute', top: -3, right: -3, bottom: -3, left: -3, borderWidth: 2, borderColor: '#0B1F1C', borderRadius: 12 },
   voiceMove: { width: 14, justifyContent: 'center' },
   voiceEdge: { width: 9, backgroundColor: 'rgba(255,255,255,0.45)', alignSelf: 'stretch' },
   extraAudio: { height: 22, marginTop: 4, borderRadius: 5, backgroundColor: '#5EEAD4', paddingHorizontal: 3, justifyContent: 'center' },
