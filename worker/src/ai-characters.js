@@ -2629,6 +2629,12 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       if (body.kind === 'bio') {
         prompt = JSON.stringify({ task: 'Write a short profile bio, at most 240 characters.', name: text(body.name, 60, 'Name'), brief });
         max = 240;
+      } else if (body.kind === 'caption') {
+        const { name, bio } = await findCharacter(env, text(body.characterId, 80, 'Character'));
+        prompt = JSON.stringify({
+          task: 'Write an original, natural social-media caption for a photo post or carousel. Match the fictional character voice from the profile. Do not invent specific details about unseen photos, do not claim to be a real person, avoid generic filler and return only the caption.',
+          name, bio, brief,
+        });
       } else if (body.kind === 'post' || body.kind === 'reply') {
         const { name, bio, id: authorId } = await findCharacter(env, text(body.characterId, 80, 'Character'));
         const post = body.kind === 'reply' ? await findPost(env, text(body.postId, 80, 'Post')) : null;
@@ -2880,8 +2886,8 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         };
         coverThumb = thumbKey ?? (isVideo ? posterKey : firstListKey(thumbKeysJson) ?? keys[0] ?? null);
         coverPreview = previewKey ?? (isVideo ? posterKey : firstListKey(previewKeysJson));
-        if (track && (!isVideo || !/^[A-Za-z0-9-]{1,96}$/.test(track) || track.startsWith('audio-original-') || !title || !artist)) {
-          throw invalid('A video soundtrack needs a catalogue track ID, name and artist.');
+        if (track && (!/^[A-Za-z0-9-]{1,96}$/.test(track) || track.startsWith('audio-original-') || !title || !artist)) {
+          throw invalid('A soundtrack needs a valid catalogue track ID, name and artist.');
         }
         // An uploaded AI video carries its own music. When the admin gives song
         // details (without an existing catalogue track), register that music as
