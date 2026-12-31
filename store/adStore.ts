@@ -167,7 +167,7 @@ export const useAdStore = create<AdState>((set, get) => ({
   /** A rewarded video runs unless this account already has ads removed. */
   showRewarded: (reward) => {
     const config = get().runtimeConfig;
-    return get().adsRemoved || get().isPremium || config?.placements.rewardedEnabled === false || config?.dailyRewardLimit === 0
+    return get().adsRemoved || get().isPremium || config?.placements.rewardedEnabled !== true || config?.dailyRewardLimit === 0
       ? null
       : reward;
   },
