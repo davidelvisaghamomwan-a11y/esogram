@@ -3470,9 +3470,16 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       if (!Number.isFinite(declaredSize) || declaredSize < 1 || declaredSize > maxSourceSize) {
         throw new HttpError(413, 'invalid_drive_media_size', isVideo ? 'Videos must be 80 MB or smaller.' : 'Photos must be 8 MB or smaller.');
       }
-      const existing = await one(env, 'SELECT id, media_key, mime_type, file_name, file_size FROM ai_character_media_library WHERE character_id=? AND source=? AND source_file_id=?',
-        characterId, 'google_drive', fileId);
-      if (existing) return json({ attached: true, alreadyAttached: true, id: existing.id, characterId, mediaKey: existing.media_key, mimeType: existing.mime_type, fileName: existing.file_name, size: existing.file_size, originalSize: existing.file_size });
+      const existing = await one(env, "SELECT id, media_key, mime_type, file_name, file_size, source FROM ai_character_media_library WHERE character_id=? AND source IN ('google_drive','google_drive_compressed') AND source_file_id=? ORDER BY CASE source WHEN 'google_drive_compressed' THEN 0 ELSE 1 END LIMIT 1",
+        characterId, fileId);
+      if (existing?.source === 'google_drive_compressed') {
+        return json({ attached: true, alreadyAttached: true, id: existing.id, characterId, mediaKey: existing.media_key, mimeType: existing.mime_type, fileName: existing.file_name, size: existing.file_size, originalSize: existing.file_size });
+      }
+      // Replace files attached by the earlier uncompressed implementation.
+      if (existing?.source === 'google_drive') {
+        await env.FILES.delete(existing.media_key).catch(() => {});
+        await run(env, 'DELETE FROM ai_character_media_library WHERE id=?', existing.id);
+      }
       const mediaUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`;
       let storedBytes;
       let storedMimeType;
@@ -3517,7 +3524,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         await run(env, `INSERT INTO ai_character_media_library
           (id, character_id, media_key, file_name, mime_type, file_size, source, source_file_id, created_at)
           VALUES (?,?,?,?,?,?,?,?,?)`,
-        id, characterId, key, safeName, storedMimeType, storedBytes.byteLength, 'google_drive', fileId, now());
+        id, characterId, key, safeName, storedMimeType, storedBytes.byteLength, 'google_drive_compressed', fileId, now());
       } catch (error) {
         await env.FILES.delete(key).catch(() => {});
         throw error;
