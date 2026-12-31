@@ -1,6 +1,9 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   LayoutChangeEvent,
+  NativeEventEmitter,
+  NativeModules,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -8,8 +11,10 @@ import {
 } from "react-native";
 import {
   Camera,
+  VisionCameraProxy,
   useCameraDevice,
   useCameraPermission,
+  useSkiaFrameProcessor,
 } from "react-native-vision-camera";
 import {
   ClipOp,
@@ -18,6 +23,7 @@ import {
   type SkCanvas,
   type SkPath,
 } from "@shopify/react-native-skia";
+import { Delegate, RunningMode } from "react-native-mediapipe";
 import { useSharedValue } from "react-native-worklets-core";
 import {
   FACE_OVAL_INDICES,
@@ -36,6 +42,8 @@ import {
 } from "./constants/faceLandmarks";
 import { getSkinSmoothingEffect } from "./shaders/skinSmoothing";
 
+const MODEL_FILENAME = "face_landmarker.task";
+
 const LIPSTICK_PRESETS = [
   { id: "rose", label: "Rose", color: "#D6456B" },
   { id: "berry", label: "Berry", color: "#8E244D" },
@@ -45,6 +53,24 @@ const LIPSTICK_PRESETS = [
 ] as const;
 
 const BLUSH_COLOR = "#F08080";
+
+interface FaceLandmarkDetectionNative {
+  createDetector: (
+    numFaces: number,
+    minFaceDetectionConfidence: number,
+    minFacePresenceConfidence: number,
+    minTrackingConfidence: number,
+    model: string,
+    delegate: Delegate,
+    runningMode: RunningMode,
+  ) => Promise<number>;
+  releaseDetector: (handle: number) => Promise<boolean>;
+}
+
+const faceLandmarkPlugin = VisionCameraProxy.initFrameProcessorPlugin(
+  "faceLandmarkDetection",
+  {},
+);
 
 function buildClosedPath(points: Point2D[]): SkPath | null {
   "worklet";
@@ -105,9 +131,8 @@ function BeautySlider({ label, value, onChange }: BeautySliderProps) {
 
 export interface BeautyCameraScreenProps {
   /**
-   * Optional normalized 478-point face landmarks supplied by a MediaPipe Face
-   * Landmarker plugin or wrapper. When omitted, the camera renders a live
-   * preview with all beauty controls ready for real-time landmark input.
+   * Optional override for 478-point face landmarks. When omitted, live
+   * MediaPipe Face Landmarker results drive the AR overlays.
    */
   landmarks?: NormalizedLandmark[] | null;
 }
@@ -130,12 +155,76 @@ export function BeautyCameraScreen({
   const lipstickColorVal = useSharedValue(lipstickColor);
   const blushOpacityVal = useSharedValue(blushOpacity);
   const landmarksVal = useSharedValue<NormalizedLandmark[] | null>(landmarks);
+  const detectorHandleVal = useSharedValue<number | null>(null);
 
   smoothingVal.value = smoothing;
   lipstickOpacityVal.value = lipstickOpacity;
   lipstickColorVal.value = lipstickColor;
   blushOpacityVal.value = blushOpacity;
-  landmarksVal.value = landmarks;
+
+  useEffect(() => {
+    if (landmarks) {
+      landmarksVal.value = landmarks;
+    }
+  }, [landmarks, landmarksVal]);
+
+  useEffect(() => {
+    const nativeModule = NativeModules.FaceLandmarkDetection as
+      | FaceLandmarkDetectionNative
+      | undefined;
+    if (!nativeModule) return;
+
+    let activeHandle: number | undefined;
+    let cancelled = false;
+    const emitter = new NativeEventEmitter(
+      NativeModules.FaceLandmarkDetection,
+    );
+
+    const sub = emitter.addListener(
+      "onResults",
+      (event: {
+        handle: number;
+        results?: Array<{ faceLandmarks?: NormalizedLandmark[][] }>;
+      }) => {
+        if (activeHandle !== undefined && event.handle !== activeHandle) {
+          return;
+        }
+        const firstFace = event.results?.[0]?.faceLandmarks?.[0] ?? null;
+        landmarksVal.value = firstFace;
+      },
+    );
+
+    nativeModule
+      .createDetector(
+        1,
+        0.5,
+        0.5,
+        0.5,
+        MODEL_FILENAME,
+        Delegate.GPU,
+        RunningMode.LIVE_STREAM,
+      )
+      .then((handle) => {
+        if (cancelled) {
+          nativeModule.releaseDetector(handle).catch(() => {});
+          return;
+        }
+        activeHandle = handle;
+        detectorHandleVal.value = handle;
+      })
+      .catch(() => {
+        // Native model or GPU delegate unavailable on this runtime.
+      });
+
+    return () => {
+      cancelled = true;
+      sub.remove();
+      detectorHandleVal.value = null;
+      if (activeHandle !== undefined) {
+        nativeModule.releaseDetector(activeHandle).catch(() => {});
+      }
+    };
+  }, [detectorHandleVal, landmarksVal]);
 
   const skinEffect = useMemo(() => getSkinSmoothingEffect(), []);
 
@@ -159,7 +248,7 @@ export function BeautyCameraScreen({
     const opts = {
       width,
       height,
-      mirror: true,
+      mirror: Platform.OS === "android",
       rotationDegrees: 0 as const,
     };
 
@@ -263,7 +352,22 @@ export function BeautyCameraScreen({
     }
   };
 
-  void renderBeautyEffects;
+  const frameProcessor = useSkiaFrameProcessor(
+    (frame) => {
+      "worklet";
+      frame.render();
+
+      const handle = detectorHandleVal.value;
+      if (faceLandmarkPlugin && handle !== null) {
+        faceLandmarkPlugin.call(frame, { detectorHandle: handle });
+      }
+
+      renderBeautyEffects(frame, frame.width, frame.height, (paint) => {
+        frame.render(paint);
+      });
+    },
+    [skinEffect],
+  );
 
   if (!hasPermission) {
     return (
@@ -300,6 +404,7 @@ export function BeautyCameraScreen({
         style={StyleSheet.absoluteFill}
         device={device}
         isActive
+        frameProcessor={frameProcessor}
       />
 
       <View style={styles.controlsPanel}>

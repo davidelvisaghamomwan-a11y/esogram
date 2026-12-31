@@ -87,6 +87,7 @@
     },
     "plugins": [
       "./plugins/withSavedThemeLaunch",
+      "./plugins/withMediaPipeModel",
       "expo-router",
       "expo-background-task",
       [
