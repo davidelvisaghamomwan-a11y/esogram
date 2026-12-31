@@ -24,7 +24,7 @@ export default function RewardScreen() {
   const params = useLocalSearchParams<{ reward?: string }>();
   const initial =
     AD_REWARDS.find((reward) => reward.type === String(params.reward ?? '').toUpperCase()) ??
-    AD_REWARDS[0];
+    AD_REWARDS.find((reward) => reward.type === 'AI_GENERATION') ?? AD_REWARDS[0];
   const [selected, setSelected] = useState<AdReward>(initial);
   const [open, setOpen] = useState(false);
   const adsRemoved = useAdStore((state) => state.adsRemoved);
@@ -32,6 +32,10 @@ export default function RewardScreen() {
   const aiCredits = useAdStore((state) => state.aiCredits);
 
   const start = () => {
+    if (selected.type !== 'AI_GENERATION') {
+      useNotificationStore.getState().flash('Coin rewards are temporarily unavailable');
+      return;
+    }
     const allowed = useAdStore.getState().showRewarded(selected);
     if (!allowed) {
       useNotificationStore.getState().flash('Ads are off for this account');
@@ -58,7 +62,7 @@ export default function RewardScreen() {
 
       <View style={{ padding: layout.gutter, gap: 14 }}>
         <Text style={[styles.intro, { color: theme.textMuted }]}>
-          Pick one reward. The ad runs for 15 seconds, then the reward is yours.
+          Choose an AI credit reward. Your credit is added after the advert is verified.
         </Text>
 
         {AD_REWARDS.map((reward) => {
@@ -115,7 +119,7 @@ export default function RewardScreen() {
         <Text style={[styles.note, { color: theme.textMuted }]}>
           {adsRemoved
             ? 'Ads are off for this account, so rewarded ads are off too.'
-            : 'You can close the ad after 5 seconds. The reward needs the full 15 seconds.'}
+            : 'Watch the full rewarded video. Your AI credit is added after server verification.'}
         </Text>
       </View>
 
