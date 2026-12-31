@@ -28,7 +28,6 @@ export default function RewardScreen() {
   const [selected, setSelected] = useState<AdReward>(initial);
   const [open, setOpen] = useState(false);
   const adsRemoved = useAdStore((state) => state.adsRemoved);
-  const claimReward = useAdStore((state) => state.claimReward);
   const coins = useAdStore((state) => state.coins);
   const aiCredits = useAdStore((state) => state.aiCredits);
 
@@ -41,19 +40,9 @@ export default function RewardScreen() {
     setOpen(true);
   };
 
-  const rewarded = (reward: AdReward) => {
-    void claimReward(reward).then((claim) => {
-      if (!claim) {
-        useNotificationStore.getState().flash('Sign in to claim this reward');
-        return;
-      }
-      useNotificationStore
-        .getState()
-        .flash(
-          claim.granted
-            ? `+${claim.rewardAmount} ${claim.rewardType === 'COINS' ? 'Coins' : 'AI generation'}`
-            : claim.message ?? 'Reward is already claimed today'
-        );
+  const rewarded = (_reward: AdReward) => {
+    void useAdStore.getState().sync().then(() => {
+      useNotificationStore.getState().flash('Your AI credit has been added');
     });
   };
 
