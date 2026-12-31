@@ -2,11 +2,9 @@
  * Rewarded ad screen — /ads/reward
  *
  * Deep links: esogram://ads/reward and https://esogram.app/ads/reward
- * `?reward=COINS` preselects an option. The reward is granted by the Worker on
- * claim, so the same account cannot claim twice for one ad unit in a day.
+ * The reward is granted only after the Worker verifies Google's signed SSV callback.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -21,10 +19,7 @@ import { goBack } from '@/utils/navigation';
 export default function RewardScreen() {
   const theme = useTheme();
   const layout = useLayout();
-  const params = useLocalSearchParams<{ reward?: string }>();
-  const initial =
-    AD_REWARDS.find((reward) => reward.type === String(params.reward ?? '').toUpperCase()) ??
-    AD_REWARDS.find((reward) => reward.type === 'AI_GENERATION') ?? AD_REWARDS[0];
+  const initial = AD_REWARDS.find((reward) => reward.type === 'AI_GENERATION') ?? AD_REWARDS[0];
   const [selected, setSelected] = useState<AdReward>(initial);
   const [open, setOpen] = useState(false);
   const adsRemoved = useAdStore((state) => state.adsRemoved);
