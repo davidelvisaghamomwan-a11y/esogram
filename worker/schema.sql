@@ -1033,6 +1033,36 @@ CREATE TABLE IF NOT EXISTS ad_rewards (
   reward_type TEXT NOT NULL, reward_amount INTEGER NOT NULL, day TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ad_rewards_user_day ON ad_rewards(user_id, day);
+
+-- Rewarded AI ads: one verified AdMob transaction creates one user credit and
+-- one matching Admin AI budget credit (50/50 allocation).
+CREATE TABLE IF NOT EXISTS ad_reward_sessions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  ad_unit_id TEXT NOT NULL,
+  placement TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  transaction_id TEXT UNIQUE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  rewarded_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ad_reward_sessions_user
+  ON ad_reward_sessions(user_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS admin_ai_credit_budget (
+  id INTEGER PRIMARY KEY CHECK(id = 1),
+  ai_credits INTEGER NOT NULL DEFAULT 0,
+  total_earned INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ad_reward_ledger (
+  transaction_id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL UNIQUE,
+  user_id TEXT NOT NULL,
+  user_credits INTEGER NOT NULL,
+  admin_credits INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS admob_reports (
   id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL,
   reason TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL
