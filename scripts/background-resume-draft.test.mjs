@@ -39,8 +39,9 @@ test('shared editor releases players and saves metadata on background', () => {
 });
 
 test('feed, reel and story players unload media in background and reload lazily', () => {
-  assert.match(feedVideo, /const shouldLoad = \(shouldLoadAudio \|\| prepare\) && appActive;/);
-  assert.match(feedVideo, /const shouldLoadAudio = active;/);
+  assert.match(feedVideo, /const screenFocused = useIsFocused\(\);/);
+  assert.match(feedVideo, /const shouldLoad = screenFocused && \(shouldLoadAudio \|\| prepare\) && appActive;/);
+  assert.match(feedVideo, /const shouldLoadAudio = active && screenFocused;/);
   assert.ok(!feedVideo.includes('hasBeenVisible'), 'off-screen cards release their players instead of keeping them loaded');
   assert.match(feedVideo, /setAppActive\(false\);/);
   assert.match(feedVideo, /audioPlayer\.replace\(null\)/);

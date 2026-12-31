@@ -609,10 +609,12 @@ function RootNavigator() {
   useEffect(() => {
     let frame: number | null = null;
     let watchdog: ReturnType<typeof setTimeout> | undefined;
+    let timerProbe: ReturnType<typeof setTimeout> | undefined;
     const clear = () => {
       if (frame !== null) cancelAnimationFrame(frame);
       frame = null;
       clearTimeout(watchdog);
+      clearTimeout(timerProbe);
       inFlightResumeRef.current = false;
     };
     const subscription = AppState.addEventListener('change', (state) => {
@@ -631,6 +633,14 @@ function RootNavigator() {
       backgroundAtRef.current = null;
       markResumeActive();
       cancelBackgroundSync();
+      // Compare a zero-delay JS timer with the next frame. A late timer means
+      // the JS thread is busy; an early timer with a late frame means the UI
+      // thread or the OS is busy.
+      let jsDelay = -1;
+      timerProbe = setTimeout(() => {
+        timerProbe = undefined;
+        jsDelay = Date.now() - started;
+      }, 0);
       watchdog = setTimeout(() => {
         console.warn('[resume] watchdog', { resume_duration_ms: Date.now() - started });
       }, 4000);
@@ -643,8 +653,8 @@ function RootNavigator() {
           const resumeDuration = Date.now() - started;
           // Temporary probe for the owner account: show the resume frame delay
           // in a banner so the freeze can be measured on the phone.
-          if (resumeDuration >= 1200 && auth?.currentUser?.email === 'davidelvisaghamomwan@gmail.com') {
-            useNotificationStore.getState().flash(`Resume debug: ${resumeDuration} ms`);
+          if (resumeDuration >= 800 && auth?.currentUser?.email === 'davidelvisaghamomwan@gmail.com') {
+            useNotificationStore.getState().flash(`Resume js=${jsDelay}ms frame=${resumeDuration}ms`);
           }
           InteractionManager.runAfterInteractions(() => {
             if (AppState.currentState !== 'active') return;

@@ -23,6 +23,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image as CachedImage } from 'expo-image';
 import { router } from 'expo-router';
 import { useEvent } from 'expo';
+import { useIsFocused } from '@react-navigation/native';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -122,8 +123,11 @@ export function PostVideoPlayer({
   // Off-screen cards release their source, so fast scrolling never stacks
   // decoders or leaves several players competing for the main thread.
   const [appActive, setAppActive] = useState(() => AppState.currentState == null || AppState.currentState === 'active');
-  const shouldLoadAudio = active;
-  const shouldLoad = (shouldLoadAudio || prepare) && appActive;
+  const screenFocused = useIsFocused();
+  const shouldLoadAudio = active && screenFocused;
+  // A hidden tab keeps its cards mounted. Do not reload a prepared or visible
+  // video after resume while that screen is not on top.
+  const shouldLoad = screenFocused && (shouldLoadAudio || prepare) && appActive;
 
   const player = useVideoPlayer(shouldLoad ? playbackSource : null, (instance) => {
     instance.loop = true;
