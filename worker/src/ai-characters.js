@@ -3520,7 +3520,11 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const headers = new Headers({
         'content-type': mimeType,
         'cache-control': 'no-store',
-        ...CORS,
+        'access-control-allow-origin': '*',
+        'access-control-allow-methods': 'GET,POST,PATCH,DELETE,OPTIONS',
+        'access-control-allow-headers': 'content-type,authorization,range,x-esogram-session,x-2fa-device,idempotency-key',
+        'access-control-expose-headers': 'accept-ranges,content-length,content-range,etag',
+        'access-control-max-age': '86400',
         'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(String(metadata.name || 'drive-media').replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 180))}`,
         'x-esogram-media-width': String(Number(metadata.videoMediaMetadata?.width || metadata.imageMediaMetadata?.width || 0)),
         'x-esogram-media-height': String(Number(metadata.videoMediaMetadata?.height || metadata.imageMediaMetadata?.height || 0)),
