@@ -20,14 +20,12 @@ import {
   type AdReward,
 } from '@/config/ads';
 import {
-  claimAdReward,
   fetchAdEarnings,
   fetchAdSettings,
   hideAdRemote,
   removeAdsOnServer,
   reportAdRemote,
   updateAdSettings,
-  type RewardClaim,
 } from '@/lib/adsApi';
 
 const STORAGE_KEY = 'esogram.ads.v1';
@@ -66,7 +64,6 @@ export type AdState = {
   showInterstitial: (placement: AdPlacement) => boolean;
   closeInterstitial: () => void;
   showRewarded: (reward: AdReward) => AdReward | null;
-  claimReward: (reward: AdReward) => Promise<RewardClaim | null>;
   hideAd: (adUnitId: string, placement: AdPlacement) => void;
   reportAd: (adUnitId: string, placement: AdPlacement, reason: string) => Promise<boolean>;
   setPersonalized: (value: boolean) => Promise<void>;
@@ -158,30 +155,7 @@ export const useAdStore = create<AdState>((set, get) => ({
   /** A rewarded video runs unless this account already has ads removed. */
   showRewarded: (reward) => (get().adsRemoved || get().isPremium ? null : reward),
 
-  claimReward: async (reward) => {
-    if (get().claimPending) return null;
-    set({ claimPending: true });
-    try {
-      const result = await claimAdReward({
-        adUnitId: AD_UNITS[reward.unit],
-        placement: 'ai_studio',
-        rewardType: reward.type,
-      });
-      if (!result) return null;
-      set((state) => ({
-        coins: result.balance ?? state.coins,
-        aiCredits: result.aiCredits ?? state.aiCredits,
-        rewardBalance:
-          result.granted && result.rewardType === 'COINS'
-            ? state.rewardBalance + result.rewardAmount
-            : state.rewardBalance,
-      }));
-      persist(get());
-      return result;
-    } finally {
-      set({ claimPending: false });
-    }
-  },
+
 
   hideAd: (adUnitId, placement) => {
     // Hide only this advert for this account. Never mute the whole advertiser
