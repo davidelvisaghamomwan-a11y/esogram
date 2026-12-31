@@ -68,6 +68,7 @@ export default function AiCharactersScreen() {
   const [googleDrive, setGoogleDrive] = useState<GoogleDriveConnection>({ connected: false, email: null, connectedAt: null });
   const [googleDriveFolders, setGoogleDriveFolders] = useState<GoogleDriveFolder[]>([]);
   const [googleDriveFiles, setGoogleDriveFiles] = useState<GoogleDriveFile[]>([]);
+  const [googleDriveCompletedFileIds, setGoogleDriveCompletedFileIds] = useState<string[]>([]);
   const [googleDriveParent, setGoogleDriveParent] = useState<{ id: string; name: string } | null>(null);
   const [googleDriveLoading, setGoogleDriveLoading] = useState(false);
   const [googleDrivePreview, setGoogleDrivePreview] = useState<GoogleDriveFile | null>(null);
@@ -245,6 +246,7 @@ export default function AiCharactersScreen() {
       const result = await aiCharacters.googleDriveAttach(googleDrivePreview.id, character.id);
       if (!result.mediaKey) throw new Error('Google Drive finished without returning the saved media file. Please retry.');
       setGoogleDriveAttached({ characterId: character.id, characterName: character.name, mediaKey: result.mediaKey, mimeType: result.mimeType || googleDrivePreview.mimeType, fileName: googleDrivePreview.name });
+      setGoogleDriveCompletedFileIds((current) => current.includes(googleDrivePreview.id) ? current : [...current, googleDrivePreview.id]);
       setGoogleDriveChoosingCharacter(false);
       const generated = await aiCharacters.draft({
         kind: 'post', characterId: character.id,
@@ -1519,7 +1521,7 @@ export default function AiCharactersScreen() {
                                   <Text style={{ color: theme.text }} numberOfLines={1}>{file.name}</Text>
                                   <Text style={{ color: theme.textMuted, fontSize: 12 }}>{isVideo ? 'Video · Tap to preview and attach' : isMedia ? 'Photo · Tap to preview and attach' : 'Unsupported file'}{file.size ? ` · ${(Number(file.size) / (1024 * 1024)).toFixed(1)} MB` : ''}</Text>
                                 </View>
-                                <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
+                                {googleDriveCompletedFileIds.includes(file.id) ? <Ionicons name="checkmark-circle" size={20} color="#16A34A" /> : <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />}
                               </Pressable>
                             );
                           })}
