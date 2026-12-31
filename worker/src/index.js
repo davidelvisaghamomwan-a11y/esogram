@@ -12191,8 +12191,6 @@ const AD_PLACEMENTS = new Set([
   'ai_studio',
 ]);
 const AD_REWARD_TYPES = new Set(['COINS', 'AI_GENERATION']);
-const AD_DAILY_REWARD_LIMIT = 5;
-
 function adList(value) {
   try {
     const rows = JSON.parse(String(value ?? '[]'));
