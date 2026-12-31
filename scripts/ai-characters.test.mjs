@@ -233,6 +233,7 @@ if (preview) {
     Object.values(db.prepare('SELECT audio_track_id, audio_title, audio_artist FROM posts WHERE id=?').get(scheduledPhotoMusic.id)),
     ['scheduled-catalogue-fixture', 'Blue Hour', 'Night Garden'],
   );
+  await call('DELETE', `${postPath}/${scheduledPhotoMusic.id}`);
   assert.equal((await readMedia(`https://example.test/api/ai/character-media/post/${generatedImage.id}`)).status, 200);
   await call('DELETE', `${postPath}/${generatedImage.id}`);
   assert.equal(objects.has(generatedRow.media_key), false);
