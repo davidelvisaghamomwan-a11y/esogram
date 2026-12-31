@@ -22,7 +22,7 @@ db.exec(`
   INSERT INTO advertiser_payments VALUES ('payment','paid','paid');
   ALTER TABLE ads ADD COLUMN target_audience_json TEXT;
 `);
-const deliver = new Function('requireUser', 'all', 'json', 'HttpError', 'now', 'mediaUrl', 'isStaffAccount', 'adSettingsFor', 'adList', 'adPlacementList',
+const deliver = new Function('requireUser', 'all', 'json', 'HttpError', 'now', 'mediaUrl', 'isStaffAccount', 'adSettingsFor', 'adList', 'adPlacementList', 'readPlatformAdConfig',
   `${source.slice(start, end)} return deliverAds;`)(
   async () => ({ id: 'viewer' }),
   async (_env, sql, ...args) => db.prepare(sql).all(...args),
@@ -31,6 +31,7 @@ const deliver = new Function('requireUser', 'all', 'json', 'HttpError', 'now', '
   () => '2026-02-01',
   (_request, key) => `media:${key}`,
   async () => false, async () => ({}), () => [], (row) => [row.placement],
+  async () => ({ homeFeedEnabled: true, reelsEnabled: true }),
 );
 const { ads } = await deliver(new Request('https://example.com/api/ads/delivery?placement=REELS'), {});
 assert.equal(ads.length, 3);
