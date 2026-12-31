@@ -982,6 +982,14 @@ CREATE INDEX IF NOT EXISTS idx_ai_live_moderation_status ON ai_live_moderation_j
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_moderation_provider_event ON ai_moderation_items (provider_request_id) WHERE provider_request_id IS NOT NULL;
 
 
+-- Global platform-owned advertising placement and rewarded-ad controls.
+CREATE TABLE IF NOT EXISTS platform_ad_config (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  config_json TEXT NOT NULL,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL
+);
+
 -- Advertising, boosts, idempotent delivery events and translation cache.
 CREATE TABLE IF NOT EXISTS ads (
   id TEXT PRIMARY KEY, advertiser_id TEXT NOT NULL, title TEXT NOT NULL, description TEXT,
