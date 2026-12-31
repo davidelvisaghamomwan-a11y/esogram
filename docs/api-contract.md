@@ -2133,6 +2133,7 @@ by the Worker yet; every row answers `popular`.
 | Method | Path | Notes |
 | --- | --- | --- |
 | POST | `/api/uploads` | with `kind=ai-character` or `kind=ai-scheduled` (studio staff only), used by `uploadAiMedia` (`lib/uploads.ts`) for the compressed main file, 320 px thumbnail, 1080 px preview, video poster and smaller H.264 copy. |
+| GET | `/api/admin/ai-characters/google-drive/attach-status?fileId=...` | Admin/moderator only; returns only the character IDs that already have this exact Google Drive file attached, for per-character checkmarks in the picker. |
 | GET | `/api/admin/ai-characters/:id/google-drive/library` | Admin/moderator only; lists videos already attached to this character, including their R2 keys and file metadata. |
 | POST | `/api/admin/ai-characters/:id/posts` | keeps accepting multipart `photo`/`video`; JSON may also include `library_media_id` to publish an existing attached Google Drive video without uploading it again. Scheduled posts receive a private `ai-scheduled` copy; `{ body, scheduledAt?, media_keys?, video_key?, poster_key?, thumb_key?, preview_key?, low_key?, thumb_keys?, preview_keys?, media_metadata? }` (`aiCharacters.publishPrepared`). Every key must exist in R2 and start with `ai-character/` (or `ai-scheduled/` for a scheduled post); a wrong key is 400 `invalid_media` / `invalid_video` / `invalid_poster` / `invalid_thumb` / `invalid_preview` / `invalid_low`. `thumb_keys` and `preview_keys` are per-slide arrays for carousels. |
 
