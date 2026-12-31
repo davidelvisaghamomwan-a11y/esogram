@@ -56,7 +56,6 @@ export type AdState = {
   interstitialVisible: boolean;
   interstitialPlacement: AdPlacement | null;
   status: 'idle' | 'ready';
-  claimPending: boolean;
 
   hydrate: () => Promise<void>;
   sync: () => Promise<void>;
@@ -101,7 +100,6 @@ export const useAdStore = create<AdState>((set, get) => ({
   interstitialVisible: false,
   interstitialPlacement: null,
   status: 'idle',
-  claimPending: false,
 
   hydrate: async () => {
     if (get().status !== 'idle') return;
@@ -201,7 +199,6 @@ export const useAdStore = create<AdState>((set, get) => ({
       interstitialVisible: false,
       interstitialPlacement: null,
       status: 'idle',
-      claimPending: false,
     });
     AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
   },
