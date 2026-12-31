@@ -247,6 +247,7 @@ export default function AiCharactersScreen() {
         ? `${googleDrivePreview.name} is already attached to ${character.name}.`
         : `${googleDrivePreview.name} attached to ${character.name}.`);
     } catch (problem) {
+      setNotice('');
       setError(message(problem));
     } finally {
       setGoogleDriveAttaching(false);
