@@ -86,6 +86,14 @@ export default function AdsHomeScreen() {
           detail="Your impressions, clicks and rewards"
           onPress={() => router.push('/ads/earnings' as never)}
         />
+        {__DEV__ ? (
+          <Row
+            icon="eye-outline"
+            title="Preview ad placements"
+            detail="Temporary preview of Home, Reels and rewarded adverts"
+            onPress={() => router.push('/ads/preview' as never)}
+          />
+        ) : null}
         <Text style={[styles.note, { color: theme.textMuted }]}>
           Ads follow the Google ad rules. An ad never covers a live video, a story or the camera.
         </Text>
