@@ -1,6 +1,6 @@
 import { brightDataInstagramPage } from './brightdata-instagram.js';
 import { MAX_IMPORT_VIDEO_BYTES } from './mediaLimits.js';
-import { transcodeInstagramVideoToMp4 } from './instagramVideoTranscode.js';
+import { transcodeInstagramVideoToMp4, transcodeVideoBytesToMp4 } from './instagramVideoTranscode.js';
 import { AI_ADMIN_FOLLOW_SCHEMA, adminFollowStatements, aiAdminFollowStatus, getAiFollowAdmin, repairAiAdminFollows } from './ai-admin-follow.js';
 import { AI_COMMENT_SCHEMA, runGroundedAiComments } from './ai-comments.js';
 import { boundGeneratedCaption, captionIssue } from '../../lib/textLimits.js';
@@ -3465,41 +3465,68 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const mimeType = String(metadata.mimeType || '').toLowerCase();
       if (!allowedTypes.has(mimeType)) throw new HttpError(415, 'unsupported_drive_media', 'Choose a JPEG, PNG, WebP photo or MP4, MOV, WebM or 3GPP video.');
       const declaredSize = Number(metadata.size || 0);
-      if (!Number.isFinite(declaredSize) || declaredSize < 1 || declaredSize > MAX_IMPORT_VIDEO_BYTES) {
-        throw new HttpError(413, 'invalid_video_size', 'Videos must be between 1 byte and 80 MB.');
+      const isVideo = mimeType.startsWith('video/');
+      const maxSourceSize = isVideo ? MAX_IMPORT_VIDEO_BYTES : 8 * 1024 * 1024;
+      if (!Number.isFinite(declaredSize) || declaredSize < 1 || declaredSize > maxSourceSize) {
+        throw new HttpError(413, 'invalid_drive_media_size', isVideo ? 'Videos must be 80 MB or smaller.' : 'Photos must be 8 MB or smaller.');
       }
       const existing = await one(env, 'SELECT id, media_key, mime_type, file_name, file_size FROM ai_character_media_library WHERE character_id=? AND source=? AND source_file_id=?',
         characterId, 'google_drive', fileId);
-      if (existing) return json({ attached: true, alreadyAttached: true, id: existing.id, characterId, mediaKey: existing.media_key, mimeType: existing.mime_type, fileName: existing.file_name, size: existing.file_size });
-      const mediaResponse = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, { headers: authorization });
-      if (!mediaResponse.ok) {
-        await mediaResponse.body?.cancel?.();
-        throw new HttpError(502, 'google_drive_download_failed', 'Google Drive could not download this video.');
+      if (existing) return json({ attached: true, alreadyAttached: true, id: existing.id, characterId, mediaKey: existing.media_key, mimeType: existing.mime_type, fileName: existing.file_name, size: existing.file_size, originalSize: existing.file_size });
+      const mediaUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`;
+      let storedBytes;
+      let storedMimeType;
+      if (isVideo) {
+        const response = await fetch(mediaUrl, { headers: authorization });
+        if (!response.ok) {
+          await response.body?.cancel?.();
+          throw new HttpError(502, 'google_drive_download_failed', 'Google Drive could not download this video.');
+        }
+        const sourceBytes = new Uint8Array(await response.arrayBuffer());
+        if (!sourceBytes.length || sourceBytes.byteLength > MAX_IMPORT_VIDEO_BYTES || sourceBytes.byteLength !== declaredSize) {
+          throw new HttpError(413, 'invalid_video_download', 'The downloaded video is empty, incomplete or larger than 80 MB.');
+        }
+        const encoded = await transcodeVideoBytesToMp4(env, sourceBytes, mimeType, metadata.name || 'google-drive-video');
+        if (!encoded?.bytes?.length) throw new HttpError(503, 'video_compression_unavailable', 'Cloudflare Stream compression is not configured. The original video was not saved.');
+        storedBytes = encoded.bytes;
+        storedMimeType = 'video/mp4';
+      } else {
+        // Transform the authenticated Drive response to WebP before writing any bytes to R2.
+        const response = await fetch(mediaUrl, {
+          headers: authorization,
+          cf: { image: { width: 2560, fit: 'scale-down', quality: 82, format: 'webp' } },
+        });
+        const contentType = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        if (!response.ok || contentType !== 'image/webp') {
+          await response.body?.cancel?.();
+          throw new HttpError(503, 'image_compression_unavailable', 'Cloudflare Image Resizing is unavailable. The original photo was not saved.');
+        }
+        storedBytes = new Uint8Array(await response.arrayBuffer());
+        if (storedBytes.length < 12 || storedBytes.length > 8 * 1024 * 1024
+          || String.fromCharCode(...storedBytes.slice(0, 4)) !== 'RIFF'
+          || String.fromCharCode(...storedBytes.slice(8, 12)) !== 'WEBP') {
+          throw new HttpError(415, 'invalid_compressed_image', 'Cloudflare did not return a valid compressed WebP photo.');
+        }
+        storedMimeType = 'image/webp';
       }
-      const bytes = new Uint8Array(await mediaResponse.arrayBuffer());
-      if (!bytes.length || bytes.byteLength > MAX_IMPORT_VIDEO_BYTES || (declaredSize && bytes.byteLength !== declaredSize)) {
-        throw new HttpError(413, 'invalid_video_download', 'The downloaded video is empty, incomplete or larger than 80 MB.');
-      }
-      if (mimeType === 'video/mp4' && (bytes.byteLength < 12 || String.fromCharCode(...bytes.slice(4, 8)) !== 'ftyp')) {
-        throw new HttpError(415, 'invalid_video_file', 'The downloaded file is not a valid MP4 video.');
-      }
-      if (mimeType === 'image/jpeg' && (bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff)) throw new HttpError(415, 'invalid_drive_image', 'The downloaded file is not a valid JPEG image.');
-      if (mimeType === 'image/png' && (bytes[0] !== 0x89 || String.fromCharCode(...bytes.slice(1, 4)) !== 'PNG')) throw new HttpError(415, 'invalid_drive_image', 'The downloaded file is not a valid PNG image.');
-      if (mimeType === 'image/webp' && (String.fromCharCode(...bytes.slice(0, 4)) !== 'RIFF' || String.fromCharCode(...bytes.slice(8, 12)) !== 'WEBP')) throw new HttpError(415, 'invalid_drive_image', 'The downloaded file is not a valid WebP image.');
-      const safeName = String(metadata.name || 'video').replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 180) || 'video';
+      const safeName = String(metadata.name || (isVideo ? 'video' : 'photo')).replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 180) || (isVideo ? 'video' : 'photo');
       const key = `ai-character/library/${characterId}/google-drive/${crypto.randomUUID()}`;
-      await env.FILES.put(key, bytes, { httpMetadata: { contentType: mimeType } });
+      await env.FILES.put(key, storedBytes, { httpMetadata: { contentType: storedMimeType } });
       const id = crypto.randomUUID();
       try {
         await run(env, `INSERT INTO ai_character_media_library
           (id, character_id, media_key, file_name, mime_type, file_size, source, source_file_id, created_at)
           VALUES (?,?,?,?,?,?,?,?,?)`,
-        id, characterId, key, safeName, mimeType, bytes.byteLength, 'google_drive', fileId, now());
+        id, characterId, key, safeName, storedMimeType, storedBytes.byteLength, 'google_drive', fileId, now());
       } catch (error) {
         await env.FILES.delete(key).catch(() => {});
         throw error;
       }
-      return json({ attached: true, alreadyAttached: false, id, characterId, mediaKey: key, mimeType, fileName: safeName, size: bytes.byteLength });
+      return json({
+        attached: true, alreadyAttached: false, id, characterId, mediaKey: key,
+        mimeType: storedMimeType, fileName: safeName, size: storedBytes.byteLength,
+        originalSize: declaredSize, compressionSavingsPercent: Math.round((1 - storedBytes.byteLength / declaredSize) * 100),
+      });
     }],
     ['DELETE', /^\/api\/admin\/ai-characters\/google-drive\/connection$/, async (request, env) => {
       const admin = await requireAdmin(request, env);

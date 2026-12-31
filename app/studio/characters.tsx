@@ -75,7 +75,7 @@ export default function AiCharactersScreen() {
   const [googleDriveChoosingCharacter, setGoogleDriveChoosingCharacter] = useState(false);
   const [googleDriveAttaching, setGoogleDriveAttaching] = useState(false);
   const [googleDriveAttachingCharacterId, setGoogleDriveAttachingCharacterId] = useState('');
-  const [googleDriveAttached, setGoogleDriveAttached] = useState<{ characterId: string; characterName: string; mediaKey: string; mimeType: string; fileName: string } | null>(null);
+  const [googleDriveAttached, setGoogleDriveAttached] = useState<{ characterId: string; characterName: string; mediaKey: string; mimeType: string; fileName: string; size: number; originalSize: number } | null>(null);
   const [googleDriveCaption, setGoogleDriveCaption] = useState('');
   const [googleDriveScheduleEnabled, setGoogleDriveScheduleEnabled] = useState(false);
 
@@ -247,7 +247,7 @@ export default function AiCharactersScreen() {
     try {
       const result = await aiCharacters.googleDriveAttach(googleDrivePreview.id, character.id);
       if (!result.mediaKey) throw new Error('Google Drive finished without returning the saved media file. Please retry.');
-      setGoogleDriveAttached({ characterId: character.id, characterName: character.name, mediaKey: result.mediaKey, mimeType: result.mimeType || googleDrivePreview.mimeType, fileName: googleDrivePreview.name });
+      setGoogleDriveAttached({ characterId: character.id, characterName: character.name, mediaKey: result.mediaKey, mimeType: result.mimeType || googleDrivePreview.mimeType, fileName: googleDrivePreview.name, size: Number(result.size ?? 0), originalSize: Number(result.originalSize ?? result.size ?? 0) });
       setGoogleDriveCompletedFileIds((current) => current.includes(googleDrivePreview.id) ? current : [...current, googleDrivePreview.id]);
       setGoogleDriveChoosingCharacter(false);
       const generated = await aiCharacters.draft({
@@ -255,7 +255,7 @@ export default function AiCharactersScreen() {
         brief: `Write a natural, engaging Esogram caption for the attached ${googleDrivePreview.mimeType.startsWith('video/') ? 'video' : 'photo'} named “${googleDrivePreview.name}”. Do not claim details that cannot be established from the filename. Return only the caption.`,
       });
       setGoogleDriveCaption(generated.draft);
-      setNotice(`${googleDrivePreview.name} downloaded from Google Drive and saved to Esogram for ${character.name}. Review the caption before publishing.`);
+      setNotice(`${googleDrivePreview.name} compressed from ${(Number(result.originalSize ?? 0) / (1024 * 1024)).toFixed(1)} MB to ${(Number(result.size ?? 0) / (1024 * 1024)).toFixed(1)} MB, then saved to Esogram for ${character.name}. Review the caption before publishing.`);
     } catch (problem) {
       setError(message(problem));
     } finally {
@@ -1962,7 +1962,7 @@ export default function AiCharactersScreen() {
                   <View style={{ gap: 12 }}>
                     <View style={styles.row}>
                       <Ionicons name="checkmark-circle" size={26} color="#16A34A" />
-                      <View style={styles.grow}><Text style={{ color: theme.text, fontWeight: '800' }}>Saved to Esogram</Text><Text style={{ color: theme.textMuted }}>{googleDriveAttached.fileName} · {googleDriveAttached.characterName}</Text></View>
+                      <View style={styles.grow}><Text style={{ color: theme.text, fontWeight: '800' }}>Saved to Esogram</Text><Text style={{ color: theme.textMuted }}>{googleDriveAttached.fileName} · {googleDriveAttached.characterName}</Text><Text style={{ color: theme.textMuted }}>Compressed {(googleDriveAttached.originalSize / (1024 * 1024)).toFixed(1)} MB to {(googleDriveAttached.size / (1024 * 1024)).toFixed(1)} MB</Text></View>
                     </View>
                     <Text style={{ color: theme.text, fontWeight: '700' }}>Auto-generated caption · Edit before publishing</Text>
                     {input('Caption', googleDriveCaption, setGoogleDriveCaption, 2200, true)}

@@ -194,7 +194,7 @@ export const aiCharacters = {
       `${adminPath}/google-drive/files?${new URLSearchParams({ ...(parentId ? { parentId } : {}) })}`
     ),
   googleDriveAttach: (fileId: string, characterId: string) =>
-    write<{ attached: boolean; alreadyAttached: boolean; id: string; characterId?: string; fileName?: string; size?: number; mediaKey?: string; mimeType?: string }>(
+    write<{ attached: boolean; alreadyAttached: boolean; id: string; characterId?: string; fileName?: string; size?: number; originalSize?: number; compressionSavingsPercent?: number; mediaKey?: string; mimeType?: string }>(
       `${adminPath}/google-drive/attach`, 'POST', { fileId, characterId }, 180000
     ),
   googleDriveDisconnect: () =>
