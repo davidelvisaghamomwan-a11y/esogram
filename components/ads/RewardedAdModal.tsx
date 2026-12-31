@@ -7,6 +7,7 @@ import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native
 import { auth } from '@/lib/firebase';
 import { createAdRewardSession, fetchAdRewardSession, recordAdImpression } from '@/lib/adsApi';
 import { getMobileAds } from '@/lib/ads/mobileAds';
+import { useNotificationStore } from '@/store/notificationStore';
 import type { AdReward } from '@/config/ads';
 
 type Props = {
@@ -29,6 +30,8 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
     if (!visible || !reward) return;
     let active = true;
     let adShown = false;
+    let clientEarned = false;
+    let adClosed = false;
     const unsubscribe: (() => void)[] = [];
     completedRef.current = false;
     setMessage('Preparing a rewarded video…');
@@ -45,14 +48,16 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
       const adEvents = ads?.AdEventType;
       const userId = auth?.currentUser?.uid;
       if (!Rewarded || !rewardEvents || !adEvents || !userId) {
-        setMessage('A signed-in native app with the AdMob SDK is required. No credits were added.');
+        useNotificationStore.getState().flash('A signed-in native app with AdMob is required');
+        onCloseRef.current();
         return;
       }
 
       const session = await createAdRewardSession();
       if (!active) return;
       if (!session) {
-        setMessage('A rewarded video is unavailable right now. No credits were added.');
+        useNotificationStore.getState().flash('A rewarded video is unavailable right now');
+        onCloseRef.current();
         return;
       }
 
@@ -79,6 +84,7 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
         }),
         ad.addAdEventListener(rewardEvents.EARNED_REWARD, async () => {
           if (!active || completedRef.current) return;
+          clientEarned = true;
           setMessage('Checking your reward securely…');
           // Google's SSV callback can arrive after the client-side reward event.
           // Never grant locally; wait until the Worker confirms the signed callback.
@@ -88,17 +94,25 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
               completedRef.current = true;
               onRewardedRef.current(reward);
               setMessage('Your AI credit has been added.');
+              if (adClosed) onCloseRef.current();
               return;
             }
             await new Promise((resolve) => setTimeout(resolve, 1000));
           }
-          if (active) setMessage('Your advert finished. Verification is still pending; your balance will update automatically.');
+          if (active) {
+            setMessage('Your advert finished. Verification is still pending; your balance will update automatically.');
+            if (adClosed) onCloseRef.current();
+          }
         }),
         ad.addAdEventListener(adEvents.CLOSED, () => {
-          if (active) onCloseRef.current();
+          adClosed = true;
+          if (active && !clientEarned) onCloseRef.current();
         }),
         ad.addAdEventListener(adEvents.ERROR, () => {
-          if (active) setMessage('The advert could not load. Please try again later.');
+          if (active) {
+            useNotificationStore.getState().flash('The advert could not load. Please try again later.');
+            onCloseRef.current();
+          }
         })
       );
 
@@ -106,7 +120,10 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
     };
 
     void start().catch(() => {
-      if (active) setMessage('The advert could not start. No credits were added.');
+      if (active) {
+        useNotificationStore.getState().flash('The advert could not start. No credits were added.');
+        onCloseRef.current();
+      }
     });
 
     return () => {
