@@ -9,8 +9,10 @@ const DEFAULT_CONFIG = Object.freeze({
   aiGenerationReward: 1,
 });
 
+let configSchemaReady;
+
 async function ensureConfigTable(env) {
-  await env.DB.prepare(`
+  if (!configSchemaReady) configSchemaReady = env.DB.prepare(`
     CREATE TABLE IF NOT EXISTS platform_ad_config (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       config_json TEXT NOT NULL,
@@ -18,6 +20,7 @@ async function ensureConfigTable(env) {
       updated_at TEXT NOT NULL
     )
   `).run();
+  await configSchemaReady;
 }
 
 export async function readPlatformAdConfig(env) {
