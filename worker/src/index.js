@@ -2,6 +2,7 @@ import { OPEN_LUT_SOURCES } from './online-lut-sources.js';
 import { MAX_VIDEO_UPLOAD_BYTES } from './mediaLimits.js';
 import { AR_ENGINE_FILES, AR_EFFECTS, AR_EFFECT_CATEGORIES, arEffectManifest, arEffectThumbnailSvg } from '../../lib/arEffectCatalog.js';
 import { d1AdminRoutes } from './d1-admin.js';
+import { platformAdConfigRoutes, readPlatformAdConfig } from './ad-config.js';
 import { r2AdminRoutes } from './r2-admin.js';
 import { AUTO_MUSIC_SCHEMA, pruneAutoMusic, readAutoMusicDismissal, recommendAutoMusic, saveAutoMusicDismissal } from './auto-music.js';
 import { bindAiFollowAdmin } from './ai-admin-follow.js';
@@ -12135,6 +12136,10 @@ async function deliverAds(request,env) {
   const viewer=await requireUser(request,env), url=new URL(request.url);
   const placement=String(url.searchParams.get('placement')||'FEED').toUpperCase();
   if(!['FEED','REELS','STORY','EXPLORE'].includes(placement)) throw new HttpError(400,'invalid_placement','Unsupported ad placement');
+  const platformConfig = await readPlatformAdConfig(env);
+  if ((placement === 'FEED' && !platformConfig.homeFeedEnabled) || (placement === 'REELS' && !platformConfig.reelsEnabled)) {
+    return json({ ads: [] });
+  }
   const staff=await isStaffAccount(env,viewer.email);
   const settings=await adSettingsFor(env,viewer.id);
   // Premium accounts never receive ads. Staff still receive them for monitoring.
@@ -12253,20 +12258,24 @@ async function adConfigRoute(request, env) {
   for (const [key, name] of Object.entries(names)) {
     if (env[key]) units[name] = String(env[key]);
   }
+  const config = await readPlatformAdConfig(env);
   return json({
     units,
     placements: {
-      feedEvery: 5,
-      reelsEvery: 8,
+      feedEnabled: config.homeFeedEnabled,
+      reelsEnabled: config.reelsEnabled,
+      rewardedEnabled: config.rewardedEnabled,
+      feedEvery: config.feedEvery,
+      reelsEvery: config.reelsEvery,
       showBannerIn: ['feed', 'profile', 'shop'],
       hideBannerIn: ['live', 'reels', 'stories', 'camera'],
       interstitialMinGapMs: 3 * 60 * 1000,
     },
     rewards: [
-      { type: 'COINS', amount: 50, label: '+50 Coins', unit: 'rewardedCoins' },
-      { type: 'AI_GENERATION', amount: 1, label: '+1 AI Generation', unit: 'rewardedAI' },
+      { type: 'COINS', amount: config.coinReward, label: '+' + config.coinReward + ' Coins', unit: 'rewardedCoins' },
+      { type: 'AI_GENERATION', amount: config.aiGenerationReward, label: '+' + config.aiGenerationReward + ' AI Generation' + (config.aiGenerationReward === 1 ? '' : 's'), unit: 'rewardedAI' },
     ],
-    dailyRewardLimit: AD_DAILY_REWARD_LIMIT,
+    dailyRewardLimit: config.dailyRewardLimit,
   });
 }
 
@@ -12341,7 +12350,11 @@ async function adRewardClaimRoute(request, env) {
   if (!adUnitId) throw new HttpError(400, 'missing_ad_unit', 'Say which ad unit was watched');
   if (!AD_PLACEMENTS.has(placement)) throw new HttpError(400, 'invalid_placement', 'Unsupported ad placement');
   if (!AD_REWARD_TYPES.has(rewardType)) throw new HttpError(400, 'invalid_reward', 'Choose coins or an AI generation');
-  const amount = rewardType === 'COINS' ? 50 : 1;
+  const platformConfig = await readPlatformAdConfig(env);
+  if (!platformConfig.rewardedEnabled || platformConfig.dailyRewardLimit === 0) {
+    throw new HttpError(403, 'rewarded_ads_disabled', 'Rewarded ads are currently unavailable');
+  }
+  const amount = rewardType === 'COINS' ? platformConfig.coinReward : platformConfig.aiGenerationReward;
   const day = now().slice(0, 10);
   const coins = await coinsFor(env, user.id);
   const credits = await adCreditsFor(env, user.id);
@@ -12351,7 +12364,7 @@ async function adRewardClaimRoute(request, env) {
     user.id,
     day
   );
-  if (Number(used?.total ?? 0) >= AD_DAILY_REWARD_LIMIT) {
+  if (Number(used?.total ?? 0) >= platformConfig.dailyRewardLimit) {
     return json({
       granted: false,
       alreadyClaimed: true,
@@ -12403,7 +12416,7 @@ async function adRewardClaimRoute(request, env) {
     rewardAmount: amount,
     balance,
     aiCredits,
-    remainingToday: AD_DAILY_REWARD_LIMIT - Number(used?.total ?? 0) - 1,
+    remainingToday: platformConfig.dailyRewardLimit - Number(used?.total ?? 0) - 1,
   });
 }
 
@@ -17574,6 +17587,7 @@ async function removePlaylistItem(request, env, params) {
 }
 
 const ROUTES = [
+  ...platformAdConfigRoutes({ requireAdmin, json, HttpError }),
   ...d1AdminRoutes({ requireAdmin, json, HttpError }),
   ...r2AdminRoutes({ requireAdmin, json }),
   ...aiCharacterRoutes({ requireAdmin: requireAiCharacterAdmin, requirePlatformAdmin, adminEmail: ADMIN_EMAIL, currentUser, all, one, run, json, HttpError, now, generateText: openaiText, generateImage: openaiCharacterImage, inBackground }),
