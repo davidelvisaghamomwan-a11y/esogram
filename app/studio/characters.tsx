@@ -240,7 +240,7 @@ export default function AiCharactersScreen() {
     setError('');
     setNotice('');
     try {
-      const result = await aiCharacters.googleDriveAttach(googleDrivePreview.id, character.id);
+      const result = await aiCharacters.googleDriveAttach(googleDrivePreview, character.id);
       setGoogleDrivePreview(null);
       setGoogleDriveChoosingCharacter(false);
       setNotice(result.alreadyAttached
