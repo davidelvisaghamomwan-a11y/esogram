@@ -1,5 +1,5 @@
 import { OPEN_LUT_SOURCES } from './online-lut-sources.js';
-import { createAdRewardSession, getAdRewardSession, adMobRewardSsv } from './ad-rewards.js';
+import { createAdRewardSession, getAdRewardSession, adMobRewardSsv, getAdminAiCreditBudget } from './ad-rewards.js';
 import { MAX_VIDEO_UPLOAD_BYTES } from './mediaLimits.js';
 import { AR_ENGINE_FILES, AR_EFFECTS, AR_EFFECT_CATEGORIES, arEffectManifest, arEffectThumbnailSvg } from '../../lib/arEffectCatalog.js';
 import { d1AdminRoutes } from './d1-admin.js';
@@ -17556,6 +17556,7 @@ const ROUTES = [
   ['GET', /^\/api\/ads$/, listMyAds],
   ['GET', /^\/api\/ads\/delivery$/, deliverAds],
   ['GET', /^\/api\/ads\/config$/, adConfigRoute],
+  ['GET', /^\/api\/admin\/ai-credit-budget$/, (r,e)=>getAdminAiCreditBudget(r,e,requireModerator)],
   ['POST', /^\/api\/ads\/impression$/, adImpressionRoute],
   ['POST', /^\/api\/ads\/click$/, adClickRoute],
   ['POST', /^\/api\/ads\/reward\/sessions$/, (r,e)=>createAdRewardSession(r,e,requireUser)],
