@@ -16,6 +16,7 @@ import { cancelAiUpload, enqueueAiPost, resumeAiUploads, retryAiUpload } from '@
 import { useAiUploadStore } from '@/store/aiUploadStore';
 import { useStaffStore } from '@/store/staffStore';
 import { AiCharacterPostBrowser } from '@/components/AiCharacterPostBrowser';
+import { AiCharacterMusicPicker } from '@/components/ai/AiCharacterMusicPicker';
 import { BulkScheduleCard } from '@/components/ai/BulkScheduleCard';
 import { groupCharacterProfiles, isCharacterFolderOpen, toggleOpenCharacterFolder } from '@/lib/characterProfileFolders';
 import type { BulkCharacterTarget } from '@/lib/aiBulkSchedule';
@@ -55,7 +56,7 @@ const CREATE_SECTIONS: { key: CreateSection; label: string }[] = [
 
 export default function AiCharactersScreen() {
   const theme = useTheme();
-  const { gutter, contentMax, safeBottom } = useLayout();
+  const { gutter, contentMax, safeBottom, width: layoutWidth } = useLayout();
   const [characters, setCharacters] = useState<AiCharacter[]>([]);
   const [managed, setManaged] = useState<ManagedAiCharacter[] | null>(null);
   const [adminFollow, setAdminFollow] = useState<AiAdminFollowCheck | null>(null);
@@ -622,6 +623,15 @@ export default function AiCharactersScreen() {
       setVideo(null);
       setPhotos(selectedPhotos);
     } catch (problem) { setError(message(problem)); }
+  }
+  function movePostPhoto(index: number, direction: -1 | 1) {
+    setPhotos((current) => {
+      const next = [...current];
+      const target = index + direction;
+      if (target < 0 || target >= next.length) return current;
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
   }
   async function selectPostVideo() {
     try {
@@ -1546,48 +1556,95 @@ export default function AiCharactersScreen() {
               </View>
               {selected ? (
                 <>
-                  {input('What should the AI write about?', brief, setBrief, 600, true)}
-                  {button('Generate draft', () => void perform(async () => {
-                    const result = await aiCharacters.draft({
-                      kind: open ? 'reply' : 'post', characterId: selected.id, postId: open?.id, brief,
-                    });
-                    setDraft(result.draft);
-                  }), !brief.trim())}
-                  {!open ? button('Generate and schedule 7 days', () => void perform(generateAndScheduleWeek), false) : null}
-                  {!open ? <Text style={{ color: theme.textMuted }}>Generates seven original AI images and captions, one per day, starting at the date and time below. Image generation may take several minutes. They are scheduled on Esogram, not Instagram.</Text> : null}
-                  {input(open ? 'Edit reply draft' : 'Edit post draft', draft, setDraft, 500, true)}
-                  {!open && <>
-                    {button(photos.length ? 'Change post photos' : 'Choose post photos', () => void selectPostPhotos())}
-                    {button(video ? 'Change post video' : 'Choose post video', () => void selectPostVideo())}
-                    {photos.length > 0 && <ScrollView horizontal accessibilityLabel="Selected post photos">
-                      {photos.map((photo, index) => <View key={`${photo.uri}-${index}`} style={styles.selectedPhoto}>
-                        <Image source={{ uri: photo.uri }} accessibilityLabel={`Selected photo ${index + 1}`} style={styles.avatarPreview} />
-                        {button(`Remove photo ${index + 1}`, () => setPhotos((current) => current.filter((_, i) => i !== index)), false, false, true)}
-                      </View>)}
-                    </ScrollView>}
-                    {video ? <View style={styles.actions}>
-                      <Text style={{ color: theme.text }} numberOfLines={1}>Video: {video.fileName}</Text>
-                      {button('Remove post video', () => { setVideo(null); setAudioId(''); setAudioName(''); setAudioArtist(''); }, false, false, true)}
-                    </View> : null}
-                    {video ? <>
-                      <Text style={{ color: theme.textMuted }}>Music in this video is added to the Esogram music catalog automatically. Song details are optional.</Text>
-                      {input('Song name (optional)', audioName, setAudioName, 160)}
-                      {input('Artist (optional)', audioArtist, setAudioArtist, 160)}
-                      {input('Existing catalogue track ID (optional)', audioId, setAudioId, 96)}
-                    </> : null}
-                    <View style={styles.actions}>
-                      {button('Post now', () => setScheduleEnabled(false), false, !scheduleEnabled)}
-                      {button('Schedule for later', () => setScheduleEnabled(true), false, scheduleEnabled)}
+                  <View style={[styles.composerGrid, layoutWidth >= 980 && styles.composerGridWide]}>
+                    <View style={[styles.composerPane, layoutWidth >= 980 && styles.composerCaptionPaneWide]}>
+                      {input(open ? 'What should the reply say?' : 'Caption direction (optional)', brief, setBrief, 600, true)}
+                      {button(open ? 'Generate reply' : 'Generate caption', () => void perform(async () => {
+                        const result = await aiCharacters.draft({
+                          kind: open ? 'reply' : 'caption',
+                          characterId: selected.id,
+                          postId: open?.id,
+                          brief: brief.trim() || 'Write a natural, engaging caption for this photo post or carousel. Match the character voice. Do not invent specific visual details.',
+                        });
+                        setDraft(result.draft);
+                      }))}
+                      {!open ? <Text style={{ color: theme.textMuted, fontSize: 12, lineHeight: 17 }}>
+                        The caption uses the character’s profile and your direction. Review and edit it before publishing.
+                      </Text> : null}
+                      {!open ? button('Generate and schedule 7 days', () => void perform(generateAndScheduleWeek), false) : null}
+                      {!open ? <Text style={{ color: theme.textMuted }}>Generates seven original AI images and captions, one per day, starting at the date and time below. Image generation may take several minutes. They are scheduled on Esogram, not Instagram.</Text> : null}
+                      {input(open ? 'Edit reply' : 'Edit caption', draft, setDraft, 500, true)}
                     </View>
-                    {scheduleEnabled ? <>
-                      <Text style={{ color: theme.textMuted }}>Use the local date and time on your device (24-hour clock). Posts normally publish within five minutes; paused characters wait until resumed.</Text>
-                      {input('Date (YYYY-MM-DD)', scheduleDate, setScheduleDate, 10)}
-                      {input('Time (HH:MM)', scheduleTime, setScheduleTime, 5)}
-                      {localScheduleToIso(scheduleDate, scheduleTime) ? <Text style={{ color: theme.textMuted }}>
-                        {`Scheduled for ${new Date(localScheduleToIso(scheduleDate, scheduleTime)!).toLocaleString()} (${Intl.DateTimeFormat().resolvedOptions().timeZone || 'local time'})`}
-                      </Text> : <Text style={{ color: theme.textMuted }}>Enter a valid future date and time.</Text>}
-                    </> : null}
-                  </>}
+
+                    {!open ? (
+                      <View style={[styles.composerPane, layoutWidth >= 980 && styles.composerMediaPaneWide]}>
+                        <Text style={[styles.heading, { color: theme.text }]}>Carousel photos</Text>
+                        {button(photos.length ? 'Change photos' : 'Select multiple photos', () => void selectPostPhotos())}
+                        {button(video ? 'Change post video' : 'Choose one video instead', () => void selectPostVideo())}
+                        {photos.length > 0 ? <>
+                          <Text style={{ color: theme.textMuted, fontSize: 12 }}>Move photos to change their order. The first photo is the cover.</Text>
+                          <Image source={{ uri: photos[0].uri }} accessibilityLabel="Carousel cover preview" style={styles.carouselCoverPreview} />
+                          <ScrollView horizontal accessibilityLabel="Selected carousel photos" contentContainerStyle={styles.carouselThumbs}>
+                            {photos.map((photo, index) => (
+                              <View key={`${photo.uri}-${index}`} style={styles.selectedPhoto}>
+                                <Image source={{ uri: photo.uri }} accessibilityLabel={`Carousel photo ${index + 1}`} style={styles.carouselThumb} />
+                                <Text style={{ color: theme.text, fontSize: 11, fontWeight: '700' }}>{index === 0 ? 'Cover' : `Slide ${index + 1}`}</Text>
+                                <View style={styles.photoControls}>
+                                  <Pressable accessibilityRole="button" accessibilityLabel={`Move photo ${index + 1} earlier`} disabled={index === 0 || busy}
+                                    onPress={() => movePostPhoto(index, -1)} style={styles.photoOrderButton}>
+                                    <Ionicons name="chevron-up" size={18} color={index === 0 ? theme.textMuted : theme.text} />
+                                  </Pressable>
+                                  <Pressable accessibilityRole="button" accessibilityLabel={`Move photo ${index + 1} later`} disabled={index === photos.length - 1 || busy}
+                                    onPress={() => movePostPhoto(index, 1)} style={styles.photoOrderButton}>
+                                    <Ionicons name="chevron-down" size={18} color={index === photos.length - 1 ? theme.textMuted : theme.text} />
+                                  </Pressable>
+                                  <Pressable accessibilityRole="button" accessibilityLabel={`Remove photo ${index + 1}`} disabled={busy}
+                                    onPress={() => setPhotos((current) => current.filter((_, i) => i !== index))} style={styles.photoOrderButton}>
+                                    <Ionicons name="close" size={18} color={theme.danger} />
+                                  </Pressable>
+                                </View>
+                              </View>
+                            ))}
+                          </ScrollView>
+                        </> : <Text style={{ color: theme.textMuted }}>Select two or more photos to create a carousel. One photo creates a regular photo post.</Text>}
+                        {video ? <View style={styles.actions}>
+                          <Text style={{ color: theme.text }} numberOfLines={1}>Video: {video.fileName}</Text>
+                          {button('Remove video', () => { setVideo(null); setAudioId(''); setAudioName(''); setAudioArtist(''); }, false, false, true)}
+                        </View> : null}
+                      </View>
+                    ) : null}
+
+                    {!open ? (
+                      <View style={[styles.composerPane, layoutWidth >= 980 && styles.composerSettingsPaneWide]}>
+                        {photos.length > 0 ? (
+                          <AiCharacterMusicPicker
+                            value={audioId && audioName && audioArtist ? { audioId, audioName, audioArtist } : null}
+                            onSelect={(track) => { setAudioId(track.audioId); setAudioName(track.audioName); setAudioArtist(track.audioArtist); }}
+                            onClear={() => { setAudioId(''); setAudioName(''); setAudioArtist(''); }}
+                          />
+                        ) : null}
+                        {video ? <>
+                          <Text style={{ color: theme.textMuted }}>For video, add catalogue details only when that music is already present in the video.</Text>
+                          {input('Song name (optional)', audioName, setAudioName, 160)}
+                          {input('Artist (optional)', audioArtist, setAudioArtist, 160)}
+                          {input('Existing catalogue track ID (optional)', audioId, setAudioId, 96)}
+                        </> : null}
+                        <View style={styles.actions}>
+                          {button('Post now', () => setScheduleEnabled(false), false, !scheduleEnabled)}
+                          {button('Schedule for later', () => setScheduleEnabled(true), false, scheduleEnabled)}
+                        </View>
+                        {scheduleEnabled ? <>
+                          <Text style={{ color: theme.textMuted }}>Use your device’s local date and time (24-hour clock). Posts normally publish within five minutes; paused characters wait until resumed.</Text>
+                          {input('Date (YYYY-MM-DD)', scheduleDate, setScheduleDate, 10)}
+                          {input('Time (HH:MM)', scheduleTime, setScheduleTime, 5)}
+                          {localScheduleToIso(scheduleDate, scheduleTime) ? <Text style={{ color: theme.textMuted }}>
+                            {`Scheduled for ${new Date(localScheduleToIso(scheduleDate, scheduleTime)!).toLocaleString()} (${Intl.DateTimeFormat().resolvedOptions().timeZone || 'local time'})`}
+                          </Text> : <Text style={{ color: theme.textMuted }}>Enter a valid future date and time.</Text>}
+                        </> : null}
+                      </View>
+                    ) : null}
+                  </View>
+
                   {button(open ? 'Publish reply' : scheduleEnabled ? 'Schedule post' : 'Publish post', () => {
                     if (busy) return;
                     if (open) {
@@ -1608,8 +1665,6 @@ export default function AiCharactersScreen() {
                       }
                       when = iso;
                     }
-                    // Saved now and uploaded in the background: the composer is
-                    // free at once and the same layout stays on screen.
                     enqueueAiPost({
                       characterId: selected.id,
                       characterName: selected.name,
@@ -1617,7 +1672,7 @@ export default function AiCharactersScreen() {
                       photos,
                       video,
                       scheduledAt: when ?? null,
-                      soundtrack: video && (audioId.trim() || audioName.trim() || audioArtist.trim())
+                      soundtrack: audioId.trim() || (video && (audioName.trim() || audioArtist.trim()))
                         ? { audioId, audioName, audioArtist }
                         : undefined,
                       previewUri: photos[0]?.uri ?? null,
@@ -2064,6 +2119,16 @@ const styles = StyleSheet.create({
   navItem: { flex: 1, minWidth: 0, minHeight: 56, alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 4 },
   navIndicator: { position: 'absolute', top: 0, width: 22, height: 3, borderRadius: 2 },
   quickLabel: { fontSize: 11, fontWeight: '700' },
+  composerGrid: { gap: 16 },
+  composerGridWide: { flexDirection: 'row', alignItems: 'flex-start' },
+  composerPane: { gap: 10, minWidth: 0 },
+  composerCaptionPaneWide: { flex: 1.25 },
+  composerMediaPaneWide: { flex: 1.15 },
+  composerSettingsPaneWide: { flex: 1 },
+  carouselCoverPreview: { width: '100%', maxWidth: 260, aspectRatio: 4 / 5, borderRadius: 16, alignSelf: 'center' },
+  carouselThumbs: { gap: 8, paddingVertical: 4, paddingRight: 8 },
+  carouselThumb: { width: 78, height: 96, borderRadius: 10 },
+  photoOrderButton: { width: 34, height: 36, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(127,127,127,0.12)' },
   selectedPhoto: { marginRight: 8, alignItems: 'center', gap: 4 },
   photoControls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   postPhoto: { width: '100%', aspectRatio: 1 },
