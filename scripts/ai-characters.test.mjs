@@ -765,6 +765,10 @@ if (preview) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       'drive-library-test', 'folder-aasiya', driveVideoKey, 'drive-test.mp4', 'video/mp4',
       driveVideoBytes.length, 'google_drive', 'drive-source-test', '2026-12-12T00:00:00.000Z');
+  const driveStatus = await call('GET', `${admin}/google-drive/attach-status?fileId=drive-source-test`);
+  assert.deepEqual(driveStatus.characterIds, ['folder-aasiya']);
+  const driveStatusEmpty = await call('GET', `${admin}/google-drive/attach-status?fileId=unknown-drive-file`);
+  assert.deepEqual(driveStatusEmpty.characterIds, []);
   const driveLibrary = await call('GET', `${admin}/folder-aasiya/google-drive/library`);
   assert.equal(driveLibrary.items.length, 1);
   assert.equal(driveLibrary.items[0].id, 'drive-library-test');
