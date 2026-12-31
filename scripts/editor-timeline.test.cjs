@@ -198,7 +198,7 @@ test('keeps each source, trim and clip order and applies overlays in output time
   assert.deepEqual(plan.options.overlays, [{ imageUri: 'file:///title.png', startMs: 1000, endMs: 2500, opacity: 1 }]);
   assert.equal(plan.options.speed, 2);
   assert.equal(plan.options.cameraVolume, 0.4);
-  assert.deepEqual([plan.options.width, plan.options.height, plan.options.maxFrameRate], [1080, 1920, 30]);
+  assert.deepEqual([plan.options.width, plan.options.height, plan.options.maxFrameRate], [1080, 1440, 30]);
   assert.throws(() => editor.makeTimelineExportPlan({ ...project, clips: [clip('bad', 5, 4)] }, []), /invalid trim/i);
 });
 
@@ -600,7 +600,7 @@ test('photo position requires the updated native bridge and validates its inputs
 test('mixes music into the rendered timeline and removes its intermediate; mix failure never returns an unedited clip', async () => {
   const editor = load();
   assert.deepEqual(await editor.renderEditorTimeline(project, []), {
-    uri: 'file:///mixed.mp4', durationSec: 2.5, width: 1080, height: 1920,
+    uri: 'file:///mixed.mp4', durationSec: 2.5, width: 1080, height: 1440,
   });
   assert.deepEqual(editor.mixCalls[0], [
     'file:///joined.mp4', 'music',
