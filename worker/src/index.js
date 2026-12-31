@@ -12251,7 +12251,7 @@ async function adConfigRoute(request, env) {
     ADMOB_BANNER_SHOP: 'bannerShop',
     ADMOB_INTERSTITIAL_PUBLISH: 'interstitialPublish',
     ADMOB_INTERSTITIAL_LIVE_END: 'interstitialLiveEnd',
-    ADMOB_REWARDED_AI: 'rewardedAI',
+    ADMOB_REWARDED_AI: 'ca-app-pub-3940256099942544/5224354917',
     ADMOB_REWARDED_COINS: 'rewardedCoins',
     ADMOB_NATIVE_FEED: 'nativeFeed',
     ADMOB_NATIVE_REELS: 'nativeReels',
