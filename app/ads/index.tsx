@@ -15,6 +15,9 @@ import { useTheme } from '@/lib/theme';
 import { useAdStore } from '@/store/adStore';
 import { goBack } from '@/utils/navigation';
 
+const AD_PREVIEW_ENABLED =
+  __DEV__ || process.env.EXPO_PUBLIC_ENABLE_AD_PREVIEW === 'true';
+
 export default function AdsHomeScreen() {
   const theme = useTheme();
   const layout = useLayout();
@@ -86,7 +89,7 @@ export default function AdsHomeScreen() {
           detail="Your impressions, clicks and rewards"
           onPress={() => router.push('/ads/earnings' as never)}
         />
-        {__DEV__ ? (
+        {AD_PREVIEW_ENABLED ? (
           <Row
             icon="eye-outline"
             title="Preview ad placements"
