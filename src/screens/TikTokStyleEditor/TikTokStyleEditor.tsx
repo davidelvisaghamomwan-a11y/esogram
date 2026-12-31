@@ -69,7 +69,7 @@ import { musicSegmentMaxStart, musicSegmentSelection, photoMusicSelection, resto
 import { DEFAULT_PHOTO_RETOUCH, GLAM_GLOW_RETOUCH, normalizePhotoRetouch, photoRetouchOverlays, type PhotoRetouch } from '@/lib/media/photoRetouch';
 import { photoAdjustmentDetail, photoAdjustmentOverlays, photoAdjustmentStyle } from '@/lib/media/photoAdjustments';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
-import { STORY_VIDEO_SECONDS, storyClip, storyCutNotice } from '@/lib/media/storyCut';
+import { STORY_VIDEO_SECONDS, storyClip, storyCutNotice, storyDuration } from '@/lib/media/storyCut';
 import { exportStoryCut } from '@/lib/media/exportStoryCut';
 import { uploadMessageFile, uploadStoryMedia, validateMedia } from '@/lib/uploads';
 import { assertNoUnsupportedSpeedCurves } from '@/lib/media/curveAvailability';
