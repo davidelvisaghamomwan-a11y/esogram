@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { auth } from '@/lib/firebase';
-import { createAdRewardSession, fetchAdRewardSession, recordAdImpression } from '@/lib/adsApi';
+import { cancelAdRewardSession, createAdRewardSession, fetchAdRewardSession, recordAdImpression } from '@/lib/adsApi';
 import { getMobileAds } from '@/lib/ads/mobileAds';
 import { useNotificationStore } from '@/store/notificationStore';
 import type { AdReward } from '@/config/ads';
@@ -32,6 +32,12 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
     let adShown = false;
     let clientEarned = false;
     let adClosed = false;
+    let activeSessionId: string | null = null;
+    const cancelPendingSession = () => {
+      if (activeSessionId && !clientEarned && !completedRef.current) {
+        void cancelAdRewardSession(activeSessionId);
+      }
+    };
     const unsubscribe: (() => void)[] = [];
     completedRef.current = false;
     setMessage('Preparing a rewarded video…');
@@ -61,6 +67,7 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
         return;
       }
 
+      activeSessionId = session.sessionId;
       const ad = Rewarded.createForAdRequest(session.adUnitId, {
         serverSideVerificationOptions: {
           userId: session.userId,
@@ -106,10 +113,14 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
         }),
         ad.addAdEventListener(adEvents.CLOSED, () => {
           adClosed = true;
-          if (active && !clientEarned) onCloseRef.current();
+          if (active && !clientEarned) {
+            cancelPendingSession();
+            onCloseRef.current();
+          }
         }),
         ad.addAdEventListener(adEvents.ERROR, () => {
           if (active) {
+            cancelPendingSession();
             useNotificationStore.getState().flash('The advert could not load. Please try again later.');
             onCloseRef.current();
           }
@@ -121,6 +132,7 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
 
     void start().catch(() => {
       if (active) {
+        cancelPendingSession();
         useNotificationStore.getState().flash('The advert could not start. No credits were added.');
         onCloseRef.current();
       }
@@ -128,6 +140,7 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
 
     return () => {
       active = false;
+      cancelPendingSession();
       unsubscribe.forEach((remove) => remove());
     };
   }, [reward, visible]);
