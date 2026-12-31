@@ -1,5 +1,5 @@
 import { OPEN_LUT_SOURCES } from './online-lut-sources.js';
-import { createAdRewardSession, getAdRewardSession, adMobRewardSsv, getAdminAiCreditBudget } from './ad-rewards.js';
+import { createAdRewardSession, getAdRewardSession, cancelAdRewardSession, adMobRewardSsv, getAdminAiCreditBudget } from './ad-rewards.js';
 import { MAX_VIDEO_UPLOAD_BYTES } from './mediaLimits.js';
 import { AR_ENGINE_FILES, AR_EFFECTS, AR_EFFECT_CATEGORIES, arEffectManifest, arEffectThumbnailSvg } from '../../lib/arEffectCatalog.js';
 import { d1AdminRoutes } from './d1-admin.js';
@@ -17561,6 +17561,7 @@ const ROUTES = [
   ['POST', /^\/api\/ads\/click$/, adClickRoute],
   ['POST', /^\/api\/ads\/reward\/sessions$/, (r,e)=>createAdRewardSession(r,e,requireUser)],
   ['GET', /^\/api\/ads\/reward\/sessions\/(?<id>[^/]+)$/, (r,e,p)=>getAdRewardSession(r,e,requireUser,p.id)],
+  ['POST', /^\/api\/ads\/reward\/sessions\/(?<id>[^/]+)\/cancel$/, (r,e,p)=>cancelAdRewardSession(r,e,requireUser,p.id)],
   ['GET', /^\/api\/webhooks\/admob\/rewarded$/, adMobRewardSsv],
   ['POST', /^\/api\/ads\/reward\/claim$/, adRewardClaimRoute],
   ['GET', /^\/api\/ads\/earnings$/, adEarningsRoute],
