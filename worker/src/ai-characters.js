@@ -1209,24 +1209,30 @@ async function downloadMedia(urls, kind, deadline) {
         redirect: 'follow',
         signal: instagramTimeout(40000, deadline),
       };
-      // Cloudflare Image Resizing runs at the edge before the bytes enter R2.
-      // Imported profile photos, post photos, carousel slides and story covers
-      // all pass through this same path. If the zone does not have image
-      // transformations enabled, retry the source URL without the cf option;
-      // never mislabel an untransformed response as WebP.
-      let response;
+      // Cloudflare Images binding for server-side photo compression.
+      // If the IMAGES binding is not configured, reject saving the original photo.
       if (kind === 'image') {
-        try {
-          response = await fetch(url, {
-            ...request,
-            cf: { image: { width: 2560, fit: 'scale-down', quality: 82, format: 'webp' } },
-          });
-          const transformedType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-          if (!response.ok || transformedType !== 'image/webp') {
-            response = await fetch(url, request);
-          }
-        } catch {
-          response = await fetch(url, request);
+        if (!env.IMAGES) {
+          throw new HttpError(503, 'image_compression_unavailable', 'Cloudflare Images binding is not configured. The original photo was not saved.');
+        }
+        const sourceResponse = await fetch(url, {
+          headers: { 'user-agent': 'Mozilla/5.0 (compatible; EsogramImport/1.0)', accept: '*/*' },
+          redirect: 'follow',
+          signal: instagramTimeout(40000, deadline),
+        });
+        if (!sourceResponse.ok || !sourceResponse.body) {
+          await sourceResponse.body?.cancel?.();
+          throw new HttpError(502, 'google_drive_download_failed', 'Google Drive could not download this photo.');
+        }
+        const transformed = await env.IMAGES
+          .input(sourceResponse.body)
+          .transform({ width: 2560, fit: 'scale-down' })
+          .output({ format: 'image/webp', quality: 82 });
+        response = transformed.response();
+        const contentType = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        if (!response.ok || contentType !== 'image/webp') {
+          await response.body?.cancel?.();
+          throw new HttpError(503, 'image_compression_failed', 'Cloudflare Images transformation failed. The original photo was not saved.');
         }
       } else {
         response = await fetch(url, request);
