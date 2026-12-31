@@ -2,6 +2,12 @@ name: Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      ad_preview:
+        description: 'Build a test APK with the temporary ad placement preview visible'
+        required: false
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
   push:
@@ -30,6 +36,9 @@ jobs:
     env:
       CI: '1'
       EXPO_NO_TELEMETRY: '1'
+      # Only manual builds with ad_preview=true expose the temporary preview.
+      # Pull-request and main release builds keep this disabled.
+      EXPO_PUBLIC_ENABLE_AD_PREVIEW: ${{ inputs.ad_preview && 'true' || 'false' }}
       EXPO_PUBLIC_API_URL: https://esogram-api.davidelvisaghamomwan.workers.dev
       # Firebase Authentication web config. These four values are public: they
       # ship inside every app install. Repository secrets win when they exist;
