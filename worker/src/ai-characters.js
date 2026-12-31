@@ -3492,7 +3492,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       }
       return json({ files: filesData.files || [], nextPageToken: filesData.nextPageToken || null });
     }],
-    ['GET', /^\/api\/admin\/ai-characters\/(?<id>[\\w-]+)\/google-drive\/library$/, asAdmin(async (_request, env, params) => {
+    ['GET', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/google-drive\/library$/, asAdmin(async (_request, env, params) => {
       const character = await one(env, 'SELECT id FROM ai_characters WHERE id=?', params.id);
       if (!character) throw missing();
       const items = await all(env, `SELECT id, character_id, media_key, file_name, mime_type, file_size, source, created_at
