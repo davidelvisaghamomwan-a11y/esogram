@@ -151,6 +151,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const isPremium = useAdStore((state) => state.isPremium);
   const hiddenAds = useAdStore((state) => state.hiddenAds);
   const mutedAdvertisers = useAdStore((state) => state.mutedAdvertisers);
+  const runtimeAdConfig = useAdStore((state) => state.runtimeConfig);
   const dataSaver = useFeedVideoStore((state) => state.dataSaver);
   const load = useReelsStore((state) => state.load);
   const setCurrentIndex = useReelsStore((state) => state.setCurrentIndex);
@@ -399,7 +400,8 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   // anchors, after at least 8 organic reels. No anchor is added without an
   // available ad, so the list never shows an empty or placeholder ad page.
   // Premium accounts never see ads. Admin and moderator accounts still do.
-  const showAds = !profileMode && (canModerate || (!adsRemoved && !isPremium));
+  const showAds = !profileMode && runtimeAdConfig?.placements.reelsEnabled !== false && (canModerate || (!adsRemoved && !isPremium));
+  const reelsAdFrequency = runtimeAdConfig?.placements.reelsEvery ?? 8;
   const pages = useMemo<FeedPage[]>(() => {
     const result: FeedPage[] = [];
     const anchors = getReelAdAnchors();
@@ -623,9 +625,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   // progress across a refresh or reopen.
   useEffect(() => {
     if (profileMode || !showAds || currentPage?.kind !== 'reel') return;
-    const { anchored } = recordDisplayedReel(currentPage.reel.id, availableAds.length > 0);
+    const { anchored } = recordDisplayedReel(currentPage.reel.id, availableAds.length > 0 && showAds, reelsAdFrequency);
     if (anchored) setAdSessionVersion((value) => value + 1);
-  }, [availableAds.length, currentPage, profileMode, showAds]);
+  }, [availableAds.length, currentPage, profileMode, showAds, reelsAdFrequency]);
   const impressionId = focused && appActive && !profileMode ? currentReel?.id : undefined;
   useEffect(() => {
     if (impressionId) sendRankingSignal({ postId: impressionId, signal: 'impression' });
