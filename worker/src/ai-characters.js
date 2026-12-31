@@ -3492,6 +3492,13 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       }
       return json({ files: filesData.files || [], nextPageToken: filesData.nextPageToken || null });
     }],
+    ['GET', /^\/api\/admin\/ai-characters\/google-drive\/attach-status$/, asAdmin(async (request, env) => {
+      const fileId = new URL(request.url).searchParams.get('fileId') || '';
+      if (!/^[a-zA-Z0-9_-]{1,200}$/.test(fileId)) throw new HttpError(400, 'invalid_drive_file', 'The Google Drive file ID is invalid.');
+      const rows = await all(env, `SELECT character_id FROM ai_character_media_library
+        WHERE source='google_drive' AND source_file_id=?`, fileId);
+      return json({ characterIds: rows.map((row) => row.character_id) });
+    })],
     ['GET', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/google-drive\/library$/, asAdmin(async (_request, env, params) => {
       const character = await one(env, 'SELECT id FROM ai_characters WHERE id=?', params.id);
       if (!character) throw missing();
