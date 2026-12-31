@@ -30,6 +30,9 @@ export type AdEarnings = {
 export type AdConfig = {
   units: Record<string, string>;
   placements: {
+    feedEnabled: boolean;
+    reelsEnabled: boolean;
+    rewardedEnabled: boolean;
     feedEvery: number;
     reelsEvery: number;
     showBannerIn: string[];
