@@ -167,7 +167,7 @@ export const aiCharacters = {
   /** Send a direct message to one character and get its reply. */
   chat: (character: string, message: string, history: { role: 'user' | 'assistant'; content: string }[] = []) =>
     write<{ reply: string }>(`/api/ai/characters/${encodeURIComponent(character)}/chat`, 'POST', { message, history }, 60000),
-  draft: (input: { kind: 'bio' | 'post' | 'reply'; brief: string; name?: string; characterId?: string; postId?: string }) =>
+  draft: (input: { kind: 'bio' | 'post' | 'reply' | 'caption'; brief: string; name?: string; characterId?: string; postId?: string }) =>
     write<{ draft: string }>(`${adminPath}/draft`, 'POST', input, 60000),
   create: async (input: { handle: string; name: string; bio: string }, photo?: PickedMedia | null) => {
     // Compress the avatar to WebP on the device before the small multipart call.
