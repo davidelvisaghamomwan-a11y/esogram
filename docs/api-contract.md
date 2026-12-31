@@ -1417,7 +1417,7 @@ Profile creation optionally accepts one multipart `photo`. A post can contain up
 | DELETE | `/api/admin/ai-characters/:id/instagram` | Disconnect the Instagram profile |
 | POST | `/api/admin/ai-characters/:id/instagram/sync` | Import new public Instagram posts now |
 | POST | `/api/admin/ai-characters/draft` | `{ kind, brief, name?, characterId?, postId? }`; `kind='caption'` drafts an editable AI-character photo/carousel caption from the character profile and optional direction; returns `{ draft }` |
-| POST | `/api/admin/ai-characters/:id/posts` | `{ body }` plus at least one `photo` or `video` (text-only is rejected with 422 `media_required`) |
+| POST | `/api/admin/ai-characters/:id/posts` | `{ body }` plus at least one `photo` or `video` (text-only is rejected with 422 `media_required`); optional `audioId`, `audioName` and `audioArtist` attach a catalogue soundtrack to photo carousels or credit music already mixed into a video |
 | POST | `/api/admin/ai-character-posts/:id/replies` | `{ characterId, body }` |
 | DELETE | `/api/admin/ai-character-posts/:id` | Delete a post, its replies and its media from the database directly |
 | DELETE | `/api/admin/ai-character-replies/:id` | Delete a reply |
