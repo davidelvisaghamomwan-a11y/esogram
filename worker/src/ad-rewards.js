@@ -16,7 +16,9 @@ let cachedKeys = null;
 let cachedKeysAt = 0;
 
 function decodeBase64(value) {
-  const binary = atob(value.replace(/-/g, '+').replace(/_/g, '/'));
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - normalized.length % 4) % 4);
+  const binary = atob(padded);
   return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
 
@@ -79,30 +81,32 @@ async function getVerifierKey(keyId) {
 
 async function verifyAdMobCallback(url) {
   const query = url.search.slice(1);
-  const signatureMarker = '&signature=';
-  const signatureAt = query.lastIndexOf(signatureMarker);
-  if (signatureAt < 0 || !query.endsWith('&key_id=')) {
-    // key_id has a value, so parse its position without normalizing the signed text.
-    const marker = '&signature=';
-    const at = query.lastIndexOf(marker);
-    if (at < 0) throw new Error('Missing signature');
-    const suffix = query.slice(at + marker.length);
-    const keyMarker = '&key_id=';
-    const keyAt = suffix.indexOf(keyMarker);
-    if (keyAt < 0 || suffix.indexOf(keyMarker, keyAt + 1) >= 0) throw new Error('Missing key id');
-    const signatureText = suffix.slice(0, keyAt);
-    const keyId = suffix.slice(keyAt + keyMarker.length);
-    if (!signatureText || !/^\\d+$/.test(keyId)) throw new Error('Malformed signature metadata');
-    const signedBytes = new TextEncoder().encode(query.slice(0, at));
-    const key = await getVerifierKey(keyId);
-    return crypto.subtle.verify(
-      { name: 'ECDSA', hash: 'SHA-256' },
-      key,
-      derToRaw(decodeBase64(signatureText)),
-      signedBytes
-    );
+  const marker = '&signature=';
+  const signatureAt = query.lastIndexOf(marker);
+  if (signatureAt < 0) throw new Error('Missing signature');
+
+  const suffix = query.slice(signatureAt + marker.length);
+  const keyMarker = '&key_id=';
+  const keyAt = suffix.indexOf(keyMarker);
+  if (keyAt < 0 || suffix.indexOf(keyMarker, keyAt + 1) >= 0) {
+    throw new Error('Missing or duplicated key id');
   }
-  throw new Error('Malformed AdMob callback');
+
+  const signatureText = suffix.slice(0, keyAt);
+  const keyId = suffix.slice(keyAt + keyMarker.length);
+  if (!signatureText || !/^\\d+$/.test(keyId)) {
+    throw new Error('Malformed signature metadata');
+  }
+
+  // Preserve the exact raw query bytes preceding signature.
+  const signedBytes = new TextEncoder().encode(query.slice(0, signatureAt));
+  const key = await getVerifierKey(keyId);
+  return crypto.subtle.verify(
+    { name: 'ECDSA', hash: 'SHA-256' },
+    key,
+    derToRaw(decodeBase64(signatureText)),
+    signedBytes
+  );
 }
 
 export async function createAdRewardSession(request, env, requireUser) {
@@ -151,9 +155,14 @@ export async function createAdRewardSession(request, env, requireUser) {
 export async function getAdRewardSession(request, env, requireUser, sessionId) {
   const user = await requireUser(request, env);
   const row = await env.DB.prepare(
-    'SELECT status, rewarded_at FROM ad_reward_sessions WHERE id = ? AND user_id = ?'
+    'SELECT status, rewarded_at, expires_at FROM ad_reward_sessions WHERE id = ? AND user_id = ?'
   ).bind(String(sessionId ?? ''), user.id).first();
   if (!row) return json({ error: 'Reward session not found' }, 404);
+  if (row.status === 'pending' && Date.parse(row.expires_at) <= Date.now()) {
+    await env.DB.prepare("UPDATE ad_reward_sessions SET status = 'expired' WHERE id = ? AND status = 'pending'")
+      .bind(String(sessionId)).run();
+    row.status = 'expired';
+  }
   const credits = await env.DB.prepare(
     'SELECT ai_credits FROM user_ad_credits WHERE user_id = ?'
   ).bind(user.id).first();
