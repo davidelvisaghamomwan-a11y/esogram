@@ -14,6 +14,9 @@ import { goBack } from '@/utils/navigation';
 
 type PreviewTab = 'home' | 'reels' | 'rewarded';
 
+const AD_PREVIEW_ENABLED =
+  __DEV__ || process.env.EXPO_PUBLIC_ENABLE_AD_PREVIEW === 'true';
+
 const TABS: { key: PreviewTab; label: string }[] = [
   { key: 'home', label: 'Home feed' },
   { key: 'reels', label: 'Reels' },
@@ -25,8 +28,8 @@ export default function AdPlacementPreviewScreen() {
   const layout = useLayout();
   const [tab, setTab] = useState<PreviewTab>('home');
 
-  // Never expose this temporary route in a production build.
-  if (!__DEV__) return null;
+  // Available in development and explicitly opted-in preview APKs only.
+  if (!AD_PREVIEW_ENABLED) return null;
 
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: theme.background }]} edges={['top']}>
@@ -36,7 +39,7 @@ export default function AdPlacementPreviewScreen() {
         </Pressable>
         <View style={styles.headerCopy}>
           <Text style={[styles.title, { color: theme.text }]}>Advertising preview</Text>
-          <Text style={[styles.subtitle, { color: theme.textMuted }]}>Temporary · development only</Text>
+          <Text style={[styles.subtitle, { color: theme.textMuted }]}>{__DEV__ ? 'Temporary · development only' : 'Temporary · test build'}</Text>
         </View>
         <View style={styles.back} />
       </View>
