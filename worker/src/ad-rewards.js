@@ -173,6 +173,15 @@ export async function getAdRewardSession(request, env, requireUser, sessionId) {
   });
 }
 
+export async function cancelAdRewardSession(request, env, requireUser, sessionId) {
+  const user = await requireUser(request, env);
+  await env.DB.prepare(
+    `UPDATE ad_reward_sessions SET status = 'cancelled'
+       WHERE id = ? AND user_id = ? AND status = 'pending'`
+  ).bind(String(sessionId ?? ''), user.id).run();
+  return json({ ok: true });
+}
+
 export async function adMobRewardSsv(request, env) {
   const url = new URL(request.url);
   const params = url.searchParams;
