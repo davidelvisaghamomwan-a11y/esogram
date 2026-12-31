@@ -3464,7 +3464,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           : "'root' in parents and (mimeType contains 'image/' or mimeType contains 'video/') and trashed=false",
         pageSize: '100',
         orderBy: 'name',
-        fields: 'nextPageToken,files(id,name,mimeType,size,thumbnailLink,webViewLink,modifiedTime,parents)',
+        fields: 'nextPageToken,files(id,name,mimeType,size,thumbnailLink,webViewLink,modifiedTime,parents,imageMediaMetadata(width,height),videoMediaMetadata(width,height,durationMillis))',
       }).toString();
       const filesResponse = await fetch(driveUrl, { headers: { authorization: `Bearer ${tokenData.access_token}` } });
       const filesData = await filesResponse.json().catch(() => ({}));
@@ -3549,7 +3549,10 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       if (!isImage && !isVideo) throw new HttpError(415, 'unsupported_processed_media', 'The processed file must be a supported image or MP4 video.');
       const existing = await one(env, 'SELECT id FROM ai_character_media_library WHERE character_id=? AND source=? AND source_file_id=?',
         characterId, 'google_drive', fileId);
-      if (existing) return json({ attached: true, alreadyAttached: true, id: existing.id });
+      if (existing) {
+        await env.FILES.delete(mediaKey).catch(() => {});
+        return json({ attached: true, alreadyAttached: true, id: existing.id });
+      }
       const object = await env.FILES.head(mediaKey);
       if (!object) throw new HttpError(400, 'processed_media_missing', 'The compressed media was not found in storage.');
       const size = Number(object.size || 0);
