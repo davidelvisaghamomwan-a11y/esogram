@@ -95,7 +95,8 @@ export type ScheduledAiFolder = {
 export type InstagramImportUnavailable = { shortcode: string; kind: string; reason: string; url?: string | null };
 export type GoogleDriveFolder = { id: string; name: string; mimeType: 'application/vnd.google-apps.folder'; parents?: string[] };
 export type GoogleDriveFile = { id: string; name: string; mimeType: string; size?: string; thumbnailLink?: string; webViewLink?: string; modifiedTime?: string; parents?: string[] };
-export type GoogleDriveConnection = { connected: boolean; email: string | null; connectedAt: string | null };\nexport type GoogleDriveLibraryItem = { id: string; character_id: string; media_key: string; file_name: string; mime_type: string; file_size: number; source: string; created_at: string };
+export type GoogleDriveConnection = { connected: boolean; email: string | null; connectedAt: string | null };
+export type GoogleDriveLibraryItem = { id: string; character_id: string; media_key: string; file_name: string; mime_type: string; file_size: number; source: string; created_at: string };
 
 export type InstagramImportProfile = {
   username: string; fullName?: string | null; bio?: string | null; externalUrl?: string | null; avatar?: string | null;
