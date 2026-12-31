@@ -15,7 +15,7 @@ function streamTimeout(ms, deadline) {
 }
 
 export async function transcodeInstagramVideoToMp4(env, sourceUrl, deadline) {
-  const token = String(env.STREAM_API_TOKEN ?? '').trim();
+  const token = String(env.CLOUDFLARE_STREAM_API_TOKEN ?? '').trim();
   const accountId = String(env.CLOUDFLARE_ACCOUNT_ID ?? '').trim();
   if (!token || !accountId) return null;
   const base = `https://api.cloudflare.com/client/v4/accounts/${accountId}/stream`;
@@ -77,7 +77,7 @@ export async function transcodeInstagramVideoToMp4(env, sourceUrl, deadline) {
 
 /** Encode an authenticated Drive download with Stream, returning its MP4 for R2. */
 export async function transcodeVideoBytesToMp4(env, sourceBytes, sourceType, fileName = 'google-drive-import') {
-  const token = String(env.STREAM_API_TOKEN ?? '').trim();
+  const token = String(env.CLOUDFLARE_STREAM_API_TOKEN ?? '').trim();
   const accountId = String(env.CLOUDFLARE_ACCOUNT_ID ?? '').trim();
   if (!token || !accountId) return null;
   const base = `https://api.cloudflare.com/client/v4/accounts/${accountId}/stream`;

@@ -521,7 +521,7 @@ if (preview) {
   // unavailable media reporting, idempotency and exact counts.
   const originalFetch = globalThis.fetch;
   env.SERPAPI_API_KEY = 'local-test-key';
-  env.STREAM_API_TOKEN = 'stream-test-token';
+  env.CLOUDFLARE_STREAM_API_TOKEN = 'stream-test-token';
   env.CLOUDFLARE_ACCOUNT_ID = 'acct-test';
   const carouselPngA = Uint8Array.from([...png, 7]);
   const carouselPngB = Uint8Array.from([...png, 8]);

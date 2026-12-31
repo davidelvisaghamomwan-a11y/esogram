@@ -2993,6 +2993,8 @@ async function health(_request, env) {
       apify: Boolean(env.APIFY_TOKEN),
       gallery_dl: Boolean(String(env.GALLERY_DL_URL ?? '').trim() && String(env.GALLERY_DL_TOKEN ?? '').trim()),
       stream_api_token: Boolean(env.CLOUDFLARE_STREAM_API_TOKEN && env.CLOUDFLARE_ACCOUNT_ID),
+      images_binding: Boolean(env.IMAGES),
+      google_drive: Boolean(env.GOOGLE_DRIVE_CLIENT_ID && env.GOOGLE_DRIVE_CLIENT_SECRET && String(env.GOOGLE_DRIVE_TOKEN_ENCRYPTION_KEY || '').length >= 32),
       fcm_service_account: Boolean(env.FCM_SERVICE_ACCOUNT_JSON),
       // AI safety scan: media is scanned only when both flags below are true.
       sightengine: Boolean(env.SIGHTENGINE_API_USER && env.SIGHTENGINE_API_SECRET),

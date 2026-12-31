@@ -52,7 +52,7 @@ const objects = new Map();
 const env = {
   SERPAPI_API_KEY: 'test-key',
   APIFY_TOKEN: 'test-token',
-  STREAM_API_TOKEN: 'stream-test-token',
+  CLOUDFLARE_STREAM_API_TOKEN: 'stream-test-token',
   CLOUDFLARE_ACCOUNT_ID: 'acct-test',
   DB: {
     prepare(sql) {
