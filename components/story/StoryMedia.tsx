@@ -151,7 +151,10 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
           player={player}
           style={styles.fill}
           nativeControls={false}
-          surfaceType={surfaceType}
+          // A plain SurfaceView stays black under the viewer's filter layer on
+          // Android, while the clip itself is playing. A texture renders inside
+          // the view tree, so the filter and the story layers composite over it.
+          surfaceType={surfaceType ?? (Platform.OS === 'android' ? 'textureView' : undefined)}
           contentFit="cover"
           pointerEvents="none"
         />
