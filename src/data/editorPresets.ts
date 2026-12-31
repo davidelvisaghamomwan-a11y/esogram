@@ -121,10 +121,10 @@ export const FILTER_SECTIONS: { tab: FilterTab | 'Trending'; names: FilterName[]
   { tab: 'B&W', names: ['Darkroom', 'Old Movie', 'Moon', 'Mono'] },
 ];
 
-/** The tone curve of a filter at the fixed 90% strength. Any saved intensity is ignored. */
-export function filterLook(name: FilterName, _intensity?: number) {
+/** Tone curve of a filter at the chosen strength; the default 90 matches the previous fixed look. */
+export function filterLook(name: FilterName, intensity = 90) {
   const preset = FILTER_PRESETS.find((item) => item.name === name);
-  const k = 0.9;
+  const k = Math.max(0, Math.min(1, intensity / 100));
   if (!preset) return { brightness: 1, contrast: 1, saturation: 1, warmth: 0, fade: 0 };
   return {
     brightness: 1 + (preset.brightness - 1) * k,

@@ -440,6 +440,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
       const handle = me();
       const myId = useProfileStore.getState().users[handle]?.id;
       if (rows.length) mergeThreadPeerAvatars(rows);
+      const peerAvatars = new Map<string, string>();
       set((state) => {
         const threads = [...state.threads];
         const latestRequest = new Map<string, { id: string; status: string; createdAt: string; username?: string; avatarUrl?: string }>();
@@ -482,13 +483,21 @@ export const useDmStore = create<DmState>()((set, get) => ({
                 createdAt: row.created_at,
                 username: latestRequest.get(row.id)?.username,
                 incoming: true,
+                avatarUrl: latestRequest.get(row.id)?.avatarUrl,
               }
             : null;
           const listedFallback = listed ? { ...listed, incoming: true } : null;
           const rowRequest = row.request?.id
             ? { id: row.request.id, status: row.request.status ?? 'pending', createdAt: row.created_at, incoming }
             : null;
-          const request = listedRequest ?? listedFallback ?? rowRequest;
+          const request: {
+            id: string;
+            status: string;
+            createdAt: string;
+            username?: string;
+            avatarUrl?: string;
+            incoming?: boolean;
+          } | null = listedRequest ?? listedFallback ?? rowRequest;
           if (!fromCache) backgroundThreads.delete(row.id);
           const lastKind = row.last_kind ?? 'text';
           const action = row.last_story_action
@@ -509,6 +518,8 @@ export const useDmStore = create<DmState>()((set, get) => ({
           const lastPreview = row.last_message ? previewOf(previewMessage, row.last_sender === handle) : undefined;
           const lastPreviewAt = at;
           const lastPreviewLike = action === 'like';
+          const peerAvatar = row.peer?.avatar_url || request?.avatarUrl || undefined;
+          if (peerAvatar) peerAvatars.set(peer, peerAvatar);
           if (index >= 0) {
             if (fromCache) continue;
             const pending = request?.status === 'pending';
@@ -519,6 +530,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
               // Repair direct members when an earlier sync ran before the
               // signed-in profile handle was ready.
               members: handle && peer ? [handle, peer] : threads[index].members,
+              avatar: peerAvatar ?? threads[index].avatar,
               lastActivity: at,
               unread: state.activeThreadId === threads[index].id ? 0 : row.unread_count ?? threads[index].unread,
               lastPreview, lastPreviewAt, lastPreviewLike,
@@ -540,6 +552,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
             requestIncoming: pending ? request?.incoming : undefined,
             kind: 'direct',
             members: [handle, peer],
+            avatar: peerAvatar,
             createdAt: row.created_at,
             lastActivity: at,
             unread: Math.max(0, row.unread_count ?? 0),
@@ -560,12 +573,14 @@ export const useDmStore = create<DmState>()((set, get) => ({
           for (const [threadId, req] of latestRequest) {
             if (req.status !== 'pending' || !req.username || req.username === handle) continue;
             if (threads.some((item) => item.id === threadId || item.serverId === threadId)) continue;
+            if (req.avatarUrl) peerAvatars.set(req.username, req.avatarUrl);
             threads.push({
               id: threadId,
               serverId: threadId,
               requestId: req.id,
               kind: 'direct',
               members: [handle, req.username],
+              avatar: req.avatarUrl || undefined,
               createdAt: req.createdAt,
               lastActivity: req.createdAt,
               unread: 0,
@@ -582,6 +597,19 @@ export const useDmStore = create<DmState>()((set, get) => ({
         }
         return { threads: sortThreads(threads) };
       });
+      if (peerAvatars.size > 0) {
+        useProfileStore.setState((state) => {
+          let changed = false;
+          const nextUsers = { ...state.users };
+          for (const [username, avatar] of peerAvatars) {
+            const existing = nextUsers[username];
+            if (existing?.avatar === avatar) continue;
+            nextUsers[username] = { ...(existing ?? { username, name: username }), avatar } as typeof existing;
+            changed = true;
+          }
+          return changed ? { users: nextUsers } : state;
+        });
+      }
     }
   },
 
