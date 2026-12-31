@@ -21,6 +21,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { goBack } from '@/utils/navigation';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { pickMedia, uploadMedia } from '@/lib/uploads';
@@ -147,7 +148,7 @@ export default function AiToolScreen() {
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top', 'left', 'right']}>
       <ScrollView contentContainerStyle={{ padding: gutter, paddingBottom: safeBottom + 48, maxWidth: contentMax, width: '100%', alignSelf: 'center' }}>
         <View style={styles.header}>
-          <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Go back" style={styles.back}>
+          <Pressable onPress={() => goBack('/studio')} accessibilityRole="button" accessibilityLabel="Go back" style={styles.back}>
             <Ionicons name="chevron-back" size={26} color={theme.text} />
           </Pressable>
           <Text style={[styles.title, { color: theme.text }]}>{config.title}</Text>

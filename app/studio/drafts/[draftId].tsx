@@ -8,6 +8,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { goBack } from '@/utils/navigation';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useAiStudioStore } from '@/store/aiStudioStore';
@@ -37,7 +38,7 @@ export default function StudioDraftScreen() {
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top', 'left', 'right']}>
       <ScrollView contentContainerStyle={{ padding: gutter, paddingBottom: safeBottom + 40, maxWidth: contentMax, width: '100%', alignSelf: 'center' }}>
         <View style={styles.header}>
-          <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Go back" style={styles.back}>
+          <Pressable onPress={() => goBack('/studio')} accessibilityRole="button" accessibilityLabel="Go back" style={styles.back}>
             <Ionicons name="chevron-back" size={26} color={theme.text} />
           </Pressable>
           <Text style={[styles.title, { color: theme.text }]}>Draft</Text>
@@ -76,7 +77,7 @@ export default function StudioDraftScreen() {
             <Pressable
               onPress={() => {
                 void removeDraft(draft.id).then((ok) => { if (!ok) showDeleteError('draft'); });
-                router.back();
+                goBack('/studio');
               }}
               accessibilityRole="button"
               style={[styles.delete, { borderColor: theme.border }]}>
