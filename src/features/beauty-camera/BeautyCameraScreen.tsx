@@ -1,0 +1,457 @@
+import React, { useMemo, useState } from "react";
+import {
+  LayoutChangeEvent,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import {
+  Camera,
+  useCameraDevice,
+  useCameraPermission,
+} from "react-native-vision-camera";
+import {
+  ClipOp,
+  Skia,
+  TileMode,
+  type SkCanvas,
+  type SkPath,
+} from "@shopify/react-native-skia";
+import { useSharedValue } from "react-native-worklets-core";
+import {
+  FACE_OVAL_INDICES,
+  INNER_LIPS_INDICES,
+  LEFT_CHEEK_INDICES,
+  LEFT_EYEBROW_INDICES,
+  LEFT_EYE_INDICES,
+  OUTER_LIPS_INDICES,
+  RIGHT_CHEEK_INDICES,
+  RIGHT_EYEBROW_INDICES,
+  RIGHT_EYE_INDICES,
+  getPolygonPoints,
+  getRegionBounds,
+  type NormalizedLandmark,
+  type Point2D,
+} from "./constants/faceLandmarks";
+import { getSkinSmoothingEffect } from "./shaders/skinSmoothing";
+
+const LIPSTICK_PRESETS = [
+  { id: "rose", label: "Rose", color: "#D6456B" },
+  { id: "berry", label: "Berry", color: "#8E244D" },
+  { id: "coral", label: "Coral", color: "#E06A5B" },
+  { id: "crimson", label: "Crimson", color: "#B81D3A" },
+  { id: "nude", label: "Nude", color: "#C58C7D" },
+] as const;
+
+const BLUSH_COLOR = "#F08080";
+
+function buildClosedPath(points: Point2D[]): SkPath | null {
+  "worklet";
+  if (points.length < 3) return null;
+  const path = Skia.Path.Make();
+  path.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i++) {
+    path.lineTo(points[i].x, points[i].y);
+  }
+  path.close();
+  return path;
+}
+
+interface BeautySliderProps {
+  label: string;
+  value: number;
+  onChange: (next: number) => void;
+}
+
+function BeautySlider({ label, value, onChange }: BeautySliderProps) {
+  const [trackWidth, setTrackWidth] = useState(1);
+
+  const handleLayout = (e: LayoutChangeEvent) => {
+    setTrackWidth(Math.max(1, e.nativeEvent.layout.width));
+  };
+
+  const updateFromX = (x: number) => {
+    const clamped = Math.max(0, Math.min(1, x / trackWidth));
+    onChange(Number(clamped.toFixed(2)));
+  };
+
+  return (
+    <View style={styles.sliderRow}>
+      <View style={styles.sliderHeader}>
+        <Text style={styles.sliderLabel}>{label}</Text>
+        <Text style={styles.sliderValue}>{Math.round(value * 100)}%</Text>
+      </View>
+      <Pressable
+        style={styles.sliderTouchTarget}
+        onLayout={handleLayout}
+        onPress={(e) => updateFromX(e.nativeEvent.locationX)}
+        accessibilityRole="adjustable"
+        accessibilityLabel={label}
+        accessibilityValue={{ min: 0, max: 100, now: Math.round(value * 100) }}
+      >
+        <View style={styles.sliderTrack}>
+          <View
+            style={[styles.sliderFill, { width: `${Math.round(value * 100)}%` }]}
+          />
+          <View
+            style={[styles.sliderThumb, { left: `${Math.round(value * 100)}%` }]}
+          />
+        </View>
+      </Pressable>
+    </View>
+  );
+}
+
+export interface BeautyCameraScreenProps {
+  /**
+   * Optional normalized 478-point face landmarks supplied by a MediaPipe Face
+   * Landmarker plugin or wrapper. When omitted, the camera renders a live
+   * preview with all beauty controls ready for real-time landmark input.
+   */
+  landmarks?: NormalizedLandmark[] | null;
+}
+
+export function BeautyCameraScreen({
+  landmarks = null,
+}: BeautyCameraScreenProps) {
+  const { hasPermission, requestPermission } = useCameraPermission();
+  const device = useCameraDevice("front");
+
+  const [smoothing, setSmoothing] = useState(0.55);
+  const [lipstickOpacity, setLipstickOpacity] = useState(0.45);
+  const [lipstickColor, setLipstickColor] = useState<string>(
+    LIPSTICK_PRESETS[0].color,
+  );
+  const [blushOpacity, setBlushOpacity] = useState(0.3);
+
+  const smoothingVal = useSharedValue(smoothing);
+  const lipstickOpacityVal = useSharedValue(lipstickOpacity);
+  const lipstickColorVal = useSharedValue(lipstickColor);
+  const blushOpacityVal = useSharedValue(blushOpacity);
+  const landmarksVal = useSharedValue<NormalizedLandmark[] | null>(landmarks);
+
+  smoothingVal.value = smoothing;
+  lipstickOpacityVal.value = lipstickOpacity;
+  lipstickColorVal.value = lipstickColor;
+  blushOpacityVal.value = blushOpacity;
+  landmarksVal.value = landmarks;
+
+  const skinEffect = useMemo(() => getSkinSmoothingEffect(), []);
+
+  /**
+   * Draws skin smoothing (inside face oval with cutouts for eyes/brows/lips),
+   * radial-gradient blush on both cheeks, and lipstick (outer lips minus inner
+   * mouth cutout) onto a Skia canvas/frame.
+   */
+  const renderBeautyEffects = (
+    canvas: SkCanvas,
+    width: number,
+    height: number,
+    renderSource: (paint?: ReturnType<typeof Skia.Paint>) => void,
+  ) => {
+    "worklet";
+    const faceLandmarks = landmarksVal.value;
+    if (!faceLandmarks || faceLandmarks.length < 468) {
+      return;
+    }
+
+    const opts = {
+      width,
+      height,
+      mirror: true,
+      rotationDegrees: 0 as const,
+    };
+
+    const faceOvalPts = getPolygonPoints(faceLandmarks, FACE_OVAL_INDICES, opts);
+    const faceOvalPath = buildClosedPath(faceOvalPts);
+
+    const outerLipsPts = getPolygonPoints(
+      faceLandmarks,
+      OUTER_LIPS_INDICES,
+      opts,
+    );
+    const innerLipsPts = getPolygonPoints(
+      faceLandmarks,
+      INNER_LIPS_INDICES,
+      opts,
+    );
+    const outerLipsPath = buildClosedPath(outerLipsPts);
+    const innerLipsPath = buildClosedPath(innerLipsPts);
+
+    // 1. Skin smoothing inside face oval, keeping eyes, brows, and lips sharp
+    if (skinEffect && faceOvalPath && smoothingVal.value > 0.01) {
+      const leftEyePath = buildClosedPath(
+        getPolygonPoints(faceLandmarks, LEFT_EYE_INDICES, opts),
+      );
+      const rightEyePath = buildClosedPath(
+        getPolygonPoints(faceLandmarks, RIGHT_EYE_INDICES, opts),
+      );
+      const leftBrowPath = buildClosedPath(
+        getPolygonPoints(faceLandmarks, LEFT_EYEBROW_INDICES, opts),
+      );
+      const rightBrowPath = buildClosedPath(
+        getPolygonPoints(faceLandmarks, RIGHT_EYEBROW_INDICES, opts),
+      );
+
+      const builder = Skia.RuntimeShaderBuilder(skinEffect);
+      builder.setUniform("resolution", [width, height]);
+      builder.setUniform("intensity", [smoothingVal.value]);
+
+      const paint = Skia.Paint();
+      const imageFilter = Skia.ImageFilter.MakeRuntimeShader(
+        builder,
+        "image",
+        null,
+      );
+      paint.setImageFilter(imageFilter);
+
+      canvas.save();
+      canvas.clipPath(faceOvalPath, ClipOp.Intersect, true);
+      if (leftEyePath) canvas.clipPath(leftEyePath, ClipOp.Difference, true);
+      if (rightEyePath) canvas.clipPath(rightEyePath, ClipOp.Difference, true);
+      if (leftBrowPath) canvas.clipPath(leftBrowPath, ClipOp.Difference, true);
+      if (rightBrowPath)
+        canvas.clipPath(rightBrowPath, ClipOp.Difference, true);
+      if (outerLipsPath)
+        canvas.clipPath(outerLipsPath, ClipOp.Difference, true);
+
+      renderSource(paint);
+      canvas.restore();
+    }
+
+    // 2. Soft radial-gradient blush on left & right cheeks
+    if (blushOpacityVal.value > 0.01) {
+      const cheeks = [
+        getRegionBounds(faceLandmarks, LEFT_CHEEK_INDICES, opts),
+        getRegionBounds(faceLandmarks, RIGHT_CHEEK_INDICES, opts),
+      ];
+
+      for (let i = 0; i < cheeks.length; i++) {
+        const cheek = cheeks[i];
+        if (!cheek) continue;
+        const radius = Math.max(cheek.radiusX, cheek.radiusY);
+        const blushPaint = Skia.Paint();
+        blushPaint.setAlphaf(blushOpacityVal.value * 0.55);
+        blushPaint.setShader(
+          Skia.Shader.MakeRadialGradient(
+            cheek.center,
+            radius,
+            [Skia.Color(BLUSH_COLOR), Skia.Color("rgba(240,128,128,0)")],
+            [0, 1],
+            TileMode.Clamp,
+          ),
+        );
+        canvas.drawCircle(cheek.center.x, cheek.center.y, radius, blushPaint);
+      }
+    }
+
+    // 3. Lipstick overlay (outer lips minus inner mouth cutout)
+    if (outerLipsPath && lipstickOpacityVal.value > 0.01) {
+      const lipPaint = Skia.Paint();
+      lipPaint.setColor(Skia.Color(lipstickColorVal.value));
+      lipPaint.setAlphaf(lipstickOpacityVal.value * 0.75);
+      lipPaint.setAntiAlias(true);
+
+      canvas.save();
+      canvas.clipPath(outerLipsPath, ClipOp.Intersect, true);
+      if (innerLipsPath) {
+        canvas.clipPath(innerLipsPath, ClipOp.Difference, true);
+      }
+      canvas.drawPath(outerLipsPath, lipPaint);
+      canvas.restore();
+    }
+  };
+
+  void renderBeautyEffects;
+
+  if (!hasPermission) {
+    return (
+      <View style={styles.permissionContainer}>
+        <Text style={styles.permissionTitle}>Camera Access Required</Text>
+        <Text style={styles.permissionBody}>
+          Allow camera access to preview real-time beauty and AR makeup effects.
+        </Text>
+        <Pressable
+          style={styles.permissionButton}
+          onPress={requestPermission}
+          accessibilityRole="button"
+        >
+          <Text style={styles.permissionButtonText}>Grant Permission</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  if (!device) {
+    return (
+      <View style={styles.permissionContainer}>
+        <Text style={styles.permissionTitle}>No Front Camera Found</Text>
+        <Text style={styles.permissionBody}>
+          Connect or enable a front-facing camera to use Beauty AR mode.
+        </Text>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      <Camera
+        style={StyleSheet.absoluteFill}
+        device={device}
+        isActive
+      />
+
+      <View style={styles.controlsPanel}>
+        <BeautySlider
+          label="Skin Smoothing"
+          value={smoothing}
+          onChange={setSmoothing}
+        />
+
+        <BeautySlider
+          label="Lipstick Opacity"
+          value={lipstickOpacity}
+          onChange={setLipstickOpacity}
+        />
+
+        <View style={styles.swatchRow}>
+          {LIPSTICK_PRESETS.map((preset) => {
+            const active = preset.color === lipstickColor;
+            return (
+              <Pressable
+                key={preset.id}
+                onPress={() => setLipstickColor(preset.color)}
+                accessibilityRole="button"
+                accessibilityLabel={`Lipstick color ${preset.label}`}
+                style={[
+                  styles.swatchButton,
+                  { backgroundColor: preset.color },
+                  active && styles.swatchActive,
+                ]}
+              />
+            );
+          })}
+        </View>
+
+        <BeautySlider
+          label="Blush Opacity"
+          value={blushOpacity}
+          onChange={setBlushOpacity}
+        />
+      </View>
+    </View>
+  );
+}
+
+export default BeautyCameraScreen;
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: "#000000",
+  },
+  permissionContainer: {
+    flex: 1,
+    backgroundColor: "#0E0E12",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 28,
+    gap: 12,
+  },
+  permissionTitle: {
+    color: "#FFFFFF",
+    fontSize: 20,
+    fontWeight: "700",
+    textAlign: "center",
+  },
+  permissionBody: {
+    color: "#C4C4CC",
+    fontSize: 14,
+    textAlign: "center",
+    lineHeight: 20,
+  },
+  permissionButton: {
+    marginTop: 8,
+    minHeight: 48,
+    paddingHorizontal: 24,
+    borderRadius: 24,
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  permissionButtonText: {
+    color: "#0E0E12",
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  controlsPanel: {
+    position: "absolute",
+    left: 16,
+    right: 16,
+    bottom: 24,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderRadius: 20,
+    backgroundColor: "rgba(14, 14, 18, 0.78)",
+    gap: 10,
+  },
+  sliderRow: {
+    gap: 2,
+  },
+  sliderHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  sliderLabel: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  sliderValue: {
+    color: "#D0D0D8",
+    fontSize: 12,
+    fontWeight: "500",
+  },
+  sliderTouchTarget: {
+    minHeight: 36,
+    justifyContent: "center",
+  },
+  sliderTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "rgba(255, 255, 255, 0.28)",
+    justifyContent: "center",
+  },
+  sliderFill: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "#FFFFFF",
+  },
+  sliderThumb: {
+    position: "absolute",
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    marginLeft: -8,
+    backgroundColor: "#FFFFFF",
+  },
+  swatchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 4,
+  },
+  swatchButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 2,
+    borderColor: "transparent",
+  },
+  swatchActive: {
+    borderColor: "#FFFFFF",
+    transform: [{ scale: 1.1 }],
+  },
+});

@@ -167,6 +167,15 @@
           "cameraPermission": "Esogram uses your camera to take pictures and videos.",
           "microphonePermission": "Esogram uses your microphone to record video."
         }
+      ],
+      [
+        "react-native-vision-camera",
+        {
+          "cameraPermissionText": "Esogram needs access to your camera for beauty and AR makeup effects.",
+          "enableMicrophonePermission": true,
+          "microphonePermissionText": "Esogram needs access to your microphone when recording video with AR effects.",
+          "enableFrameProcessors": true
+        }
       ]
     ],
     "extra": {
