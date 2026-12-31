@@ -3505,7 +3505,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         throw new HttpError(metadataResponse.status === 404 ? 404 : 502, 'google_drive_file_unavailable', 'Google Drive could not access this media file.');
       }
       const mimeType = String(metadata.mimeType || '').toLowerCase();
-      const isImage = /^image\/(?:jpeg|png|webp|gif)$/.test(mimeType);
+      const isImage = /^image\/(?:jpeg|png|webp|heic|heif)$/.test(mimeType);
       const isVideo = new Set(['video/mp4', 'video/quicktime', 'video/webm', 'video/3gpp']).has(mimeType);
       if (!isImage && !isVideo) throw new HttpError(415, 'unsupported_drive_media', 'Choose a JPEG, PNG, WebP, GIF or supported video.');
       const declaredSize = Number(metadata.size || 0);
@@ -3520,6 +3520,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const headers = new Headers({
         'content-type': mimeType,
         'cache-control': 'no-store',
+        ...CORS,
         'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(String(metadata.name || 'drive-media').replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 180))}`,
         'x-esogram-media-width': String(Number(metadata.videoMediaMetadata?.width || metadata.imageMediaMetadata?.width || 0)),
         'x-esogram-media-height': String(Number(metadata.videoMediaMetadata?.height || metadata.imageMediaMetadata?.height || 0)),
