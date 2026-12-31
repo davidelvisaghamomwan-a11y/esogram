@@ -222,3 +222,14 @@ export async function fetchAdRewardSession(
     return null;
   }
 }
+
+
+export async function cancelAdRewardSession(sessionId: string): Promise<void> {
+  await apiRequest(
+    `/api/ads/reward/sessions/${encodeURIComponent(sessionId)}/cancel`,
+    { method: 'POST' },
+    10000,
+    false,
+    true
+  ).catch(() => undefined);
+}
