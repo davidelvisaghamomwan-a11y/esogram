@@ -132,14 +132,26 @@ export async function createAdRewardSession(request, env, requireUser) {
     return json({ error: 'Daily reward limit reached' }, 429);
   }
 
+  const pending = await env.DB.prepare(
+    "SELECT id FROM ad_reward_sessions WHERE user_id = ? AND status = 'pending' LIMIT 1"
+  ).bind(user.id).first();
+  if (pending) return json({ error: 'A rewarded video is already in progress' }, 409);
+
   const sessionId = crypto.randomUUID();
   const sessionCreatedAt = new Date();
   const expiresAt = new Date(sessionCreatedAt.getTime() + SESSION_TTL_MS).toISOString();
-  await env.DB.prepare(
-    `INSERT INTO ad_reward_sessions
-      (id, user_id, ad_unit_id, placement, status, created_at, expires_at)
-     VALUES (?, ?, ?, 'ai_studio', 'pending', ?, ?)`
-  ).bind(sessionId, user.id, String(env.ADMOB_REWARDED_AI), sessionCreatedAt.toISOString(), expiresAt).run();
+  try {
+    await env.DB.prepare(
+      `INSERT INTO ad_reward_sessions
+        (id, user_id, ad_unit_id, placement, status, created_at, expires_at)
+       VALUES (?, ?, ?, 'ai_studio', 'pending', ?, ?)`
+    ).bind(sessionId, user.id, String(env.ADMOB_REWARDED_AI), sessionCreatedAt.toISOString(), expiresAt).run();
+  } catch (error) {
+    if (/unique/i.test(String(error?.message ?? error))) {
+      return json({ error: 'A rewarded video is already in progress' }, 409);
+    }
+    throw error;
+  }
 
   return json({
     sessionId,
