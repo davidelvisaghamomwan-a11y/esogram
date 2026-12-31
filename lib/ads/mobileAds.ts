@@ -11,7 +11,7 @@ type AdsModule = {
   BannerAd?: unknown;
   BannerAdSize?: unknown;
   InterstitialAd?: {
-    createForAdRequest: (unitId: string) => {
+    createForAdRequest: (unitId: string, options?: { serverSideVerificationOptions?: { userId: string; customData: string } }) => {
       load: () => void;
       show: () => void;
       addAdEventListener: (event: string, handler: () => void) => () => void;
@@ -25,6 +25,7 @@ type AdsModule = {
     };
   };
   RewardedAdEventType?: { LOADED: string; EARNED_REWARD: string };
+  AdEventType?: { CLOSED: string; ERROR: string; OPENED: string; CLICKED: string };
   AdEventType?: { LOADED: string; CLOSED: string; ERROR: string; OPENED: string; CLICKED: string };
   TestIds?: Record<string, string>;
 };
