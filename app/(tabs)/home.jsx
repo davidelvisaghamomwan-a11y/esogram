@@ -1288,7 +1288,7 @@ const Home = () => {
             <Ionicons
               name={unreadNotifications > 0 ? 'heart' : 'heart-outline'}
               size={28}
-              color={theme.heartAccent}
+              color={theme.text}
             />
             {unreadNotifications > 0 ? (
               <View style={[styles.badge, { backgroundColor: theme.heartAccent }]}>
