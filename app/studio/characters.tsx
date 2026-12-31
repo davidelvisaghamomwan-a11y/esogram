@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, BackHandler, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -22,6 +23,15 @@ import type { BulkCharacterTarget } from '@/lib/aiBulkSchedule';
 import { parseInstagramProfileInputs } from '@/lib/instagramProfileInput';
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Try again.';
+
+function IconTile({ name, colors }: { name: keyof typeof Ionicons.glyphMap; colors: [string, string] }) {
+  const theme = useTheme();
+  return (
+    <LinearGradient colors={colors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.iconTile}>
+      <Ionicons name={name} size={22} color={theme.overlayText} />
+    </LinearGradient>
+  );
+}
 
 type ImportResolverInfo = { serpApi: boolean; apify: boolean; galleryDl: boolean; instaloader?: boolean };
 type InstagramImportBatchItem = {
@@ -1003,10 +1013,6 @@ export default function AiCharactersScreen() {
               </Pressable>
             </View>
 
-                        {bulkCharacters.length ? (
-              <BulkScheduleCard characters={bulkCharacters} onQueued={refresh} />
-            ) : null}
-
             {importErrors.length ? (
               <View style={box}>
                 <Text style={[styles.heading, { color: theme.text }]}>Needs attention</Text>
@@ -1389,16 +1395,18 @@ export default function AiCharactersScreen() {
             )}
             {createSection === 'character' && (
               <>
-                <View style={{ gap: 6, paddingHorizontal: 2, paddingBottom: 4 }}>
-                  <Text style={[styles.title, { color: theme.text }]}>Create & Import</Text>
-                  <Text style={{ color: theme.textMuted }}>Build a character or import a public Instagram profile into Esogram.</Text>
-                </View>
+                <LinearGradient colors={[theme.gradientPurple, theme.gradientPink, theme.gradientOrange]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.heroCard}>
+                  <View style={[styles.heroChip, { backgroundColor: theme.overlayFill }]}>
+                    <Ionicons name="sparkles" size={13} color={theme.overlayText} />
+                    <Text style={[styles.heroChipText, { color: theme.overlayText }]}>AI STUDIO · CREATE</Text>
+                  </View>
+                  <Text style={[styles.heroTitle, { color: theme.overlayText }]}>Create & Import</Text>
+                  <Text style={[styles.heroCopy, { color: theme.overlayText }]}>Build a character, import a public Instagram profile, or schedule a batch of posts.</Text>
+                </LinearGradient>
 
-                <View style={[box, { borderRadius: 22, padding: 16 }]}>
+                <View style={[styles.colorCard, { backgroundColor: theme.aiSurface, borderColor: theme.ai }]}>
                   <View style={styles.row}>
-                    <View style={{ width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.ai + '22' }}>
-                      <Ionicons name="person-add-outline" size={23} color={theme.ai} />
-                    </View>
+                    <IconTile name="person-add-outline" colors={[theme.gradientPurple, theme.gradientPink]} />
                     <View style={styles.grow}>
                       <Text style={[styles.heading, { color: theme.text }]}>Create a character</Text>
                       <Text style={{ color: theme.textMuted }}>Create up to 50 characters. Review each draft before publishing.</Text>
@@ -1427,14 +1435,12 @@ export default function AiCharactersScreen() {
                   }), !name.trim() || !handle.trim() || !bio.trim()) : <Text style={{ color: theme.text }}>{importBatch && importBatch.length > 1 ? 'These characters were created by the profile import. Their imported posts are listed in Posts.' : 'This character was created by the profile import. Its imported posts are listed in Posts.'}</Text>}
                 </View>
 
-                <View style={[box, { borderRadius: 22, padding: 16 }]}>
+                <View style={[styles.colorCard, { backgroundColor: theme.earnSurface, borderColor: theme.checkInOrange }]}>
                   <Pressable accessibilityRole="button" accessibilityState={{ expanded: importOpen }}
                     accessibilityLabel="Import Instagram profiles"
                     onPress={() => setImportOpen((value) => !value)}
                     style={styles.row}>
-                    <View style={{ width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.ai + '22' }}>
-                      <Ionicons name="logo-instagram" size={23} color={theme.ai} />
-                    </View>
+                    <IconTile name="logo-instagram" colors={[theme.gradientOrange, theme.checkInOrange]} />
                     <View style={styles.grow}>
                       <Text style={[styles.heading, { color: theme.text }]}>Import Instagram profiles</Text>
                       <Text style={{ color: theme.textMuted }}>
@@ -1480,11 +1486,9 @@ export default function AiCharactersScreen() {
                   ) : null}
                 </View>
 
-                <View style={[box, { borderRadius: 22, padding: 16, gap: 12 }]}>
+                <View style={[styles.colorCard, { backgroundColor: theme.successSoft, borderColor: theme.success }]}>
                   <View style={styles.row}>
-                    <View style={{ width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.ai + '22' }}>
-                      <Ionicons name="logo-google" size={23} color={theme.ai} />
-                    </View>
+                    <IconTile name="logo-google" colors={[theme.success, theme.closeFriend]} />
                     <View style={styles.grow}>
                       <Text style={[styles.heading, { color: theme.text }]}>Google Drive</Text>
                       <Text style={{ color: theme.textMuted }}>
@@ -1539,6 +1543,12 @@ export default function AiCharactersScreen() {
                     </>
                   ) : button('Connect Google Drive', () => void perform(connectGoogleDrive))}
                 </View>
+
+                {bulkCharacters.length ? (
+                  <View style={[styles.colorCard, { backgroundColor: theme.accentSoft, borderColor: theme.accent }]}>
+                    <BulkScheduleCard characters={bulkCharacters} onQueued={refresh} />
+                  </View>
+                ) : null}
               </>
             )}
 
@@ -2116,4 +2126,11 @@ const styles = StyleSheet.create({
   progressTrack: { height: 6, borderRadius: 3, overflow: 'hidden', marginTop: 4 },
   progressFill: { height: 6, borderRadius: 3 },
   button: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 8, minHeight: 48, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center' },
+  colorCard: { borderWidth: 1, borderRadius: 22, padding: 16, gap: 12 },
+  iconTile: { width: 46, height: 46, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  heroCard: { borderRadius: 26, padding: 20, gap: 8, overflow: 'hidden' },
+  heroChip: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
+  heroChipText: { fontSize: 10, fontWeight: '900', letterSpacing: 1.2 },
+  heroTitle: { fontSize: 26, lineHeight: 31, fontWeight: '900' },
+  heroCopy: { fontSize: 13, lineHeight: 19, opacity: 0.92 },
 });
