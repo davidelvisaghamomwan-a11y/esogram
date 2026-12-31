@@ -121,7 +121,7 @@ function ReelsPreview() {
       </View>
       <View style={styles.reelCenter}>
         <Ionicons name="play-circle-outline" size={58} color={theme.overlayText} />
-        <Text style={styles.mediaHint}>Sponsored vertical video</Text>
+        <Text style={[styles.mediaHint, { color: theme.overlayText }]}>Sponsored vertical video</Text>
         <Text style={[styles.reelSub, { color: theme.overlayMuted }]}>A separate page between organic Reels</Text>
       </View>
       <View style={styles.reelFooter}>
@@ -201,16 +201,16 @@ const styles = StyleSheet.create({
   actionRow: { minHeight: 48, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 16 },
   bodyCopy: { fontSize: 12, lineHeight: 18, paddingHorizontal: 12, paddingBottom: 14 },
   reelCanvas: { minHeight: 590, borderRadius: 14, overflow: 'hidden', justifyContent: 'space-between', padding: 16 },
-  sponsoredPill: { alignSelf: 'flex-start', marginTop: 4, backgroundColor: theme.overlaySurface, borderRadius: 5, paddingHorizontal: 9, paddingVertical: 5 },
+  sponsoredPill: { alignSelf: 'flex-start', marginTop: 4, borderRadius: 5, paddingHorizontal: 9, paddingVertical: 5 },
   sponsoredText: { fontSize: 11, fontWeight: '800' },
   reelCenter: { alignItems: 'center', justifyContent: 'center', gap: 8, flex: 1 },
   reelSub: { fontSize: 11, textAlign: 'center' },
   reelFooter: { paddingRight: 58, gap: 8 },
   reelIdentity: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  reelAvatar: { width: 34, height: 34, borderRadius: 17, backgroundColor: theme.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
+  reelAvatar: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   reelName: { fontSize: 13, fontWeight: '800' },
   reelDescription: { fontSize: 12, lineHeight: 17 },
-  reelCta: { minHeight: 42, borderRadius: 8, backgroundColor: theme.surface, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  reelCta: { minHeight: 42, borderRadius: 8, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   reelCtaText: { fontSize: 12, fontWeight: '800' },
   reelRail: { position: 'absolute', right: 12, bottom: 112, alignItems: 'center', gap: 22 },
   rewardCard: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 14, padding: 12, gap: 14 },
