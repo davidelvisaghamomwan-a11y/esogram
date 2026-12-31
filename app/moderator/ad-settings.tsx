@@ -21,7 +21,7 @@ const DEFAULTS: AdConfig = {
   reelsEnabled: true,
   feedEvery: 5,
   reelsEvery: 8,
-  rewardedEnabled: true,
+  rewardedEnabled: false,
   dailyRewardLimit: 5,
   coinReward: 50,
   aiGenerationReward: 1,
@@ -115,12 +115,18 @@ export default function AdPlacementSettings() {
 
             <Text style={[s.section, { color: t.text }]}>Rewarded ads</Text>
             <View style={[s.card, { backgroundColor: t.surface, borderColor: t.border }]}>
-              {toggle('Rewarded ads', 'Allow users to opt in to a rewarded ad. No interstitial ads are enabled here.', 'rewardedEnabled')}
+              <View style={[s.field, { borderColor: t.border }]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[s.label, { color: t.text }]}>Rewarded ads</Text>
+                  <Text style={[s.hint, { color: t.textMuted }]}>Disabled until the Worker verifies a genuine ad-network reward callback. This cannot be switched on from the dashboard yet.</Text>
+                </View>
+                <Switch value={false} disabled />
+              </View>
               {numberField('Daily reward limit', 'dailyRewardLimit', 'Maximum total reward claims per account per day (0–10).')}
               {numberField('Coin reward', 'coinReward', 'Coins granted after a valid reward claim (1–500).')}
               {numberField('AI generation reward', 'aiGenerationReward', 'AI generations granted after a valid reward claim (1–5).')}
             </View>
-            <Text style={[s.notice, { color: t.textMuted }]}>Changes affect new ad delivery and reward claims. Existing campaign media and advertiser budgets are not changed. Full-screen interstitial ads remain disabled.</Text>
+            <Text style={[s.notice, { color: t.textMuted }]}>Changes affect new ad delivery and placement frequency. Rewarded ads stay disabled until server-side reward verification is implemented. Existing campaign media and advertiser budgets are not changed. Full-screen interstitial ads remain disabled.</Text>
             {!!error && <Text style={{ color: t.danger, marginTop: 12 }}>{error}</Text>}
             <Pressable disabled={saving} onPress={() => void save()} style={[s.save, { backgroundColor: t.accent, opacity: saving ? 0.6 : 1 }]}>
               {saving ? <ActivityIndicator color={t.onAccent} /> : <Text style={{ color: t.onAccent, fontWeight: '900' }}>Save global settings</Text>}
