@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { apiRequest } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
+import { useAdStore } from '@/store/adStore';
 
 type AdConfig = {
   homeFeedEnabled: boolean;
@@ -63,6 +64,7 @@ export default function AdPlacementSettings() {
         body: JSON.stringify(config),
       });
       setConfig({ ...DEFAULTS, ...result.config });
+      await useAdStore.getState().sync();
       Alert.alert('Saved', 'Global advertising settings have been updated.');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save ad settings');
