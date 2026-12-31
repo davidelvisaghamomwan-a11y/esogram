@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { auth } from '@/lib/firebase';
 import { cancelAdRewardSession, createAdRewardSession, fetchAdRewardSession, recordAdImpression } from '@/lib/adsApi';
-import { getMobileAds } from '@/lib/ads/mobileAds';
+import { getMobileAds, initializeMobileAds } from '@/lib/ads/mobileAds';
 import { useNotificationStore } from '@/store/notificationStore';
 import type { AdReward } from '@/config/ads';
 
@@ -55,6 +55,14 @@ export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props)
       const userId = auth?.currentUser?.uid;
       if (!Rewarded || !rewardEvents || !adEvents || !userId) {
         useNotificationStore.getState().flash('A signed-in native app with AdMob is required');
+        onCloseRef.current();
+        return;
+      }
+
+      const adsReady = await initializeMobileAds();
+      if (!active) return;
+      if (!adsReady) {
+        useNotificationStore.getState().flash('Ad consent is required before requesting a rewarded video');
         onCloseRef.current();
         return;
       }
