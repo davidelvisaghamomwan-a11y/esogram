@@ -3539,7 +3539,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const mimeType = String(input.mimeType || '').toLowerCase();
       if (!/^[a-zA-Z0-9_-]{1,200}$/.test(fileId)) throw new HttpError(400, 'invalid_drive_file', 'The Google Drive file ID is invalid.');
       if (!/^[a-zA-Z0-9_-]{1,200}$/.test(characterId)) throw new HttpError(400, 'invalid_character', 'Choose a valid AI character.');
-      if (!mediaKey.startsWith(`ai-character/${characterId}/`)) throw new HttpError(400, 'invalid_processed_media', 'Upload the compressed media to the selected character first.');
+      if (!mediaKey.startsWith(`ai-character/${admin.id}/`)) throw new HttpError(400, 'invalid_processed_media', 'Upload the compressed media using the signed-in staff account first.');
       const character = await one(env, 'SELECT id FROM ai_characters WHERE id=?', characterId);
       if (!character) throw new HttpError(404, 'character_not_found', 'The selected AI character is not active or no longer exists.');
       const connection = await one(env, 'SELECT user_id FROM ai_character_google_drive_connections WHERE user_id = ?', admin.id);
