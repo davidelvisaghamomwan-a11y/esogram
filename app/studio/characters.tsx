@@ -73,6 +73,9 @@ export default function AiCharactersScreen() {
   const [googleDrivePreview, setGoogleDrivePreview] = useState<GoogleDriveFile | null>(null);
   const [googleDriveChoosingCharacter, setGoogleDriveChoosingCharacter] = useState(false);
   const [googleDriveAttaching, setGoogleDriveAttaching] = useState(false);
+  const [googleDriveAttached, setGoogleDriveAttached] = useState<{ characterId: string; characterName: string; mediaKey: string; mimeType: string; fileName: string } | null>(null);
+  const [googleDriveCaption, setGoogleDriveCaption] = useState('');
+  const [googleDriveScheduleEnabled, setGoogleDriveScheduleEnabled] = useState(false);
 
   const [adminFollowOpen, setAdminFollowOpen] = useState(false);
   const [posts, setPosts] = useState<AiCharacterEntry[]>([]);
@@ -240,17 +243,37 @@ export default function AiCharactersScreen() {
     setNotice('');
     try {
       const result = await aiCharacters.googleDriveAttach(googleDrivePreview.id, character.id);
-      setGoogleDrivePreview(null);
+      if (!result.mediaKey) throw new Error('Google Drive finished without returning the saved media file. Please retry.');
+      setGoogleDriveAttached({ characterId: character.id, characterName: character.name, mediaKey: result.mediaKey, mimeType: result.mimeType || googleDrivePreview.mimeType, fileName: googleDrivePreview.name });
       setGoogleDriveChoosingCharacter(false);
-      setNotice(result.alreadyAttached
-        ? `${googleDrivePreview.name} is already attached to ${character.name}.`
-        : `${googleDrivePreview.name} attached to ${character.name}.`);
+      const generated = await aiCharacters.draft({
+        kind: 'post', characterId: character.id,
+        brief: `Write a natural, engaging Esogram caption for the attached ${googleDrivePreview.mimeType.startsWith('video/') ? 'video' : 'photo'} named “${googleDrivePreview.name}”. Do not claim details that cannot be established from the filename. Return only the caption.`,
+      });
+      setGoogleDriveCaption(generated.draft);
+      setNotice(`${googleDrivePreview.name} downloaded from Google Drive and saved to Esogram for ${character.name}. Review the caption before publishing.`);
     } catch (problem) {
       setError(message(problem));
     } finally {
       setGoogleDriveAttaching(false);
     }
   }, [googleDrivePreview, googleDriveAttaching]);
+
+  const publishGoogleDrivePost = async () => {
+    if (!googleDriveAttached) return;
+    const scheduledAt = googleDriveScheduleEnabled ? localScheduleToIso(scheduleDate, scheduleTime) : undefined;
+    if (googleDriveScheduleEnabled && !scheduledAt) throw new Error('Choose a valid future date and time.');
+    await aiCharacters.publishPrepared({
+      characterId: googleDriveAttached.characterId, body: googleDriveCaption.trim(),
+      ...(scheduledAt ? { scheduledAt } : {}),
+      ...(googleDriveAttached.mimeType.startsWith('video/') ? { videoKey: googleDriveAttached.mediaKey } : { mediaKeys: [googleDriveAttached.mediaKey] }),
+    });
+    const completed = googleDriveAttached;
+    setGoogleDriveAttached(null); setGoogleDrivePreview(null); setGoogleDriveChoosingCharacter(false); setGoogleDriveScheduleEnabled(false);
+    setPostsRevision((value) => value + 1);
+    await Promise.all([load().catch(() => {}), loadSchedule().catch(() => {})]);
+    setNotice(scheduledAt ? `${completed.fileName} is scheduled for ${new Date(scheduledAt).toLocaleString()}.` : `${completed.fileName} was published for ${completed.characterName}.`);
+  };
 
   useEffect(() => {
     if (managed === null) return;
@@ -1485,15 +1508,16 @@ export default function AiCharactersScreen() {
                           ))}
                           {googleDriveFiles.map((file) => {
                             const isVideo = file.mimeType.startsWith('video/');
+                            const isMedia = isVideo || file.mimeType.startsWith('image/');
                             return (
-                              <Pressable key={file.id} accessibilityRole={isVideo ? 'button' : undefined} disabled={!isVideo}
-                                accessibilityLabel={isVideo ? `Preview ${file.name}` : file.name}
+                              <Pressable key={file.id} accessibilityRole={isMedia ? 'button' : undefined} disabled={!isMedia}
+                                accessibilityLabel={isMedia ? `Preview ${file.name}` : file.name}
                                 onPress={() => { setGoogleDrivePreview(file); setGoogleDriveChoosingCharacter(false); }}
                                 style={[styles.row, { minHeight: 56, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}>
                                 <Ionicons name={isVideo ? 'videocam-outline' : 'image-outline'} size={22} color={theme.textMuted} />
                                 <View style={styles.grow}>
                                   <Text style={{ color: theme.text }} numberOfLines={1}>{file.name}</Text>
-                                  <Text style={{ color: theme.textMuted, fontSize: 12 }}>{isVideo ? 'Video · Tap to preview and attach' : 'Photo'}{file.size ? ` · ${(Number(file.size) / (1024 * 1024)).toFixed(1)} MB` : ''}</Text>
+                                  <Text style={{ color: theme.textMuted, fontSize: 12 }}>{isVideo ? 'Video · Tap to preview and attach' : isMedia ? 'Photo · Tap to preview and attach' : 'Unsupported file'}{file.size ? ` · ${(Number(file.size) / (1024 * 1024)).toFixed(1)} MB` : ''}</Text>
                                 </View>
                                 <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
                               </Pressable>
@@ -1911,46 +1935,60 @@ export default function AiCharactersScreen() {
       <Modal visible={Boolean(googleDrivePreview)} transparent animationType="slide" onRequestClose={() => {
         setGoogleDrivePreview(null);
         setGoogleDriveChoosingCharacter(false);
+        setGoogleDriveAttached(null);
       }}>
         <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: '#0009' }}>
           <View style={{ maxHeight: '88%', minHeight: '48%', borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 18, gap: 14, backgroundColor: theme.surface }}>
             <View style={styles.row}>
               <Text style={[styles.heading, styles.grow, { color: theme.text }]} numberOfLines={2}>
-                {googleDriveChoosingCharacter ? 'Choose an AI character' : 'Video preview'}
+                {googleDriveAttached ? 'Review and publish' : googleDriveChoosingCharacter ? 'Choose an AI character' : 'Google Drive preview'}
               </Text>
               <Pressable accessibilityRole="button" accessibilityLabel="Close preview" onPress={() => {
                 setGoogleDrivePreview(null);
                 setGoogleDriveChoosingCharacter(false);
+                setGoogleDriveAttached(null);
               }} style={styles.button}>
                 <Ionicons name="close" size={22} color={theme.text} />
               </Pressable>
             </View>
             {googleDrivePreview ? (
               <>
-                {!googleDriveChoosingCharacter ? (
+                {googleDriveAttached ? (
+                  <View style={{ gap: 12 }}>
+                    <View style={styles.row}>
+                      <Ionicons name="checkmark-circle" size={26} color="#16A34A" />
+                      <View style={styles.grow}><Text style={{ color: theme.text, fontWeight: '800' }}>Saved to Esogram</Text><Text style={{ color: theme.textMuted }}>{googleDriveAttached.fileName} · {googleDriveAttached.characterName}</Text></View>
+                    </View>
+                    <Text style={{ color: theme.text, fontWeight: '700' }}>Auto-generated caption · Edit before publishing</Text>
+                    {input('Caption', googleDriveCaption, setGoogleDriveCaption, 2200, true)}
+                    <View style={styles.actions}>
+                      <Pressable accessibilityRole="button" onPress={() => setGoogleDriveScheduleEnabled(false)} style={[styles.button, { borderColor: theme.border, backgroundColor: !googleDriveScheduleEnabled ? theme.aiSurface : theme.background }]}><Text style={{ color: theme.text, fontWeight: '700' }}>Publish now</Text></Pressable>
+                      <Pressable accessibilityRole="button" onPress={() => setGoogleDriveScheduleEnabled(true)} style={[styles.button, { borderColor: theme.border, backgroundColor: googleDriveScheduleEnabled ? theme.aiSurface : theme.background }]}><Text style={{ color: theme.text, fontWeight: '700' }}>Schedule</Text></Pressable>
+                    </View>
+                    {googleDriveScheduleEnabled ? <View style={{ gap: 8 }}>
+                      {input('Date (YYYY-MM-DD)', scheduleDate, setScheduleDate, 10)}
+                      {input('Time (HH:MM)', scheduleTime, setScheduleTime, 5)}
+                      <Text style={{ color: theme.textMuted }}>Uses your device's local time. The post appears in Scheduled.</Text>
+                    </View> : null}
+                    <Pressable accessibilityRole="button" disabled={googleDriveAttaching || !googleDriveCaption.trim()} onPress={() => void perform(publishGoogleDrivePost)} style={[styles.button, { minHeight: 48, borderColor: theme.ai, backgroundColor: theme.aiSurface }]}><Text style={{ color: theme.text, fontWeight: '800', textAlign: 'center' }}>{googleDriveScheduleEnabled ? 'Schedule post' : 'Publish post'}</Text></Pressable>
+                  </View>
+                ) : !googleDriveChoosingCharacter ? (
                   <>
                     <View style={{ minHeight: 180, maxHeight: 320, borderRadius: 14, overflow: 'hidden', backgroundColor: theme.background, alignItems: 'center', justifyContent: 'center' }}>
                       {googleDrivePreview.thumbnailLink ? (
                         <Image source={{ uri: googleDrivePreview.thumbnailLink }} resizeMode="contain" style={{ width: '100%', height: 260 }} />
                       ) : (
-                        <Ionicons name="videocam" size={64} color={theme.ai} />
+                        <Ionicons name={googleDrivePreview.mimeType.startsWith('video/') ? 'videocam' : 'image'} size={64} color={theme.ai} />
                       )}
                     </View>
                     <Text style={{ color: theme.text, fontWeight: '700' }} numberOfLines={2}>{googleDrivePreview.name}</Text>
-                    <Text style={{ color: theme.textMuted }}>
-                      Video{googleDrivePreview.size ? ` · ${(Number(googleDrivePreview.size) / (1024 * 1024)).toFixed(1)} MB` : ''}
-                    </Text>
+                    <Text style={{ color: theme.textMuted }}>{googleDrivePreview.mimeType.startsWith('video/') ? 'Video' : 'Photo'}{googleDrivePreview.size ? ` · ${(Number(googleDrivePreview.size) / (1024 * 1024)).toFixed(1)} MB` : ''}</Text>
                     <View style={styles.actions}>
                       <Pressable accessibilityRole="button" onPress={() => {
                         if (googleDrivePreview.webViewLink) void Linking.openURL(googleDrivePreview.webViewLink);
                         else void Linking.openURL(`https://drive.google.com/file/d/${encodeURIComponent(googleDrivePreview.id)}/view`);
-                      }} style={[styles.button, { borderColor: theme.border }]}>
-                        <Text style={{ color: theme.text }}>Open video in Google Drive</Text>
-                      </Pressable>
-                      <Pressable accessibilityRole="button" onPress={() => setGoogleDriveChoosingCharacter(true)}
-                        style={[styles.button, { borderColor: theme.ai, backgroundColor: theme.aiSurface }]}>
-                        <Text style={{ color: theme.text, fontWeight: '700' }}>Attach to Character</Text>
-                      </Pressable>
+                      }} style={[styles.button, { borderColor: theme.border }]}><Text style={{ color: theme.text }}>Open in Google Drive</Text></Pressable>
+                      <Pressable accessibilityRole="button" onPress={() => setGoogleDriveChoosingCharacter(true)} style={[styles.button, { borderColor: theme.ai, backgroundColor: theme.aiSurface }]}><Text style={{ color: theme.text, fontWeight: '700' }}>Attach to Character</Text></Pressable>
                     </View>
                   </>
                 ) : (
@@ -1964,8 +2002,9 @@ export default function AiCharactersScreen() {
                         {googleDriveAttaching ? <ActivityIndicator color={theme.ai} /> : <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />}
                       </Pressable>
                     ))}
+                    {googleDriveAttaching ? <Text accessibilityLiveRegion="polite" style={{ color: theme.textMuted }}>Downloading from Google Drive and saving to Esogram storage. Keep this screen open.</Text> : null}
                     {!(managed ?? []).length ? (
-                      <Text style={{ color: theme.textMuted }}>There are no active AI characters to attach this video to.</Text>
+                      <Text style={{ color: theme.textMuted }}>There are no active AI characters to attach this media to.</Text>
                     ) : null}
                     <Pressable accessibilityRole="button" disabled={googleDriveAttaching} onPress={() => setGoogleDriveChoosingCharacter(false)} style={styles.button}>
                       <Text style={{ color: theme.text }}>Back to video</Text>
