@@ -3,7 +3,7 @@ const DEFAULT_CONFIG = Object.freeze({
   reelsEnabled: true,
   feedEvery: 5,
   reelsEvery: 8,
-  rewardedEnabled: true,
+  rewardedEnabled: false,
   dailyRewardLimit: 5,
   coinReward: 50,
   aiGenerationReward: 1,
@@ -50,6 +50,9 @@ export function platformAdConfigRoutes({ requireAdmin, json, HttpError }) {
       if (Object.prototype.hasOwnProperty.call(body, key)) {
         if (typeof body[key] !== 'boolean') {
           throw new HttpError(400, 'invalid_ad_config', key + ' must be true or false');
+        }
+        if (key === 'rewardedEnabled' && body[key] === true) {
+          throw new HttpError(409, 'reward_verification_required', 'Rewarded ads cannot be enabled until the Worker verifies a genuine ad-network reward callback');
         }
         next[key] = body[key];
       }
