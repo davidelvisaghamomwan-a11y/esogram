@@ -1,4 +1,5 @@
 import { OPEN_LUT_SOURCES } from './online-lut-sources.js';
+import { createAdRewardSession, getAdRewardSession, cancelAdRewardSession, adMobRewardSsv, getAdminAiCreditBudget } from './ad-rewards.js';
 import { MAX_VIDEO_UPLOAD_BYTES } from './mediaLimits.js';
 import { AR_ENGINE_FILES, AR_EFFECTS, AR_EFFECT_CATEGORIES, arEffectManifest, arEffectThumbnailSvg } from '../../lib/arEffectCatalog.js';
 import { d1AdminRoutes } from './d1-admin.js';
@@ -106,6 +107,11 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS ad_settings (user_id TEXT PRIMARY KEY, personalized_ads INTEGER NOT NULL DEFAULT 1, hide_ads INTEGER NOT NULL DEFAULT 0, muted_advertisers TEXT NOT NULL DEFAULT '[]', hidden_ads TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS ad_rewards (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL, reward_type TEXT NOT NULL, reward_amount INTEGER NOT NULL, day TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_ad_rewards_user_day ON ad_rewards(user_id, day)`,
+  `CREATE TABLE IF NOT EXISTS ad_reward_sessions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', transaction_id TEXT UNIQUE, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, rewarded_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_ad_reward_sessions_user ON ad_reward_sessions(user_id, created_at DESC)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_ad_reward_sessions_one_pending ON ad_reward_sessions(user_id) WHERE status = 'pending'`,
+  `CREATE TABLE IF NOT EXISTS admin_ai_credit_budget (id INTEGER PRIMARY KEY CHECK(id = 1), ai_credits INTEGER NOT NULL DEFAULT 0, total_earned INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS ad_reward_ledger (transaction_id TEXT PRIMARY KEY, session_id TEXT NOT NULL UNIQUE, user_id TEXT NOT NULL, user_credits INTEGER NOT NULL, admin_credits INTEGER NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS admob_reports (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL, reason TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS giphy_cache (cache_key TEXT PRIMARY KEY, payload_json TEXT NOT NULL, expires_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_giphy_cache_expiry ON giphy_cache(expires_at)`,
@@ -12332,79 +12338,9 @@ async function adClickRoute(request, env) {
 }
 
 /** POST /api/ads/reward/claim — the Worker grants the reward, not the device. */
-async function adRewardClaimRoute(request, env) {
-  const user = await requireUser(request, env);
-  const body = await request.json().catch(() => ({}));
-  const adUnitId = String(body.adUnitId ?? body.ad_unit_id ?? '').trim().slice(0, 200);
-  const placement = String(body.placement ?? 'ai_studio').trim().toLowerCase();
-  const rewardType = String(body.rewardType ?? body.reward_type ?? '').trim().toUpperCase();
-  if (!adUnitId) throw new HttpError(400, 'missing_ad_unit', 'Say which ad unit was watched');
-  if (!AD_PLACEMENTS.has(placement)) throw new HttpError(400, 'invalid_placement', 'Unsupported ad placement');
-  if (!AD_REWARD_TYPES.has(rewardType)) throw new HttpError(400, 'invalid_reward', 'Choose coins or an AI generation');
-  const amount = rewardType === 'COINS' ? 50 : 1;
-  const day = now().slice(0, 10);
-  const coins = await coinsFor(env, user.id);
-  const credits = await adCreditsFor(env, user.id);
-  const used = await one(
-    env,
-    'SELECT COUNT(*) AS total FROM ad_rewards WHERE user_id = ? AND day = ?',
-    user.id,
-    day
-  );
-  if (Number(used?.total ?? 0) >= AD_DAILY_REWARD_LIMIT) {
-    return json({
-      granted: false,
-      alreadyClaimed: true,
-      rewardType,
-      rewardAmount: amount,
-      balance: Number(coins?.balance ?? 0),
-      aiCredits: Number(credits?.ai_credits ?? 0),
-      message: `Daily limit reached. Come back tomorrow for more rewards.`,
-    });
-  }
-  await run(
-    env,
-    'INSERT INTO ad_rewards (id, user_id, ad_unit_id, placement, reward_type, reward_amount, day, created_at) VALUES (?,?,?,?,?,?,?,?)',
-    crypto.randomUUID(),
-    user.id,
-    adUnitId,
-    placement,
-    rewardType,
-    amount,
-    day,
-    now()
-  );
-  let balance = Number(coins?.balance ?? 0);
-  let aiCredits = Number(credits?.ai_credits ?? 0);
-  if (rewardType === 'COINS') {
-    balance += amount;
-    await run(
-      env,
-      'UPDATE user_coins SET balance = balance + ?, total_earned = total_earned + ?, updated_at = ? WHERE user_id = ?',
-      amount,
-      amount,
-      now(),
-      user.id
-    );
-  } else {
-    aiCredits += amount;
-    await run(
-      env,
-      'UPDATE user_ad_credits SET ai_credits = ai_credits + ?, updated_at = ? WHERE user_id = ?',
-      amount,
-      now(),
-      user.id
-    );
-  }
-  return json({
-    granted: true,
-    alreadyClaimed: false,
-    rewardType,
-    rewardAmount: amount,
-    balance,
-    aiCredits,
-    remainingToday: AD_DAILY_REWARD_LIMIT - Number(used?.total ?? 0) - 1,
-  });
+async function adRewardClaimRoute() {
+  // Client-side claims are disabled. Only AdMob's signed SSV callback grants rewards.
+  return json({ error: { code: 'server_verification_required', message: 'Rewards are granted after AdMob verifies the completed advert.' } }, 410);
 }
 
 /** GET /api/ads/settings */
@@ -17620,8 +17556,13 @@ const ROUTES = [
   ['GET', /^\/api\/ads$/, listMyAds],
   ['GET', /^\/api\/ads\/delivery$/, deliverAds],
   ['GET', /^\/api\/ads\/config$/, adConfigRoute],
+  ['GET', /^\/api\/admin\/ai-credit-budget$/, (r,e)=>getAdminAiCreditBudget(r,e,requireAdmin)],
   ['POST', /^\/api\/ads\/impression$/, adImpressionRoute],
   ['POST', /^\/api\/ads\/click$/, adClickRoute],
+  ['POST', /^\/api\/ads\/reward\/sessions$/, (r,e)=>createAdRewardSession(r,e,requireUser)],
+  ['GET', /^\/api\/ads\/reward\/sessions\/(?<id>[^/]+)$/, (r,e,p)=>getAdRewardSession(r,e,requireUser,p.id)],
+  ['POST', /^\/api\/ads\/reward\/sessions\/(?<id>[^/]+)\/cancel$/, (r,e,p)=>cancelAdRewardSession(r,e,requireUser,p.id)],
+  ['GET', /^\/api\/webhooks\/admob\/rewarded$/, adMobRewardSsv],
   ['POST', /^\/api\/ads\/reward\/claim$/, adRewardClaimRoute],
   ['GET', /^\/api\/ads\/earnings$/, adEarningsRoute],
   ['GET', /^\/api\/ads\/settings$/, adSettingsRoute],

@@ -21,6 +21,7 @@ on:
       - 'scripts/check-domain-deployment.test.mjs'
       - 'scripts/check-seo-deployment.mjs'
       - 'scripts/check-seo-deployment.test.mjs'
+      - 'scripts/worker-schema-startup.test.mjs'
       - 'scripts/inject-seo-metadata.mjs'
       - 'scripts/verify-seo-export.mjs'
       - 'src/**'

@@ -39,6 +39,13 @@ type Overview = {
   counts?: Record<string, number>;
 };
 
+type AiCreditBudget = {
+  aiCredits: number;
+  totalEarned: number;
+  updatedAt: string | null;
+  allocation: { userPercent: number; adminPercent: number };
+};
+
 export default function ModeratorHome() {
   const theme = useTheme();
   const router = useRouter();
@@ -46,6 +53,7 @@ export default function ModeratorHome() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [aiBudget, setAiBudget] = useState<AiCreditBudget | null>(null);
 
   const load = useCallback(async (asRefresh = false) => {
     if (asRefresh) setRefreshing(true);
@@ -53,6 +61,12 @@ export default function ModeratorHome() {
     try {
       const next = await apiRequest<Overview>('/api/moderation/overview');
       setData(next);
+      if (next.is_admin) {
+        const budget = await apiRequest<AiCreditBudget>('/api/admin/ai-credit-budget').catch(() => null);
+        setAiBudget(budget);
+      } else {
+        setAiBudget(null);
+      }
       setError('');
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Access denied');
@@ -123,6 +137,18 @@ export default function ModeratorHome() {
               ))}
             </View>
 
+            {data?.is_admin && aiBudget ? (
+              <View style={[s.budgetCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+                <Text style={[s.budgetEyebrow, { color: theme.accent }]}>REWARDED AI CREDITS</Text>
+                <Text style={[s.budgetValue, { color: theme.text }]}>{aiBudget.aiCredits.toLocaleString()}</Text>
+                <Text style={[s.linkSub, { color: theme.textMuted }]}>Admin AI budget available</Text>
+                <View style={s.budgetSplit}>
+                  <Text style={[s.budgetSplitText, { color: theme.textMuted }]}>50% user wallet</Text>
+                  <Text style={[s.budgetSplitText, { color: theme.textMuted }]}>50% Admin budget</Text>
+                </View>
+                <Text style={[s.budgetFoot, { color: theme.textMuted }]}>Total Admin credits earned: {aiBudget.totalEarned.toLocaleString()}</Text>
+              </View>
+            ) : null}
             <Text style={[s.section, { color: theme.text }]}>Moderation tools</Text>
             {links.map((item) => (
               <Pressable
@@ -206,6 +232,12 @@ const s = StyleSheet.create({
   label: { fontSize: 12, marginTop: 4 },
   retry: { alignSelf: 'flex-start', borderWidth: 1, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10, marginTop: 12 },
   section: { fontSize: 17, fontWeight: '800', marginTop: 25, marginBottom: 12 },
+  budgetCard: { borderWidth: 1, borderRadius: 14, padding: 16, marginTop: 18 },
+  budgetEyebrow: { fontSize: 10, fontWeight: '900', letterSpacing: 1.2 },
+  budgetValue: { fontSize: 30, fontWeight: '900', marginTop: 7 },
+  budgetSplit: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 14 },
+  budgetSplitText: { fontSize: 11, fontWeight: '700' },
+  budgetFoot: { fontSize: 11, marginTop: 8 },
   link: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 15, borderRadius: 13, borderWidth: 1, marginBottom: 9, minHeight: 70 },
   icon: { fontSize: 23, width: 30, textAlign: 'center' },
   linkTitle: { fontSize: 14, fontWeight: '800' },

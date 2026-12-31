@@ -2,11 +2,9 @@
  * Rewarded ad screen — /ads/reward
  *
  * Deep links: esogram://ads/reward and https://esogram.app/ads/reward
- * `?reward=COINS` preselects an option. The reward is granted by the Worker on
- * claim, so the same account cannot claim twice for one ad unit in a day.
+ * The reward is granted only after the Worker verifies Google's signed SSV callback.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -21,18 +19,18 @@ import { goBack } from '@/utils/navigation';
 export default function RewardScreen() {
   const theme = useTheme();
   const layout = useLayout();
-  const params = useLocalSearchParams<{ reward?: string }>();
-  const initial =
-    AD_REWARDS.find((reward) => reward.type === String(params.reward ?? '').toUpperCase()) ??
-    AD_REWARDS[0];
+  const initial = AD_REWARDS.find((reward) => reward.type === 'AI_GENERATION') ?? AD_REWARDS[0];
   const [selected, setSelected] = useState<AdReward>(initial);
   const [open, setOpen] = useState(false);
   const adsRemoved = useAdStore((state) => state.adsRemoved);
-  const claimReward = useAdStore((state) => state.claimReward);
   const coins = useAdStore((state) => state.coins);
   const aiCredits = useAdStore((state) => state.aiCredits);
 
   const start = () => {
+    if (selected.type !== 'AI_GENERATION') {
+      useNotificationStore.getState().flash('Coin rewards are temporarily unavailable');
+      return;
+    }
     const allowed = useAdStore.getState().showRewarded(selected);
     if (!allowed) {
       useNotificationStore.getState().flash('Ads are off for this account');
@@ -41,19 +39,9 @@ export default function RewardScreen() {
     setOpen(true);
   };
 
-  const rewarded = (reward: AdReward) => {
-    void claimReward(reward).then((claim) => {
-      if (!claim) {
-        useNotificationStore.getState().flash('Sign in to claim this reward');
-        return;
-      }
-      useNotificationStore
-        .getState()
-        .flash(
-          claim.granted
-            ? `+${claim.rewardAmount} ${claim.rewardType === 'COINS' ? 'Coins' : 'AI generation'}`
-            : claim.message ?? 'Reward is already claimed today'
-        );
+  const rewarded = (_reward: AdReward) => {
+    void useAdStore.getState().sync().then(() => {
+      useNotificationStore.getState().flash('Your AI credit has been added');
     });
   };
 
@@ -69,10 +57,10 @@ export default function RewardScreen() {
 
       <View style={{ padding: layout.gutter, gap: 14 }}>
         <Text style={[styles.intro, { color: theme.textMuted }]}>
-          Pick one reward. The ad runs for 15 seconds, then the reward is yours.
+          Choose an AI credit reward. Your credit is added after the advert is verified.
         </Text>
 
-        {AD_REWARDS.map((reward) => {
+        {AD_REWARDS.filter((reward) => reward.type === 'AI_GENERATION').map((reward) => {
           const active = selected.type === reward.type;
           return (
             <Pressable
@@ -126,7 +114,7 @@ export default function RewardScreen() {
         <Text style={[styles.note, { color: theme.textMuted }]}>
           {adsRemoved
             ? 'Ads are off for this account, so rewarded ads are off too.'
-            : 'You can close the ad after 5 seconds. The reward needs the full 15 seconds.'}
+            : 'Watch the full rewarded video. Your AI credit is added after server verification.'}
         </Text>
       </View>
 
