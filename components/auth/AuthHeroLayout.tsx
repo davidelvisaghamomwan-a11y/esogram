@@ -85,8 +85,10 @@ export function AuthHeroLayout({
         showsVerticalScrollIndicator={false}
         bounces={false}>
         <View style={[styles.frame, { backgroundColor: theme.background }]}>
-          <View style={{ height: heroHeight }}>
-            <Image source={HERO} style={StyleSheet.absoluteFill} resizeMode="cover" />
+          <View style={[styles.hero, { height: heroHeight }]}>
+            {/* On web the Image keeps its natural size with absolute fill; set
+                width and height here so the photo stays inside the hero. */}
+            <Image source={HERO} style={styles.heroImage} resizeMode="cover" />
             <LinearGradient
               pointerEvents="none"
               colors={[theme.scrim, 'transparent']}
@@ -362,6 +364,8 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   scrollContent: { flexGrow: 1, alignItems: 'center' },
   frame: { width: '100%', maxWidth: 520, flexGrow: 1 },
+  hero: { width: '100%', overflow: 'hidden' },
+  heroImage: { ...StyleSheet.absoluteFillObject, width: '100%', height: '100%' },
   topShade: {
     position: 'absolute',
     top: 0,

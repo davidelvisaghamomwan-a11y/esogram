@@ -597,6 +597,7 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
   // a short comment or playful reply with another character (2-hour cooldown).
   if (summary.comments === 0 && characters.length >= 2 && (env.OPENAI_API_KEY || env.AI)) {
     try {
+      const paused = new Set((await socialAll(env, 'SELECT character_id FROM ai_comment_settings WHERE paused=1')).map((row) => row.character_id));
       const twoHoursAgo = new Date(Date.parse(timestamp) - 2 * 60 * 60 * 1000).toISOString();
       const post = await socialFirst(env, `SELECT p.id, p.user_id, p.caption, u.username
         FROM posts p
@@ -614,7 +615,7 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
         ORDER BY p.created_at DESC, RANDOM() LIMIT 1`, twoHoursAgo);
       if (post) {
         const eligible = rotateCharacters(
-          characters.filter((c) => c.id !== post.user_id),
+          characters.filter((c) => c.id !== post.user_id && !paused.has(c.id)),
           textSeed(post.id) + Math.floor(Date.parse(timestamp) / (2 * 60 * 60 * 1000)),
         );
         const actor = eligible[0];
@@ -630,30 +631,48 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
             : `Post by @${post.username}: "${String(post.caption ?? '').slice(0, 220)}"`;
           let text = '';
           if (env.OPENAI_API_KEY) {
-            const resp = await fetch('https://api.openai.com/v1/chat/completions', {
-              method: 'POST',
-              headers: { authorization: `Bearer ${env.OPENAI_API_KEY}`, 'content-type': 'application/json' },
-              signal: AbortSignal.timeout(15_000),
-              body: JSON.stringify({
-                model: env.OPENAI_COMMENT_MODEL || 'gpt-4o-mini',
-                messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
-                max_tokens: 80,
-                temperature: 0.9,
-              }),
-            });
-            if (resp.ok) {
-              const data = await resp.json();
-              text = String(data?.choices?.[0]?.message?.content ?? '').trim().replace(/^["']|["']$/g, '').slice(0, 220);
+            try {
+              const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+                method: 'POST',
+                headers: { authorization: `Bearer ${env.OPENAI_API_KEY}`, 'content-type': 'application/json' },
+                signal: AbortSignal.timeout(15_000),
+                body: JSON.stringify({
+                  model: env.OPENAI_COMMENT_MODEL || 'gpt-4o-mini',
+                  messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
+                  max_tokens: 80,
+                  temperature: 0.9,
+                }),
+              });
+              if (resp.ok) {
+                const data = await resp.json();
+                text = String(data?.choices?.[0]?.message?.content ?? '').trim().replace(/^["']|["']$/g, '').slice(0, 220);
+              } else {
+                console.warn('AI banter OpenAI request failed', resp.status);
+              }
+            } catch (error) {
+              console.warn('AI banter OpenAI request error', error?.name ?? 'Error');
             }
-          } else if (env.AI?.run) {
-            const out = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
-              messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
-              max_tokens: 80,
-            });
-            text = String(out?.response ?? '').trim().replace(/^["']|["']$/g, '').slice(0, 220);
           }
+          // An OpenAI key can be out of credits. Use Workers AI, the same free
+          // text model the other writing tools fall back to.
+          if (!text && env.AI?.run) {
+            try {
+              const out = await env.AI.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast', {
+                messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
+                max_tokens: 120,
+              });
+              text = String(out?.response ?? '').trim().replace(/^["']|["']$/g, '').slice(0, 220);
+            } catch (error) {
+              console.warn('AI banter Workers AI error', error?.name ?? 'Error');
+            }
+          }
+          text = text.replace(/\s+/g, ' ').trim();
           if (text && !/https?:|[<>]/i.test(text)) {
             const cid = crypto.randomUUID();
+            // Record the comment as AI activity too, so the media-aware commenter
+            // sees it, avoids repeating it, and keeps its per-post limits.
+            await socialTryRun(env, `INSERT OR IGNORE INTO ai_comment_activity (id, post_id, character_id, created_at, sentences)
+              VALUES (?, ?, ?, ?, ?)`, cid, post.id, actor.id, timestamp, JSON.stringify([text.toLowerCase()]));
             await socialTryRun(env, `INSERT INTO comments (id, post_id, user_id, body, parent_id, created_at)
               VALUES (?, ?, ?, ?, ?, ?)`, cid, post.id, actor.id, text, rootId, timestamp);
             await socialTryRun(env, `INSERT INTO notifications (id, user_id, actor_id, type, post_id, comment_id, created_at)

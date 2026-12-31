@@ -84,7 +84,10 @@ export async function queueAiCommentReply(env, { post, commentId, parent, userId
 
 async function geminiJson(env, instruction, data, media = []) {
   const model = env.GEMINI_COMMENT_MODEL || 'gemini-2.5-flash';
-  if (!/^gemini-[a-z0-9.-]+$/.test(model)) return null;
+  if (!/^gemini-[a-z0-9.-]+$/.test(model)) {
+    console.warn('AI comments: invalid Gemini model name');
+    return null;
+  }
   const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: 'POST',
     headers: { 'x-goog-api-key': env.GEMINI_API_KEY, 'content-type': 'application/json' },
@@ -95,10 +98,16 @@ async function geminiJson(env, instruction, data, media = []) {
       generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 1536, thinkingConfig: { thinkingBudget: 0 } },
     }),
   });
-  if (!response.ok) return null;
+  if (!response.ok) {
+    console.warn('AI comments: Gemini request failed with status', response.status);
+    return null;
+  }
   const responseBody = await response.json();
   const candidate = responseBody.candidates?.[0];
-  if (candidate?.finishReason !== 'STOP') return null;
+  if (candidate?.finishReason !== 'STOP') {
+    console.warn('AI comments: Gemini returned an incomplete answer', candidate?.finishReason ?? responseBody.promptFeedback?.blockReason ?? 'no candidate');
+    return null;
+  }
   return JSON.parse(candidate.content?.parts?.filter((part) => !part.thought).map((part) => part.text ?? '').join('') || 'null');
 }
 
