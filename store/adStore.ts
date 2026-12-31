@@ -21,12 +21,14 @@ import {
 } from '@/config/ads';
 import {
   claimAdReward,
+  fetchAdConfig,
   fetchAdEarnings,
   fetchAdSettings,
   hideAdRemote,
   removeAdsOnServer,
   reportAdRemote,
   updateAdSettings,
+  type AdConfig,
   type RewardClaim,
 } from '@/lib/adsApi';
 
@@ -59,6 +61,7 @@ export type AdState = {
   interstitialPlacement: AdPlacement | null;
   status: 'idle' | 'ready';
   claimPending: boolean;
+  runtimeConfig: AdConfig | null;
 
   hydrate: () => Promise<void>;
   sync: () => Promise<void>;
@@ -105,6 +108,7 @@ export const useAdStore = create<AdState>((set, get) => ({
   interstitialPlacement: null,
   status: 'idle',
   claimPending: false,
+  runtimeConfig: null,
 
   hydrate: async () => {
     if (get().status !== 'idle') return;
@@ -130,8 +134,12 @@ export const useAdStore = create<AdState>((set, get) => ({
   },
 
   sync: async () => {
-    const [settings, earnings] = await Promise.all([fetchAdSettings(), fetchAdEarnings()]);
-    if (!settings && !earnings) return;
+    const [settings, earnings, runtimeConfig] = await Promise.all([
+      fetchAdSettings(),
+      fetchAdEarnings(),
+      fetchAdConfig(),
+    ]);
+    if (!settings && !earnings && !runtimeConfig) return;
     set((state) => ({
       adsRemoved: settings ? settings.hideAds : state.adsRemoved,
       personalizedAds: settings?.personalizedAds ?? state.personalizedAds,
@@ -139,6 +147,7 @@ export const useAdStore = create<AdState>((set, get) => ({
       mutedAdvertisers: settings ? settings.mutedAdvertisers : state.mutedAdvertisers,
       coins: earnings ? earnings.coins : state.coins,
       aiCredits: earnings ? earnings.ai_credits : state.aiCredits,
+      runtimeConfig: runtimeConfig ?? state.runtimeConfig,
     }));
     persist(get());
   },
@@ -156,7 +165,12 @@ export const useAdStore = create<AdState>((set, get) => ({
   closeInterstitial: () => set({ interstitialVisible: false, interstitialPlacement: null }),
 
   /** A rewarded video runs unless this account already has ads removed. */
-  showRewarded: (reward) => (get().adsRemoved || get().isPremium ? null : reward),
+  showRewarded: (reward) => {
+    const config = get().runtimeConfig;
+    return get().adsRemoved || get().isPremium || config?.placements.rewardedEnabled === false || config?.dailyRewardLimit === 0
+      ? null
+      : reward;
+  },
 
   claimReward: async (reward) => {
     if (get().claimPending) return null;
