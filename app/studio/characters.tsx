@@ -238,7 +238,7 @@ export default function AiCharactersScreen() {
     if (!googleDrivePreview || googleDriveAttaching) return;
     setGoogleDriveAttaching(true);
     setError('');
-    setNotice('');
+    setNotice('Downloading and optimizing media before uploading it to R2…');
     try {
       const result = await aiCharacters.googleDriveAttach(googleDrivePreview, character.id);
       setGoogleDrivePreview(null);
