@@ -1,6 +1,6 @@
 import { apiRequest, getTwoFactorDeviceToken } from '@/lib/api';
+import { loadSession } from '@/lib/session';
 import { API_BASE_URL as API_BASE } from '@/lib/config';
-import { getMediaAuthHeaders } from '@/lib/media-auth';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media/optimize';
 import { rememberCharacterDirectory } from '@/lib/profileCache';
 import { Platform } from 'react-native';
@@ -200,7 +200,9 @@ export const aiCharacters = {
     const mimeType = file.mimeType.toLowerCase();
     const kind = isVideo ? 'video' as const : 'image' as const;
     const safeName = String(file.name || (isVideo ? 'video.mp4' : 'photo.jpg')).replace(/[\\\\/\\u0000-\\u001f]/g, '_').slice(0, 180);
-    const authHeaders = { ...(getMediaAuthHeaders() ?? {}) };
+    const authHeaders: Record<string, string> = {};
+    const sessionToken = await loadSession();
+    if (sessionToken) authHeaders.Authorization = `Bearer ${sessionToken}`;
     const deviceToken = getTwoFactorDeviceToken();
     if (deviceToken) authHeaders['x-2fa-device'] = deviceToken;
     const downloadUrl = `${API_BASE}${adminPath}/google-drive/download?fileId=${encodeURIComponent(file.id)}`;
