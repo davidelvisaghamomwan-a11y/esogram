@@ -3498,21 +3498,29 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         storedBytes = encoded.bytes;
         storedMimeType = 'video/mp4';
       } else {
-        // Transform the authenticated Drive response to WebP before writing any bytes to R2.
-        const response = await fetch(mediaUrl, {
-          headers: authorization,
-          cf: { image: { width: 2560, fit: 'scale-down', quality: 82, format: 'webp' } },
-        });
+        // Transform the authenticated Drive response with the Images binding before writing to R2.
+        if (!env.IMAGES) {
+          throw new HttpError(503, 'image_compression_unavailable', 'Cloudflare Images is not configured. The original photo was not saved.');
+        }
+        const sourceResponse = await fetch(mediaUrl, { headers: authorization });
+        if (!sourceResponse.ok || !sourceResponse.body) {
+          await sourceResponse.body?.cancel?.();
+          throw new HttpError(502, 'google_drive_download_failed', 'Google Drive could not download this photo.');
+        }
+        const transformed = await env.IMAGES.input(sourceResponse.body)
+          .transform({ width: 2560, fit: 'scale-down' })
+          .output({ format: 'image/webp', quality: 82 });
+        const response = transformed.response();
         const contentType = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-        if (!response.ok || contentType !== 'image/webp') {
+        if (!response.ok || contentType !== 'image/webp' || !response.body) {
           await response.body?.cancel?.();
-          throw new HttpError(503, 'image_compression_unavailable', 'Cloudflare Image Resizing is unavailable. The original photo was not saved.');
+          throw new HttpError(503, 'image_compression_failed', 'Cloudflare could not compress this photo. The original photo was not saved.');
         }
         storedBytes = new Uint8Array(await response.arrayBuffer());
         if (storedBytes.length < 12 || storedBytes.length > 8 * 1024 * 1024
           || String.fromCharCode(...storedBytes.slice(0, 4)) !== 'RIFF'
           || String.fromCharCode(...storedBytes.slice(8, 12)) !== 'WEBP') {
-          throw new HttpError(415, 'invalid_compressed_image', 'Cloudflare did not return a valid compressed WebP photo.');
+          throw new HttpError(415, 'invalid_compressed_image', 'Cloudflare Images did not return a valid compressed WebP photo.');
         }
         storedMimeType = 'image/webp';
       }
