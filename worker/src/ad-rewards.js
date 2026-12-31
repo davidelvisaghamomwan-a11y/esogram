@@ -113,22 +113,29 @@ export async function createAdRewardSession(request, env, requireUser) {
   if (settings?.hide_ads) return json({ error: 'Ads are disabled for this account' }, 403);
 
   const day = new Date().toISOString().slice(0, 10);
+  const createdAt = new Date().toISOString();
+  await env.DB.prepare(
+    `UPDATE ad_reward_sessions SET status = 'expired'
+       WHERE user_id = ? AND status = 'pending' AND expires_at <= ?`
+  ).bind(user.id, createdAt).run();
   const used = await env.DB.prepare(
-    'SELECT COUNT(*) AS total FROM ad_rewards WHERE user_id = ? AND day = ?'
-  ).bind(user.id, day).first();
+    `SELECT
+       (SELECT COUNT(*) FROM ad_rewards WHERE user_id = ? AND day = ?) +
+       (SELECT COUNT(*) FROM ad_reward_sessions WHERE user_id = ? AND status = 'pending') AS total`
+  ).bind(user.id, day, user.id).first();
   const limit = 5;
   if (Number(used?.total ?? 0) >= limit) {
     return json({ error: 'Daily reward limit reached' }, 429);
   }
 
   const sessionId = crypto.randomUUID();
-  const createdAt = new Date();
-  const expiresAt = new Date(createdAt.getTime() + SESSION_TTL_MS).toISOString();
+  const sessionCreatedAt = new Date();
+  const expiresAt = new Date(sessionCreatedAt.getTime() + SESSION_TTL_MS).toISOString();
   await env.DB.prepare(
     `INSERT INTO ad_reward_sessions
       (id, user_id, ad_unit_id, placement, status, created_at, expires_at)
      VALUES (?, ?, ?, 'ai_studio', 'pending', ?, ?)`
-  ).bind(sessionId, user.id, String(env.ADMOB_REWARDED_AI), createdAt.toISOString(), expiresAt).run();
+  ).bind(sessionId, user.id, String(env.ADMOB_REWARDED_AI), sessionCreatedAt.toISOString(), expiresAt).run();
 
   return json({
     sessionId,
