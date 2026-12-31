@@ -229,6 +229,10 @@ if (preview) {
   assert.equal(objects.get(generatedRow.media_key).type, 'image/jpeg');
   await publishDueAiCharacterPosts(env, scheduleFor);
   assert.equal(db.prepare('SELECT media_type FROM posts WHERE id=?').get(generatedImage.id).media_type, 'image');
+  assert.deepEqual(
+    Object.values(db.prepare('SELECT audio_track_id, audio_title, audio_artist FROM posts WHERE id=?').get(scheduledPhotoMusic.id)),
+    ['scheduled-catalogue-fixture', 'Blue Hour', 'Night Garden'],
+  );
   assert.equal((await readMedia(`https://example.test/api/ai/character-media/post/${generatedImage.id}`)).status, 200);
   await call('DELETE', `${postPath}/${generatedImage.id}`);
   assert.equal(objects.has(generatedRow.media_key), false);
