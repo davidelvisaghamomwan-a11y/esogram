@@ -131,20 +131,25 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
   }, [appActive, paused, player]);
 
   useEffect(() => {
+    const markReady = (startPlayback: boolean) => {
+      setStatus('ready');
+      callbacks.current.onReady?.();
+      // Start as soon as the clip can play, without waiting for a tap.
+      if (startPlayback && !pausedRef.current) {
+        try { player.play(); } catch { /* released player */ }
+      }
+    };
+    const markError = () => {
+      setStatus('error');
+      callbacks.current.onError?.();
+    };
     const subscriptions = [
       player.addListener('statusChange', ({ status: next }) => {
-        if (next === 'readyToPlay') {
-          setStatus('ready');
-          callbacks.current.onReady?.();
-          // Start as soon as the clip can play, without waiting for a tap.
-          if (!pausedRef.current) {
-            try { player.play(); } catch { /* released player */ }
-          }
-        }
-        if (next === 'error') {
-          setStatus('error');
-          callbacks.current.onError?.();
-        }
+        if (next === 'readyToPlay') markReady(true);
+        if (next === 'error') markError();
+      }),
+      player.addListener('playingChange', ({ isPlaying }) => {
+        if (isPlaying) markReady(false);
       }),
       player.addListener('timeUpdate', ({ currentTime }) => {
         const durationMs = Number.isFinite(player.duration) ? player.duration * 1000 : 0;
@@ -152,8 +157,35 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
       }),
       player.addListener('playToEnd', () => callbacks.current.onEnded?.()),
     ];
+    // The native player can be ready before the listeners attach. Read its
+    // current status once so a fast local load never stays on the spinner.
+    try {
+      if (player.status === 'readyToPlay') markReady(true);
+      else if (player.status === 'error') markError();
+    } catch {
+      // A released player has no status left to read.
+    }
     return () => subscriptions.forEach((subscription) => subscription.remove());
   }, [player]);
+
+  // A clip that never becomes ready must not hold the viewer on a spinner.
+  useEffect(() => {
+    if (status !== 'loading') return;
+    const timer = setTimeout(() => {
+      try {
+        if (player.status === 'readyToPlay' || player.playing) {
+          setStatus('ready');
+          callbacks.current.onReady?.();
+          return;
+        }
+      } catch {
+        // Fall through to the error path.
+      }
+      setStatus('error');
+      callbacks.current.onError?.();
+    }, 12000);
+    return () => clearTimeout(timer);
+  }, [status, player]);
 
   useEffect(() => {
     try {
@@ -205,7 +237,10 @@ export function StoryThumbnail({ uri, style }: { uri?: string | number; style?: 
 
 /** Authenticated media needs headers on native and a blob URL in browsers. */
 export function useStorySourceState(media: string | number | undefined): { source: VideoSource; failed: boolean } {
-  const protectedMedia = typeof media === 'string' && Boolean(API_BASE_URL) && media.startsWith(`${API_BASE_URL}/media/`);
+  // AI-character story media is public, like avatars. It needs no session
+  // header and must not wait for session restore before it starts loading.
+  const publicAiMedia = typeof media === 'string' && /\/media\/ai-character\//.test(media);
+  const protectedMedia = !publicAiMedia && typeof media === 'string' && Boolean(API_BASE_URL) && media.startsWith(`${API_BASE_URL}/media/`);
   const [resolved, setResolved] = useState<{ key: string | number | undefined; source: VideoSource; failed: boolean }>({
     key: media,
     source: protectedMedia ? null : (media ?? null),

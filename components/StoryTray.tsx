@@ -204,12 +204,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  // Only the badge corner opens Create. The old 48px box (plus hitSlop)
+  // covered the middle of the ring, so a tap on the avatar opened the camera.
   plusTarget: {
     position: 'absolute',
-    right: -6,
-    top: 40,
-    width: 48,
-    height: 48,
+    right: -8,
+    top: 46,
+    width: 30,
+    height: 30,
     alignItems: 'center',
     justifyContent: 'center',
   },

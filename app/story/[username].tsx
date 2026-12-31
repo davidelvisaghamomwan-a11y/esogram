@@ -69,7 +69,7 @@ import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { useBlockedStore } from '@/store/blockedStore';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 import { sendStoryReply, storyFromRow, useStoryStore } from '@/store/storyStore';
-import { fetchStoryById, reshareStory } from '@/lib/storyApi';
+import { fetchStoryById, fetchUserStories, reshareStory, type StoryFeedRow } from '@/lib/storyApi';
 import { parseCaption } from '@/lib/postText';
 import { useDmStore } from '@/store/dmStore';
 import { useNotificationStore } from '@/store/notificationStore';
@@ -289,15 +289,31 @@ export default function StoryViewerScreen() {
     };
   }, [viewerToast, viewerToastOpacity]);
 
-  // A deep link can land before the home sync: pull the feed once when this
-  // story is not in the store yet.
+  // A deep link, or a ring drawn from the home feed before the story store
+  // answered, can open a story the store does not hold yet. Pull the feed
+  // once, then look the target up by story id or by username.
   useEffect(() => {
     if (direct || stories.length) return;
-    void useStoryStore.getState().syncFromServer().then(async () => {
-      if (!raw || useStoryStore.getState().storyById(raw)) return;
-      const row = await fetchStoryById(raw);
-      if (row) useStoryStore.getState().receiveStory(storyFromRow(row));
-    });
+    void (async () => {
+      if (!raw) return;
+      await useStoryStore.getState().syncFromServer().catch(() => false);
+      if (useStoryStore.getState().storyById(raw)) return;
+      const looksLikeId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw);
+      if (looksLikeId) {
+        const row = await fetchStoryById(raw);
+        if (row) useStoryStore.getState().receiveStory(storyFromRow(row));
+        return;
+      }
+      // The segment is a username: load that account's live stories.
+      const rows = await fetchUserStories(raw);
+      if (!Array.isArray(rows)) return;
+      for (const item of rows) {
+        const row = item as Partial<StoryFeedRow>;
+        if (row && typeof row.id === 'string' && typeof row.media_type === 'string') {
+          useStoryStore.getState().receiveStory(storyFromRow(row as StoryFeedRow));
+        }
+      }
+    })();
     // Only the first miss triggers the call.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [raw]);

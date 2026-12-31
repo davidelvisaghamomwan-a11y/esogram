@@ -119,9 +119,10 @@ export async function fetchStoryFeed(): Promise<StoryFeedRow[] | null> {
 }
 
 /** GET /api/stories/:username */
-export async function fetchUserStories(username: string): Promise<Story[] | null> {
+export async function fetchUserStories(username: string): Promise<StoryFeedRow[] | null> {
   try {
-    return await apiRequest<Story[]>(`/api/stories/${encodeURIComponent(username)}`);
+    const rows = await apiRequest<StoryFeedRow[]>(`/api/stories/${encodeURIComponent(username)}`);
+    return Array.isArray(rows) ? rows : null;
   } catch {
     return null;
   }
