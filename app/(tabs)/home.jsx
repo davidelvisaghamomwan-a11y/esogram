@@ -128,8 +128,11 @@ const Home = () => {
   const adsRemoved = useAdStore((state) => state.adsRemoved);
   const hiddenAds = useAdStore((state) => state.hiddenAds);
   const mutedAdvertisers = useAdStore((state) => state.mutedAdvertisers);
+  const runtimeAdConfig = useAdStore((state) => state.runtimeConfig);
   // Premium accounts never see ads. Admin and moderator accounts still do.
   const canShowAds = staffAccess === true || (!isPremium && !adsRemoved);
+  const canShowSponsoredFeed = canShowAds && runtimeAdConfig?.placements.feedEnabled !== false;
+  const feedAdFrequency = runtimeAdConfig?.placements.feedEvery ?? PLACEMENTS.feedEvery;
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
   // A post published in the background lands in the feed store while Home is
@@ -1192,14 +1195,14 @@ const Home = () => {
     let slot = 0;
     feedItems.forEach((row, index) => {
       rows.push(row);
-      if (canShowAds && (index + 1) % PLACEMENTS.feedEvery === 0) {
+      if (canShowSponsoredFeed && (index + 1) % feedAdFrequency === 0) {
         const ad = visibleSponsoredAds.length ? visibleSponsoredAds[slot % visibleSponsoredAds.length] : null;
         rows.push({ id: `feed-ad-${slot}-${ad?.id ?? 'house'}`, type: 'ad', ad, slot });
         slot += 1;
       }
     });
     return rows;
-  }, [feedItems, visibleSponsoredAds, canShowAds]);
+  }, [feedItems, visibleSponsoredAds, canShowSponsoredFeed, feedAdFrequency]);
   useEffect(() => {
     if (!focusTargetId) return;
     if (feedView !== 'forYou') {
