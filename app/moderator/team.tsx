@@ -3,6 +3,8 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, Text
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { apiRequest } from '@/lib/api';
+import { ModeratorBackground } from '@/components/ModeratorBackground';
+import { ModeratorHeader } from '@/components/ModeratorHeader';
 import { useTheme } from '@/lib/theme';
 
 type Moderator = { id: string; email: string; username?: string | null; display_name?: string | null; created_at: string; user_id?: string | null };
@@ -43,8 +45,9 @@ export default function ModeratorTeam() {
     } },
   ]);
   return <SafeAreaView style={[s.screen, { backgroundColor: theme.background }]}>
+    <ModeratorBackground />
     <ScrollView contentContainerStyle={s.content}>
-      <Text style={[s.title, { color: theme.text }]}>Manage moderators</Text>
+      <ModeratorHeader title="Manage moderators" />
       <Text style={[s.sub, { color: theme.textMuted }]}>Only the Esogram administrator can add or remove platform moderators. Moderator access is assigned by email and checked by the Worker on every protected request.</Text>
       <View style={[s.form, { backgroundColor: theme.surface, borderColor: theme.border }]}>
         <Text style={[s.label, { color: theme.text }]}>Add moderator by email</Text>

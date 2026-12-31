@@ -11,8 +11,10 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { apiRequest } from '@/lib/api';
+import { ModeratorBackground } from '@/components/ModeratorBackground';
+import { ModeratorHeader } from '@/components/ModeratorHeader';
 import { useTheme } from '@/lib/theme';
 import { ModerationDeleteDialog } from '@/components/posts/ModerationDeleteDialog';
 import type { ModeratedContentKind } from '@/lib/moderationReasons';
@@ -55,7 +57,6 @@ function kindFor(contentType: string | undefined): ModeratedContentKind {
 
 export default function ReportDetailScreen() {
   const t = useTheme();
-  const router = useRouter();
   const params = useLocalSearchParams<{ reportId?: string; source?: string }>();
   const reportId = typeof params.reportId === 'string' ? params.reportId : '';
   const [report, setReport] = useState<ReportDetail | null>(null);
@@ -216,6 +217,7 @@ export default function ReportDetailScreen() {
 
   return (
     <SafeAreaView style={[s.screen, { backgroundColor: t.background }]}>
+      <ModeratorBackground />
       <ScrollView
         contentContainerStyle={s.body}
         refreshControl={
@@ -226,9 +228,7 @@ export default function ReportDetailScreen() {
             colors={[t.accent]}
           />
         }>
-        <Pressable onPress={() => router.back()}>
-          <Text style={{ color: t.accent, fontWeight: '700' }}>‹ Back to reports</Text>
-        </Pressable>
+        <ModeratorHeader title="Report detail" fallback="/moderator/reports" />
 
         {loading ? (
           <ActivityIndicator color={t.accent} style={{ marginTop: 30 }} />

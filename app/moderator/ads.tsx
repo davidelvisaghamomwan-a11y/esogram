@@ -1,8 +1,10 @@
 import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { apiRequest } from '@/lib/api';
+import { ModeratorBackground } from '@/components/ModeratorBackground';
+import { ModeratorHeader } from '@/components/ModeratorHeader';
 import { pickMedia, uploadMedia, type PickedMedia } from '@/lib/uploads';
 import { useTheme } from '@/lib/theme';
 
@@ -28,7 +30,6 @@ type Placement = 'REELS' | 'FEED';
 
 export default function AdminAdsManager() {
   const t = useTheme();
-  const router = useRouter();
   const scrollRef = useRef<ScrollView>(null);
   const [rows, setRows] = useState<Campaign[]>([]);
   const [loading, setLoading] = useState(true);
@@ -225,11 +226,9 @@ export default function AdminAdsManager() {
 
   return (
     <SafeAreaView style={[s.root, { backgroundColor: t.background }]}>
+      <ModeratorBackground />
       <ScrollView ref={scrollRef} contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
-        <Pressable onPress={() => router.back()}>
-          <Text style={{ color: t.accent, fontWeight: '700' }}>‹ Back to Moderator Center</Text>
-        </Pressable>
-        <Text style={[s.title, { color: t.text }]}>Esogram Ads Manager</Text>
+        <ModeratorHeader title="Esogram Ads Manager" />
         <Text style={[s.sub, { color: t.textMuted }]}>Publish sponsored videos and images without exposing your personal administrator profile.</Text>
         <View style={[s.panel, { backgroundColor: t.surface, borderColor: t.border }]}>
           <Text style={[s.heading, { color: t.text }]}>{editingId ? 'Edit campaign' : 'Create campaign'}</Text>

@@ -11,6 +11,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { apiRequest } from '@/lib/api';
+import { ModeratorBackground } from '@/components/ModeratorBackground';
+import { ModeratorHeader } from '@/components/ModeratorHeader';
 import { useTheme } from '@/lib/theme';
 
 export type ReportRow = {
@@ -105,6 +107,7 @@ export default function Reports() {
 
   return (
     <SafeAreaView style={[s.screen, { backgroundColor: t.background }]}>
+      <ModeratorBackground />
       <ScrollView
         contentContainerStyle={s.body}
         refreshControl={
@@ -115,10 +118,7 @@ export default function Reports() {
             colors={[t.accent]}
           />
         }>
-        <Pressable onPress={() => router.back()}>
-          <Text style={{ color: t.accent, fontWeight: '700' }}>‹ Back to Moderator Center</Text>
-        </Pressable>
-        <Text style={[s.title, { color: t.text }]}>Reports inbox</Text>
+        <ModeratorHeader title="Reports inbox" />
         <View style={s.filters}>
           {FILTERS.map((item) => (
             <Pressable

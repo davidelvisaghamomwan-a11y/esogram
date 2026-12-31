@@ -11,6 +11,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { apiRequest } from '@/lib/api';
+import { ModeratorBackground } from '@/components/ModeratorBackground';
+import { ModeratorHeader } from '@/components/ModeratorHeader';
 import { useTheme } from '@/lib/theme';
 
 const links = [
@@ -89,6 +91,7 @@ export default function ModeratorHome() {
 
   return (
     <SafeAreaView style={[s.screen, { backgroundColor: theme.background }]}>
+      <ModeratorBackground />
       <ScrollView
         contentContainerStyle={s.content}
         refreshControl={
@@ -99,15 +102,8 @@ export default function ModeratorHome() {
             colors={[theme.accent]}
           />
         }>
-        <Pressable
-          onPress={() => router.back()}
-          accessibilityRole="button"
-          accessibilityLabel="Go back"
-          style={{ alignSelf: 'flex-start', paddingVertical: 8 }}>
-          <Text style={{ color: theme.accent, fontWeight: '700' }}>‹ Back</Text>
-        </Pressable>
         <Text style={[s.eyebrow, { color: theme.accent }]}>ESOGRAM TRUST & SAFETY</Text>
-        <Text style={[s.title, { color: theme.text }]}>Moderator Center</Text>
+        <ModeratorHeader title="Moderator Center" fallback="/settings" />
         <Text style={[s.sub, { color: theme.textMuted }]}>
           Review reports, investigate accounts and record enforcement decisions.
         </Text>

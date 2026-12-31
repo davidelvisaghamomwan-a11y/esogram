@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { ModeratorBackground } from '@/components/ModeratorBackground';
 import { ModeratorHeader } from '@/components/ModeratorHeader';
 import { loadR2Inventory } from '@/lib/cloudflareDatabaseCache';
 import { countLabel, formatBytes, formatCompactBytes, formatDateKey, formatHour, groupR2ByDay, groupR2ByHour } from '@/lib/cloudflareDatabase';
@@ -41,6 +42,7 @@ export default function R2HourPage() {
 
   return (
     <SafeAreaView style={[s.root, { backgroundColor: t.background }]}>
+      <ModeratorBackground />
       <ScrollView contentContainerStyle={s.body}>
         <ModeratorHeader title={`${formatDateKey(dateKey)} · ${formatHour(hour)}`} fallback="/moderator/r2" />
         {loading && !inventory ? <ActivityIndicator color={t.accent} style={{ margin: 24 }} /> : null}

@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { apiRequest } from '@/lib/api';
+import { ModeratorBackground } from '@/components/ModeratorBackground';
+import { ModeratorHeader } from '@/components/ModeratorHeader';
 import { useTheme } from '@/lib/theme';
 
 type Entry = {
@@ -29,8 +31,9 @@ export default function LoginActivity() {
   }, []);
   return (
     <SafeAreaView style={[s.screen, { backgroundColor: t.background }]}>
+      <ModeratorBackground />
       <ScrollView contentContainerStyle={{ padding: 18, gap: 12 }}>
-        <Text style={[s.title, { color: t.text }]}>Login & security activity</Text>
+        <ModeratorHeader title="Login & security activity" />
         <Text style={{ color: t.textMuted, lineHeight: 20 }}>
           Recent sign-ins, sign-outs and device revocations. IP-derived locations are approximate.
         </Text>

@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { ModeratorBackground } from '@/components/ModeratorBackground';
 import { ModeratorHeader } from '@/components/ModeratorHeader';
 import { loadR2Inventory } from '@/lib/cloudflareDatabaseCache';
 import { countLabel, formatCompactBytes, formatDateKey, groupR2ByDay, groupR2ByHour } from '@/lib/cloudflareDatabase';
@@ -38,6 +39,7 @@ export default function R2DayPage() {
 
   return (
     <SafeAreaView style={[s.root, { backgroundColor: t.background }]}>
+      <ModeratorBackground />
       <ScrollView contentContainerStyle={s.body}>
         <ModeratorHeader title={formatDateKey(dateKey)} fallback="/moderator/r2" />
         {loading && !inventory ? <ActivityIndicator color={t.accent} style={{ margin: 24 }} /> : null}
