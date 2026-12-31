@@ -99,6 +99,13 @@ export default function ModeratorHome() {
             colors={[theme.accent]}
           />
         }>
+        <Pressable
+          onPress={() => router.back()}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          style={{ alignSelf: 'flex-start', paddingVertical: 8 }}>
+          <Text style={{ color: theme.accent, fontWeight: '700' }}>‹ Back</Text>
+        </Pressable>
         <Text style={[s.eyebrow, { color: theme.accent }]}>ESOGRAM TRUST & SAFETY</Text>
         <Text style={[s.title, { color: theme.text }]}>Moderator Center</Text>
         <Text style={[s.sub, { color: theme.textMuted }]}>
