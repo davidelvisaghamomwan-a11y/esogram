@@ -255,3 +255,17 @@ export async function adMobRewardSsv(request, env) {
 
   return json({ ok: true });
 }
+
+
+export async function getAdminAiCreditBudget(request, env, requireModerator) {
+  await requireModerator(request, env);
+  const row = await env.DB.prepare(
+    'SELECT ai_credits, total_earned, updated_at FROM admin_ai_credit_budget WHERE id = 1'
+  ).first();
+  return json({
+    aiCredits: Number(row?.ai_credits ?? 0),
+    totalEarned: Number(row?.total_earned ?? 0),
+    updatedAt: row?.updated_at ?? null,
+    allocation: { userPercent: 50, adminPercent: 50 },
+  });
+}
