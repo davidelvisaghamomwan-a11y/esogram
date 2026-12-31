@@ -56,7 +56,7 @@ const CREATE_SECTIONS: { key: CreateSection; label: string }[] = [
 
 export default function AiCharactersScreen() {
   const theme = useTheme();
-  const { gutter, contentMax, safeBottom, width: layoutWidth } = useLayout();
+  const { gutter, contentMax, safeBottom } = useLayout();
   const [characters, setCharacters] = useState<AiCharacter[]>([]);
   const [managed, setManaged] = useState<ManagedAiCharacter[] | null>(null);
   const [adminFollow, setAdminFollow] = useState<AiAdminFollowCheck | null>(null);
@@ -1556,8 +1556,8 @@ export default function AiCharactersScreen() {
               </View>
               {selected ? (
                 <>
-                  <View style={[styles.composerGrid, layoutWidth >= 980 && styles.composerGridWide]}>
-                    <View style={[styles.composerPane, layoutWidth >= 980 && styles.composerCaptionPaneWide]}>
+                  <View style={[styles.composerGrid, contentMax >= 980 && styles.composerGridWide]}>
+                    <View style={[styles.composerPane, contentMax >= 980 && styles.composerCaptionPaneWide]}>
                       {input(open ? 'What should the reply say?' : 'Caption direction (optional)', brief, setBrief, 600, true)}
                       {button(open ? 'Generate reply' : 'Generate caption', () => void perform(async () => {
                         const result = await aiCharacters.draft({
@@ -1577,7 +1577,7 @@ export default function AiCharactersScreen() {
                     </View>
 
                     {!open ? (
-                      <View style={[styles.composerPane, layoutWidth >= 980 && styles.composerMediaPaneWide]}>
+                      <View style={[styles.composerPane, contentMax >= 980 && styles.composerMediaPaneWide]}>
                         <Text style={[styles.heading, { color: theme.text }]}>Carousel photos</Text>
                         {button(photos.length ? 'Change photos' : 'Select multiple photos', () => void selectPostPhotos())}
                         {button(video ? 'Change post video' : 'Choose one video instead', () => void selectPostVideo())}
@@ -1615,7 +1615,7 @@ export default function AiCharactersScreen() {
                     ) : null}
 
                     {!open ? (
-                      <View style={[styles.composerPane, layoutWidth >= 980 && styles.composerSettingsPaneWide]}>
+                      <View style={[styles.composerPane, contentMax >= 980 && styles.composerSettingsPaneWide]}>
                         {photos.length > 0 ? (
                           <AiCharacterMusicPicker
                             value={audioId && audioName && audioArtist ? { audioId, audioName, audioArtist } : null}
