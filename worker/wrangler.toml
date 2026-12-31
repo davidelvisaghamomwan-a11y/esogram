@@ -31,3 +31,6 @@ bucket_name = "esogram"
 [ai]
 binding = "AI"
 
+[images]
+binding = "IMAGES"
+
