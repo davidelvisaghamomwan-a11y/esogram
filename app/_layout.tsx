@@ -1,8 +1,11 @@
 import { initReelVideoCache } from '@/lib/videoCache';
+import * as FileSystem from 'expo-file-system/legacy';
+import { armResumeProbe, disarmResumeProbe } from '@esogram/theme';
 import {
   endResumeProbe,
   getResumeProbeStats,
   noteResumeRender,
+  summarizeNativeProbe,
 } from '@/lib/resumeProbe';
 import NetInfo from '@react-native-community/netinfo';
 import * as Linking from "expo-linking";
@@ -629,6 +632,7 @@ function RootNavigator() {
         if (backgroundAtRef.current === null) {
           backgroundAtRef.current = Date.now();
           markResumeBackground();
+          armResumeProbe();
         }
         cancelBackgroundSync();
         return;
@@ -659,18 +663,31 @@ function RootNavigator() {
           const resumeDuration = Date.now() - started;
           const probe = getResumeProbeStats();
           endResumeProbe();
-          // Temporary probe for the owner account: show the resume delays
-          // in a banner so the freeze can be measured on the phone.
-          if (resumeDuration >= 800 && auth?.currentUser?.email === 'davidelvisaghamomwan@gmail.com') {
-            useNotificationStore.getState().flash(
-              `Resume js=${jsDelay} frame=${resumeDuration} render=${probe.renderMax} listen=${probe.listenMax}`
-            );
-          }
-          console.info('[resume-probe]', { jsDelay, resumeDuration, ...probe });
-          InteractionManager.runAfterInteractions(() => {
-            if (AppState.currentState !== 'active') return;
-            console.info('[resume]', { resume_duration_ms: resumeDuration });
-          });
+          void (async () => {
+            let uiSummary = 'ui=none';
+            let uiRaw = '';
+            try {
+              uiRaw = await FileSystem.readAsStringAsync(`${FileSystem.cacheDirectory ?? ''}resume-ui.log`);
+              uiSummary = summarizeNativeProbe(uiRaw, started - 2000);
+            } catch {
+              uiSummary = 'ui=none';
+            }
+            disarmResumeProbe();
+            const slowTask = probe.slowest[0];
+            const taskDetail = slowTask && slowTask.ms >= 200 ? ` src=${slowTask.src.slice(0, 60)}` : '';
+            // Temporary probe for the owner account: show the resume delays
+            // in a banner so the freeze can be measured on the phone.
+            if (resumeDuration >= 800 && auth?.currentUser?.email === 'davidelvisaghamomwan@gmail.com') {
+              useNotificationStore.getState().flash(
+                `Resume js=${jsDelay} frame=${resumeDuration} task=${probe.taskMax}/${probe.taskTotal}x${probe.taskCount}${taskDetail} ${uiSummary}`
+              );
+            }
+            console.info('[resume-probe]', { jsDelay, resumeDuration, ...probe, uiSummary, uiTail: uiRaw.slice(-1200) });
+            InteractionManager.runAfterInteractions(() => {
+              if (AppState.currentState !== 'active') return;
+              console.info('[resume]', { resume_duration_ms: resumeDuration });
+            });
+          })();
         });
       });
     });
