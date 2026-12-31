@@ -37,6 +37,10 @@ class ThemeModule : Module() {
     Function("resumeProbeDisarm") {
       Handler(Looper.getMainLooper()).post { MainThreadProbe.disarm() }
     }
+
+    Function("resumeProbeStack") {
+      MainThreadProbe.summary()
+    }
   }
 }
 
@@ -48,8 +52,11 @@ class ThemeModule : Module() {
  */
 internal object MainThreadProbe {
   private val stack = ArrayDeque<Pair<Long, String>>()
-  private var enabled = false
+  private val samples = HashMap<String, Int>()
+  @Volatile private var enabled = false
+  @Volatile private var busySamples = 0
   private var installed = false
+  private var sampler: Thread? = null
   private var context: Context? = null
 
   fun arm(context: Context) {
@@ -60,8 +67,13 @@ internal object MainThreadProbe {
     }
     synchronized(stack) {
       stack.clear()
-      enabled = true
     }
+    synchronized(samples) {
+      samples.clear()
+      busySamples = 0
+    }
+    enabled = true
+    ensureSampler()
     try {
       File(context.applicationContext.cacheDir, LOG_NAME).writeText("")
     } catch (_: Exception) {
@@ -70,9 +82,58 @@ internal object MainThreadProbe {
   }
 
   fun disarm() {
+    enabled = false
     synchronized(stack) {
-      enabled = false
       stack.clear()
+    }
+  }
+
+  /** Top main-thread stack samples taken while armed. */
+  fun summary(): String {
+    val busy = busySamples
+    val top = synchronized(samples) {
+      samples.entries.sortedByDescending { it.value }.take(2).map { "${it.value}x ${it.key}" }
+    }
+    if (top.isEmpty()) return "hot=none"
+    return "hot=${busy} ${top.joinToString(" | ")}"
+  }
+
+  private fun ensureSampler() {
+    if (sampler?.isAlive == true) return
+    val main = Looper.getMainLooper().thread
+    sampler = Thread({
+      while (true) {
+        try {
+          Thread.sleep(60)
+        } catch (_: InterruptedException) {
+          continue
+        }
+        if (!enabled) continue
+        val frames = try {
+          main.stackTrace
+        } catch (_: Exception) {
+          continue
+        }
+        if (frames.isEmpty()) continue
+        val busy = frames.any { it.className == "android.os.MessageQueue" && it.methodName == "nativePollOnce" }
+        if (busy) continue
+        val parts = ArrayList<String>(3)
+        for (frame in frames) {
+          val name = frame.className
+          if (name.startsWith("java.lang.Thread") || name.startsWith("com.esogram.theme.MainThreadProbe")) continue
+          parts.add("${name.substringAfterLast('.')}.${frame.methodName}")
+          if (parts.size == 3) break
+        }
+        if (parts.isEmpty()) continue
+        val key = parts.joinToString(" <-")
+        synchronized(samples) {
+          busySamples += 1
+          samples[key] = (samples[key] ?: 0) + 1
+        }
+      }
+    }, "esogram-resume-sampler").also {
+      it.isDaemon = true
+      it.start()
     }
   }
 

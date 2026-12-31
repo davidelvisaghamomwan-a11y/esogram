@@ -1,6 +1,6 @@
 import { initReelVideoCache } from '@/lib/videoCache';
 import * as FileSystem from 'expo-file-system/legacy';
-import { armResumeProbe, disarmResumeProbe } from '@esogram/theme';
+import { armResumeProbe, disarmResumeProbe, readResumeStack } from '@esogram/theme';
 import {
   endResumeProbe,
   getResumeProbeStats,
@@ -672,6 +672,7 @@ function RootNavigator() {
             } catch {
               uiSummary = 'ui=none';
             }
+            const hotSummary = readResumeStack().slice(0, 180);
             disarmResumeProbe();
             const slowTask = probe.slowest[0];
             const taskDetail = slowTask && slowTask.ms >= 200 ? ` src=${slowTask.src.slice(0, 60)}` : '';
@@ -679,10 +680,10 @@ function RootNavigator() {
             // in a banner so the freeze can be measured on the phone.
             if (resumeDuration >= 800 && auth?.currentUser?.email === 'davidelvisaghamomwan@gmail.com') {
               useNotificationStore.getState().flash(
-                `Resume js=${jsDelay} frame=${resumeDuration} task=${probe.taskMax}/${probe.taskTotal}x${probe.taskCount}${taskDetail} ${uiSummary}`
+                `Resume js=${jsDelay} frame=${resumeDuration} task=${probe.taskMax}/${probe.taskTotal}x${probe.taskCount}${taskDetail} ${uiSummary} ${hotSummary}`
               );
             }
-            console.info('[resume-probe]', { jsDelay, resumeDuration, ...probe, uiSummary, uiTail: uiRaw.slice(-1200) });
+            console.info('[resume-probe]', { jsDelay, resumeDuration, ...probe, uiSummary, hotSummary, uiTail: uiRaw.slice(-1200) });
             InteractionManager.runAfterInteractions(() => {
               if (AppState.currentState !== 'active') return;
               console.info('[resume]', { resume_duration_ms: resumeDuration });

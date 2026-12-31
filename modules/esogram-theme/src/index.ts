@@ -7,6 +7,7 @@ type NativeThemeStore = {
   getTheme(): string;
   resumeProbeArm?: () => void;
   resumeProbeDisarm?: () => void;
+  resumeProbeStack?: () => string;
 };
 
 const NativeTheme = requireOptionalNativeModule<NativeThemeStore>('EsogramTheme');
@@ -46,5 +47,14 @@ export function disarmResumeProbe(): void {
     NativeTheme?.resumeProbeDisarm?.();
   } catch {
     // No native probe in older builds.
+  }
+}
+
+/** Temporary resume probe: main-thread stack summary for the last resume. */
+export function readResumeStack(): string {
+  try {
+    return NativeTheme?.resumeProbeStack?.() ?? 'hot=none';
+  } catch {
+    return 'hot=none';
   }
 }
