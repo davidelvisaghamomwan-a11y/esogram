@@ -132,7 +132,8 @@ export function PostVideoPlayer({
   const player = useVideoPlayer(shouldLoad ? playbackSource : null, (instance) => {
     instance.loop = true;
     instance.muted = true;
-    instance.timeUpdateEventInterval = 0.25;
+    // Time updates are enabled only while this card is on screen and active.
+    instance.timeUpdateEventInterval = 0;
     // Start after a small buffer so the clip plays sooner on mobile data.
     if (Platform.OS !== 'web') {
       try {
@@ -146,6 +147,23 @@ export function PostVideoPlayer({
     instance.loop = true;
     instance.muted = true;
   });
+
+  // Every mounted card keeps its players alive in a hidden tab or in the
+  // background. A running time-update interval emits native events to JS
+  // several times a second per player, and those events pile up until the app
+  // returns. Enable the interval only for the visible card while the app is
+  // active, so resume has no queued media events to flush.
+  useEffect(() => {
+    try {
+      player.timeUpdateEventInterval = active && screenFocused && appActive ? 0.25 : 0;
+    } catch { /* Player already released. */ }
+  }, [active, appActive, player, screenFocused]);
+
+  useEffect(() => {
+    try {
+      audioPlayer.timeUpdateEventInterval = shouldLoadAudio && appActive ? 0.25 : 0;
+    } catch { /* Player already released. */ }
+  }, [appActive, audioPlayer, shouldLoadAudio]);
 
   const [audioReady, setAudioReady] = useState(false);
   const audioSelection = useRef<string | null>(null);
@@ -334,7 +352,6 @@ export function PostVideoPlayer({
       if (audioSelection.current === selection) return;
       const start = Math.max(0, Number(audio?.startTime) || 0);
       audioPlayer.loop = audio?.loopToFit || !(audio?.duration && audio.duration > 0);
-      audioPlayer.timeUpdateEventInterval = 0.25;
       audioPlayer.currentTime = start;
       audioSelection.current = selection;
     } catch { /* A released player is already stopping. */ }

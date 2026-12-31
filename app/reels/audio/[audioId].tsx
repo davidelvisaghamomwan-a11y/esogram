@@ -196,8 +196,10 @@ export default function ReelAudioScreen() {
   const streamUrl = info?.streamUrl || (audioId ? getTrackStreamUrl({ id: audioId }) : null);
   const player = useVideoPlayer(null, (instance) => {
     instance.loop = true;
-    instance.timeUpdateEventInterval = 0.25;
+    // Time updates run only while this page plays its sound.
+    instance.timeUpdateEventInterval = 0;
   });
+
   const { status: playerStatus } = useEvent(player, 'statusChange', { status: player.status });
   const { currentTime } = useEvent(player, 'timeUpdate', {
     currentTime: 0,
@@ -332,6 +334,15 @@ export default function ReelAudioScreen() {
       // Leaving the page can release the player; nothing to stop.
     }
   }, [focused, player, playerStatus, playing, streamUrl]);
+
+  // A hidden or paused audio page must not keep sending time updates to JS.
+  useEffect(() => {
+    try {
+      player.timeUpdateEventInterval = playing && focused ? 0.25 : 0;
+    } catch {
+      // The player may already be released.
+    }
+  }, [focused, player, playing]);
 
   useEffect(() => {
     if (scrubbing !== null) return;

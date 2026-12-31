@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useEventListener } from 'expo';
-import { ActivityIndicator, Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
+import { ActivityIndicator, AppState, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { VideoView, useVideoPlayer } from 'expo-video';
@@ -21,8 +22,26 @@ export default function LiveReplayScreen() {
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [liveId]);
+  const focused = useIsFocused();
+  const [appActive, setAppActive] = useState(
+    AppState.currentState == null || AppState.currentState === 'active'
+  );
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => setAppActive(state === 'active'));
+    return () => subscription.remove();
+  }, []);
   const player = useVideoPlayer(replay?.video_url ?? null, (instance) => { instance.loop = false; });
-  useEffect(() => { if (replay?.video_url) { player.timeUpdateEventInterval = 0.5; player.play(); } }, [player, replay?.video_url]);
+  // Time updates run only while the replay is on screen and in the foreground.
+  useEffect(() => {
+    if (!replay?.video_url) return;
+    try {
+      player.timeUpdateEventInterval = focused && appActive ? 0.5 : 0;
+      if (focused && appActive) player.play();
+      else player.pause();
+    } catch {
+      // The player may already be released.
+    }
+  }, [appActive, focused, player, replay?.video_url]);
   useEventListener(player, 'timeUpdate', ({ currentTime }) => setElapsed(currentTime));
   const currentComment = replay?.comments.filter((comment) => comment.timestamp <= elapsed).slice(-1)[0];
   const share = async () => {

@@ -56,7 +56,8 @@ export function PostAudioRow({ audio, active, playable, overlay = false, sharedM
   const player = useVideoPlayer(null, (instance) => {
     // The selected clip loops between startTime and startTime + duration.
     instance.loop = false;
-    instance.timeUpdateEventInterval = 0.25;
+    // Time updates run only while the visible card actually plays.
+    instance.timeUpdateEventInterval = 0;
   });
   const { status } = useEvent(player, 'statusChange', { status: player.status });
   const { currentTime } = useEvent(player, 'timeUpdate', {
@@ -66,9 +67,14 @@ export function PostAudioRow({ audio, active, playable, overlay = false, sharedM
     bufferedPosition: 0,
   });
 
+  // Off-screen and hidden-tab cards keep their players mounted. A running
+  // interval would send native events to JS for every card, even in the
+  // background, and resume would flush them all at once.
   useEffect(() => {
-    player.timeUpdateEventInterval = followsBeats ? 0.05 : 0.25;
-  }, [followsBeats, player]);
+    try {
+      player.timeUpdateEventInterval = active && playable ? (followsBeats ? 0.05 : 0.25) : 0;
+    } catch { /* Player already released. */ }
+  }, [active, followsBeats, playable, player]);
 
   // Load the track once per id.
   const trackId = audio.id;

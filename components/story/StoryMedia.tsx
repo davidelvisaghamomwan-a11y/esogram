@@ -97,7 +97,8 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
     instance.loop = story.kind === 'boomerang' || loop;
     instance.muted = muted;
     instance.volume = Math.max(0, Math.min(1, volume));
-    instance.timeUpdateEventInterval = 0.1;
+    // Time updates run only while the clip is playing in the foreground.
+    instance.timeUpdateEventInterval = 0;
   });
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(
     playerSource ? 'loading' : 'error'
@@ -118,6 +119,16 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
       // A released player has no sound left to change.
     }
   }, [player, muted, volume]);
+
+  // Stop the time-update event stream on pause and in the background so a
+  // resumed story does not flush queued native events.
+  useEffect(() => {
+    try {
+      player.timeUpdateEventInterval = appActive && !paused ? 0.1 : 0;
+    } catch {
+      // A released player is already stopped.
+    }
+  }, [appActive, paused, player]);
 
   useEffect(() => {
     const subscriptions = [

@@ -28,7 +28,7 @@ export default function MusicPicker({ selectedTrack, onSelect, onClear }) {
   const [previewId, setPreviewId] = useState(null);
   const [error, setError] = useState('');
   const player = useVideoPlayer(null, (instance) => {
-    instance.timeUpdateEventInterval = 0.5;
+    instance.timeUpdateEventInterval = 0;
   });
   const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
   const { currentTime } = useEvent(player, 'timeUpdate', { currentTime: 0 });
@@ -36,6 +36,15 @@ export default function MusicPicker({ selectedTrack, onSelect, onClear }) {
   useEffect(() => {
     if (!visible) player.pause();
   }, [visible, player]);
+
+  // Send preview time updates only while the picker is open and playing.
+  useEffect(() => {
+    try {
+      player.timeUpdateEventInterval = visible && isPlaying ? 0.5 : 0;
+    } catch {
+      // The player may already be released.
+    }
+  }, [isPlaying, player, visible]);
 
   const loadTrending = async () => {
     setLoading(true);
