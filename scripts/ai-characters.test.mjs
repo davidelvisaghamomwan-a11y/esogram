@@ -210,6 +210,9 @@ if (preview) {
     headers: { 'content-type': 'application/json', 'x-test-admin': 'verified' },
     body: JSON.stringify({ fileId: 'drive-file-2', characterId: driveCharacter.id }),
   }))).status, 400);
+  objects.delete(compressedDriveKey);
+  db.prepare('DELETE FROM ai_character_media_library WHERE character_id=?').run(driveCharacter.id);
+  db.prepare('DELETE FROM ai_characters WHERE id=?').run(driveCharacter.id);
   const b = (await call('POST', admin, { ...profile, name: 'Fern', handle: 'fern' })).character;
   const captionDraft = await call('POST', `${admin}/draft`, {
     kind: 'caption', characterId: a.id, brief: 'A relaxed weekend photo carousel.',
