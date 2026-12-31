@@ -754,6 +754,39 @@ if (preview) {
   assert.equal((await call('DELETE', `${postPath}/${anchor[1]}`)).status, 200);
   assert.equal((await call('GET', `${charPosts}&before=${encodeURIComponent(JSON.stringify(anchor))}`)).posts[0].id, 'folder-post-122');
   assert.equal((await byLetter()).find((character) => character.id === 'folder-aasiya').post_count, 141);
+
+  // Google Drive library items are listed per character and can be published
+  // without re-uploading the existing R2 object. Scheduled copies stay private.
+  const driveVideoKey = 'ai-character/library/folder-aasiya/google-drive/drive-test';
+  const driveVideoBytes = Uint8Array.from([0, 0, 0, 24, 102, 116, 121, 112, 0, 0, 0, 0]);
+  objects.set(driveVideoKey, { bytes: driveVideoBytes, type: 'video/mp4' });
+  db.prepare(`INSERT INTO ai_character_media_library
+    (id, character_id, media_key, file_name, mime_type, file_size, source, source_file_id, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      'drive-library-test', 'folder-aasiya', driveVideoKey, 'drive-test.mp4', 'video/mp4',
+      driveVideoBytes.length, 'google_drive', 'drive-source-test', '2026-12-12T00:00:00.000Z');
+  const driveLibrary = await call('GET', `${admin}/folder-aasiya/google-drive/library`);
+  assert.equal(driveLibrary.items.length, 1);
+  assert.equal(driveLibrary.items[0].id, 'drive-library-test');
+  assert.equal((await call('GET', `${admin}/folder-aasiya/google-drive/library`, undefined, false)).status, 403);
+  const reusedDriveVideo = await call('POST', `${admin}/folder-aasiya/posts`, {
+    body: 'Publish attached Drive video', library_media_id: 'drive-library-test',
+  });
+  assert.equal(reusedDriveVideo.status, 201);
+  const reusedPost = db.prepare('SELECT media_key, media_type FROM ai_character_posts WHERE id=?').get(reusedDriveVideo.id);
+  assert.equal(reusedPost.media_key, driveVideoKey);
+  assert.equal(reusedPost.media_type, 'video');
+  assert.ok(objects.has(driveVideoKey), 'publishing must not delete the library source');
+  const scheduledDriveVideo = await call('POST', `${admin}/folder-aasiya/posts`, {
+    body: 'Schedule attached Drive video', library_media_id: 'drive-library-test', scheduledAt: '2027-01-01T10:00:00.000Z',
+  });
+  assert.equal(scheduledDriveVideo.status, 201);
+  const scheduledDriveRow = db.prepare('SELECT media_key, media_type FROM ai_character_scheduled_posts WHERE id=?').get(scheduledDriveVideo.id);
+  assert.equal(scheduledDriveRow.media_type, 'video');
+  assert.match(scheduledDriveRow.media_key, /^ai-scheduled\\//);
+  assert.ok(objects.has(scheduledDriveRow.media_key), 'scheduled post must get its own private R2 object');
+  assert.ok(objects.has(driveVideoKey), 'scheduling must preserve the library source');
+
   // Runtime migrations create these tables outside the static schema.
   db.exec('CREATE TABLE user_blocks (blocker_id TEXT, blocked_id TEXT); CREATE TABLE user_mutes (muter_id TEXT, muted_id TEXT); CREATE TABLE post_media (post_id TEXT);');
   assert.equal((await call('DELETE', `${admin}/folder-maya`)).status, 200);
