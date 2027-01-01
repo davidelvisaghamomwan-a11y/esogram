@@ -25,6 +25,7 @@ const worker = new Function('fetch', 'HttpError', 'json', 'CORS', `${source.slic
     }
     if (url === expiredTarget) return new Response(null, { status: 403 });
     if (url.startsWith('https://cdn.example.test/')) {
+      if (init?.method === 'HEAD') return new Response(null, { status: 200 });
       return new Response('ab', { status: 206, headers: { 'content-range': 'bytes 0-1/20' } });
     }
     if (url.includes('/tracks/id/stream') || url.includes('/tracks/slow/stream')) return new Response(null, { status: 302, headers: { location: streamTarget } });
@@ -85,30 +86,32 @@ new Function('module', 'exports', 'require', js)(moduleObject, moduleObject.expo
 
   const stream = new Request('https://example.test/api/music/tracks/id/stream', { headers: { Range: 'bytes=0-1' } });
   const first = await worker.musicTrackStream(stream, env, { id: 'id' });
-  assert.equal(first.status, 206);
-  assert.equal(first.headers.get('content-range'), 'bytes 0-1/20');
-  assert.equal(await first.text(), 'ab');
-  assert.equal(calls.at(-2).init.headers['x-api-key'], 'synthetic');
-  assert.deepEqual(calls.at(-1).init.headers, { Range: 'bytes=0-1' });
+  assert.equal(first.status, 302, 'the player is sent to the audio CDN');
+  assert.equal(first.headers.get('location'), streamTarget);
+  assert.equal(calls.at(-1).init.headers['x-api-key'], 'synthetic');
   const beforeReplay = calls.length;
-  await worker.musicTrackStream(stream, env, { id: 'id' });
-  assert.equal(calls.length, beforeReplay + 1, 'a replay should only call the audio CDN');
+  const replay = await worker.musicTrackStream(stream, env, { id: 'id' });
+  assert.equal(replay.status, 302);
+  assert.equal(replay.headers.get('location'), streamTarget);
+  assert.equal(calls.length, beforeReplay + 1, 'a replay only probes the audio CDN with HEAD');
+  assert.equal(calls.at(-1).init.method, 'HEAD');
 
   expiredTarget = streamTarget;
   streamTarget = 'https://cdn.example.test/audio-2';
   const beforeRefresh = calls.length;
-  await worker.musicTrackStream(stream, env, { id: 'id' });
-  assert.equal(calls.length, beforeRefresh + 3, 'resolve a new location when the old one expires');
-  assert.equal(calls.at(-1).url.href, streamTarget);
-  assert.deepEqual(calls.at(-1).init.headers, { Range: 'bytes=0-1' });
+  const refreshed = await worker.musicTrackStream(stream, env, { id: 'id' });
+  assert.equal(refreshed.status, 302, 'resolve a new location when the old one expires');
+  assert.equal(refreshed.headers.get('location'), streamTarget);
+  assert.equal(calls.length, beforeRefresh + 2, 'the expired HEAD probe is followed by one gateway call');
+  assert.equal(calls.at(-1).url.href, 'https://api.audius.co/v1/tracks/id/stream');
 
   // A hanging keyed gateway must not hold playback for several seconds.
   stallKeyedGateway = true;
   const startedAt = Date.now();
   const fallback = await worker.musicTrackStream(new Request('https://example.test/api/music/tracks/slow/stream'), env, { id: 'slow' });
   stallKeyedGateway = false;
-  assert.equal(fallback.status, 206, 'public gateway still streams after the keyed gateway times out');
-  assert.equal(await fallback.text(), 'ab');
+  assert.equal(fallback.status, 302, 'public gateway resolves the stream after the keyed gateway times out');
+  assert.equal(fallback.headers.get('location'), streamTarget);
   assert.ok(Date.now() - startedAt < 4000, 'a stalled gateway falls back in about 2 seconds');
   assert.ok(calls.some((call) => call.url.hostname === 'discoveryprovider.audius.co'), 'the public discovery gateway is tried');
 

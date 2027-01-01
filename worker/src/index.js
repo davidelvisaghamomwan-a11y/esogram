@@ -3495,9 +3495,21 @@ async function fetchMusicHeaders(url, init, timeoutMs = 2000) {
   }
 }
 
-/** Stream bytes (including Range requests) through the Worker without exposing the API key. */
+/**
+ * Send the player to Audius' signed CDN address. Streaming the audio body
+ * through the Worker stalled for about 7 seconds on some requests, while the
+ * CDN answers the player in about 0.2 seconds. The Worker still resolves the
+ * address and keeps the API key private; it never puts the key in the URL.
+ */
+function musicStreamRedirect(target) {
+  const headers = new Headers(CORS);
+  headers.set('location', target);
+  headers.set('cache-control', 'private, no-store');
+  return new Response(null, { status: 302, headers });
+}
+
+/** Resolve the signed Audius stream address for a track. */
 async function musicTrackStream(request, env, params) {
-  const resolveStartedAt = Date.now();
   if (!env.AUDIUS_API_KEY) {
     throw new HttpError(503, 'music_not_configured', 'Audius music is not configured on the server');
   }
@@ -3505,31 +3517,28 @@ async function musicTrackStream(request, env, params) {
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(trackId)) {
     throw new HttpError(400, 'invalid_track', 'Invalid Audius track ID');
   }
-  const range = request.headers.get('range');
   // The keyed gateway can rate-limit playback. Fall back to the public
   // discovery endpoints, which send the same stream redirect without a key.
   const gateways = [
     { url: `${AUDIUS_API_BASE}/tracks/${encodeURIComponent(trackId)}/stream`, key: env.AUDIUS_API_KEY },
     ...AUDIUS_FALLBACK_BASES.map((base) => ({ url: `${base}/tracks/${encodeURIComponent(trackId)}/stream?app_name=esogram`, key: '' })),
   ];
-  let upstream = null;
-  let lastStatus = 0;
-  const streamHeaders = range ? { Range: range } : {};
   const cachedTarget = freshAudiusEntry(audiusStreamTargets, trackId);
   if (cachedTarget) {
     try {
-      const result = await fetchMusicHeaders(cachedTarget, { headers: streamHeaders, redirect: 'follow' });
-      if (result.ok) upstream = result;
-      else await result.body?.cancel().catch(() => {});
+      const probe = await fetchMusicHeaders(cachedTarget, { method: 'HEAD', redirect: 'follow' });
+      const ok = probe.ok;
+      await probe.body?.cancel().catch(() => {});
+      if (ok) return musicStreamRedirect(cachedTarget);
     } catch {
       // A CDN URL can expire early. Resolve a fresh one through the gateways.
     }
     // An overlapping request may have already cached a replacement.
-    if (!upstream && freshAudiusEntry(audiusStreamTargets, trackId) === cachedTarget) audiusStreamTargets.delete(trackId);
+    if (freshAudiusEntry(audiusStreamTargets, trackId) === cachedTarget) audiusStreamTargets.delete(trackId);
   }
+  let lastStatus = 0;
   for (const gatewayRequest of gateways) {
-    if (upstream) break;
-    const headers = { ...(gatewayRequest.key ? { 'x-api-key': gatewayRequest.key } : {}), ...(range ? { Range: range } : {}) };
+    const headers = gatewayRequest.key ? { 'x-api-key': gatewayRequest.key } : {};
     try {
       // Do not forward the private x-api-key header to Audius' redirected CDN host.
       // A slow gateway answers nothing in 2 s: move to the next one so the
@@ -3541,45 +3550,33 @@ async function musicTrackStream(request, env, params) {
         if (!location) throw new Error('Audius stream redirect omitted its location');
         const target = new URL(location, gatewayRequest.url);
         if (target.protocol !== 'https:') throw new Error('Audius returned a non-HTTPS stream');
-        const result = await fetchMusicHeaders(target.toString(), { headers: streamHeaders, redirect: 'follow' });
-        if (result.ok) {
-          upstream = result;
-          rememberAudiusEntry(audiusStreamTargets, trackId, target.toString(), 60_000);
-          break;
-        }
-        lastStatus = result.status;
-        await result.body?.cancel().catch(() => {});
-      } else if (gateway.ok) {
-        upstream = gateway;
-        break;
-      } else {
         await gateway.body?.cancel().catch(() => {});
+        rememberAudiusEntry(audiusStreamTargets, trackId, target.toString(), 5 * 60_000);
+        return musicStreamRedirect(target.toString());
       }
+      if (gateway.ok) {
+        // A gateway answered with audio bytes directly: relay that body.
+        const responseHeaders = new Headers(CORS);
+        responseHeaders.set('content-type', gateway.headers.get('content-type') ?? 'audio/mpeg');
+        responseHeaders.set('accept-ranges', gateway.headers.get('accept-ranges') ?? 'bytes');
+        responseHeaders.set('cache-control', 'public, max-age=3600');
+        for (const name of ['content-length', 'content-range', 'etag', 'last-modified']) {
+          const value = gateway.headers.get(name);
+          if (value) responseHeaders.set(name, value);
+        }
+        if (request.method === 'HEAD') {
+          await gateway.body?.cancel().catch(() => {});
+          return new Response(null, { status: gateway.status, headers: responseHeaders });
+        }
+        return new Response(gateway.body, { status: gateway.status, headers: responseHeaders });
+      }
+      await gateway.body?.cancel().catch(() => {});
     } catch {
       // Try the next gateway.
     }
   }
-  if (!upstream) {
-    if (lastStatus === 404) throw new HttpError(404, 'track_unavailable', 'This track is no longer available');
-    throw new HttpError(502, 'music_stream_failed', 'Audius could not stream this track');
-  }
-  const responseHeaders = new Headers(CORS);
-  if (resolveStartedAt) responseHeaders.set('x-music-resolve-ms', String(Date.now() - resolveStartedAt));
-  responseHeaders.set('access-control-expose-headers', `${CORS['access-control-expose-headers'] ?? ''},x-music-resolve-ms`.replace(/^,\s*/, ''));
-  responseHeaders.set('content-type', upstream.headers.get('content-type') ?? 'audio/mpeg');
-  responseHeaders.set('accept-ranges', upstream.headers.get('accept-ranges') ?? 'bytes');
-  responseHeaders.set('cache-control', 'public, max-age=3600');
-  for (const name of ['content-length', 'content-range', 'etag', 'last-modified']) {
-    const value = upstream.headers.get(name);
-    if (value) responseHeaders.set(name, value);
-  }
-  // Android media players probe with HEAD before a Range request. Return the
-  // same headers without streaming audio bytes for that probe.
-  if (request.method === 'HEAD') {
-    await upstream.body?.cancel().catch(() => {});
-    return new Response(null, { status: upstream.status, headers: responseHeaders });
-  }
-  return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
+  if (lastStatus === 404) throw new HttpError(404, 'track_unavailable', 'This track is no longer available');
+  throw new HttpError(502, 'music_stream_failed', 'Audius could not stream this track');
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
