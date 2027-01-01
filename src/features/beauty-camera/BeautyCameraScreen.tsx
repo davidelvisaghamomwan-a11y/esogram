@@ -57,6 +57,7 @@ const LIPSTICK_PRESETS = [
 ] as const;
 
 const BLUSH_COLOR = "#F08080";
+const MAX_TRACKED_FACES = 4;
 
 interface FaceLandmarkDetectionNative {
   createDetector: (
@@ -156,18 +157,18 @@ export function BeautyCameraScreen({
   const { hasPermission, requestPermission } = useCameraPermission();
   const device = useCameraDevice("front");
 
-  const [smoothing, setSmoothing] = useState(0.55);
-  const [lipstickOpacity, setLipstickOpacity] = useState(0.45);
+  const [smoothing, setSmoothing] = useState(0.28);
+  const [lipstickOpacity, setLipstickOpacity] = useState(0);
   const [lipstickColor, setLipstickColor] = useState<string>(
     LIPSTICK_PRESETS[0].color,
   );
-  const [blushOpacity, setBlushOpacity] = useState(0.3);
+  const [blushOpacity, setBlushOpacity] = useState(0);
 
   const smoothingVal = useSharedValue(smoothing);
   const lipstickOpacityVal = useSharedValue(lipstickOpacity);
   const lipstickColorVal = useSharedValue(lipstickColor);
   const blushOpacityVal = useSharedValue(blushOpacity);
-  const landmarksVal = useSharedValue<NormalizedLandmark[] | null>(landmarks);
+  const landmarksVal = useSharedValue<NormalizedLandmark[][]>(landmarks ? [landmarks] : []);
   const detectorHandleVal = useSharedValue<number | null>(null);
   const lastDetectionAtVal = useSharedValue(0);
 
@@ -177,7 +178,7 @@ export function BeautyCameraScreen({
   blushOpacityVal.value = blushOpacity;
 
   useEffect(() => {
-    landmarksVal.value = landmarks ?? null;
+    landmarksVal.value = landmarks ? [landmarks] : [];
     lastDetectionAtVal.value = 0;
   }, [landmarks, landmarksVal, lastDetectionAtVal]);
 
@@ -200,9 +201,9 @@ export function BeautyCameraScreen({
       if (activeHandle === undefined || event.handle !== activeHandle) {
         return;
       }
-      const firstFace = event.results?.[0]?.faceLandmarks?.[0] ?? null;
+      const detectedFaces = event.results?.[0]?.faceLandmarks ?? [];
       lastDetectionAtVal.value = Date.now();
-      landmarksVal.value = firstFace;
+      landmarksVal.value = detectedFaces.slice(0, MAX_TRACKED_FACES);
     };
 
     const sub = emitter.addListener("onResults", handleResults);
@@ -213,13 +214,13 @@ export function BeautyCameraScreen({
           return;
         }
         lastDetectionAtVal.value = Date.now();
-        landmarksVal.value = null;
+        landmarksVal.value = [];
       },
     );
 
     nativeModule
       .createDetector(
-        1,
+        MAX_TRACKED_FACES,
         0.5,
         0.5,
         0.5,
@@ -245,7 +246,7 @@ export function BeautyCameraScreen({
       sub.remove();
       errorSub.remove();
       detectorHandleVal.value = null;
-      landmarksVal.value = null;
+      landmarksVal.value = [];
       lastDetectionAtVal.value = 0;
       if (activeHandle !== undefined) {
         nativeModule.releaseDetector(activeHandle).catch(() => {});
@@ -267,8 +268,8 @@ export function BeautyCameraScreen({
     renderSource: (paint?: ReturnType<typeof Skia.Paint>) => void,
   ) => {
     "worklet";
-    const faceLandmarks = landmarksVal.value;
-    if (!faceLandmarks || faceLandmarks.length < 468) {
+    const detectedFaces = landmarksVal.value;
+    if (detectedFaces.length === 0) {
       return;
     }
 
@@ -281,6 +282,10 @@ export function BeautyCameraScreen({
       mirror: false,
       rotationDegrees: 0 as const,
     };
+
+    for (let faceIndex = 0; faceIndex < detectedFaces.length; faceIndex++) {
+      const faceLandmarks = detectedFaces[faceIndex];
+      if (!faceLandmarks || faceLandmarks.length < 468) continue;
 
     const faceOvalPts = getPolygonPoints(faceLandmarks, FACE_OVAL_INDICES, opts);
     const faceOvalPath = buildClosedPath(faceOvalPts);
@@ -393,6 +398,7 @@ export function BeautyCameraScreen({
     faceOvalPath?.dispose();
     outerLipsPath?.dispose();
     innerLipsPath?.dispose();
+    }
   };
 
   const frameProcessor = useSkiaFrameProcessor(
@@ -408,11 +414,11 @@ export function BeautyCameraScreen({
       // Android's MediaPipe live stream emits no event when the face is lost,
       // so clear stale landmarks after a short timeout.
       if (
-        landmarksVal.value !== null &&
+        landmarksVal.value.length > 0 &&
         lastDetectionAtVal.value > 0 &&
         Date.now() - lastDetectionAtVal.value > 500
       ) {
-        landmarksVal.value = null;
+        landmarksVal.value = [];
       }
 
       const isLandscape =
