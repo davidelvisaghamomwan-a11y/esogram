@@ -25,6 +25,18 @@ test('selected soundtrack exposes the six timeline actions', () => {
   assert.match(editor, /setSoundView\(action === 'adjust' \? 'trim' : action\)/);
 });
 
+test('timeline bottom toolbar is controlled by one mutually exclusive selection state', () => {
+  assert.match(timeline, /useState<'clip' \| 'audio' \| null>\(null\)/);
+  assert.match(timeline, /activeSelection === 'clip' \? <ScrollView/);
+  assert.match(timeline, /activeSelection === 'audio' && music \? <ScrollView/);
+  assert.match(timeline, /<FlatList horizontal data=\{tools\}/);
+  assert.match(timeline, /onSelect=\{\(\) => \{ setActiveSelection\('clip'\); setEditNotice\(''\); onSelectClip\(clipIndex\); \}\}/);
+  assert.match(timeline, /if \(music\) setActiveSelection\('audio'\)/);
+  assert.match(timeline, /const collapseToolbar = useCallback\(\(\) => \{\s*setActiveSelection\(null\)/);
+  assert.doesNotMatch(timeline, /editMode|musicSelected/);
+  assert.equal((timeline.match(/musicActions\.map/g) ?? []).length, 1, 'audio controls have only one mount');
+});
+
 test('using an adjusted segment counts as an explicit soundtrack choice', () => {
   const trim = editor.slice(editor.indexOf('const useSoundTrim = useCallback'), editor.indexOf('const openVideoTool'));
   assert.match(trim, /pickerExplicitSelection\.current = true;\s*pickerSelectedMusicRef\.current = selected;/);

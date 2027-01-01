@@ -218,18 +218,20 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const musicActionNames = musicActionLabels[language.code as keyof typeof musicActionLabels] ?? musicActionLabels.en;
   const editNames = editLabels[language.code as keyof typeof editLabels] ?? editLabels.en;
   const [expanded, setExpanded] = useState(false);
-  const [editMode, setEditMode] = useState(true);
+  const [activeSelection, setActiveSelection] = useState<'clip' | 'audio' | null>(null);
   const [editNotice, setEditNotice] = useState('');
   const [splitting, setSplitting] = useState(false);
   const [voiceClipId, setVoiceClipId] = useState<string | null>(null);
   const [speedClipId, setSpeedClipId] = useState<string | null>(null);
-  const [musicSelected, setMusicSelected] = useState(false);
   const [curveCustomOpen, setCurveCustomOpen] = useState(false);
   const curveSessionRef = useRef(curveSession);
   curveSessionRef.current = curveSession;
   const curveSessionClip = useRef<string | null>(null);
   const activeCurveSessionRef = useRef<CurveSpeedSession | undefined>(undefined);
   if (curveSession && curveSession.clipId === curveSessionClip.current) activeCurveSessionRef.current = curveSession;
+  useEffect(() => {
+    if (activeSelection === 'audio' && !music) setActiveSelection(null);
+  }, [activeSelection, music]);
   const finishCurveSession = (apply: boolean) => {
     const id = curveSessionClip.current;
     curveSessionClip.current = null;
@@ -262,8 +264,6 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
       : clampTimelinePixelsPerSecond(zoom, total, trackWidth);
   const scrollRef = useRef<ScrollView>(null);
   const scrollXRef = useRef(0);
-  const editModeRef = useRef(editMode);
-  editModeRef.current = editMode;
   const isTrimmingRef = useRef(false);
   const isDragging = useRef(false);
   const ppsRef = useRef(pixelsPerSecond);
@@ -310,6 +310,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderGrant: () => {
+      setActiveSelection(null);
       setTrimHandle('left');
       const current = trimRef.current;
       trimOrigin.current = { clip: current.clip, start: current.start, end: current.end, speed: current.speed };
@@ -342,6 +343,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderGrant: () => {
+      setActiveSelection(null);
       setTrimHandle('right');
       const current = trimRef.current;
       trimOrigin.current = { clip: current.clip, start: current.start, end: current.end, speed: current.speed };
@@ -409,6 +411,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     scrubOrigin.current = { playhead: time, offsetX, pixelsPerSecond: pps, screenX: time * pps - scrollXRef.current + offsetX };
     isDragging.current = true;
     setScrubbing(true);
+    setActiveSelection(null);
     onSeekRef.current(time);
   }, []);
 
@@ -425,6 +428,10 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const endTimelineScrub = useCallback(() => {
     isDragging.current = false;
     setScrubbing(false);
+  }, []);
+  const collapseToolbar = useCallback(() => {
+    setActiveSelection(null);
+    setEditNotice('');
   }, []);
 
   /** Zoom around the playhead: the playhead keeps its time and stays at the same screen point when possible. */
@@ -448,6 +455,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   }, [scrollTimelineTo]);
 
   const seekAtRulerX = useCallback((x: number) => {
+    setActiveSelection(null);
     onSeekRef.current(timeAtOffset(x, ppsRef.current, totalRef.current));
   }, []);
 
@@ -563,6 +571,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const reorderDragRef = useRef<{ from: number; to: number; dx: number } | null>(null);
   const [reorderDrag, setReorderDrag] = useState<{ from: number; to: number; dx: number } | null>(null);
   const startClipReorder = useCallback((from: number) => {
+    setActiveSelection(null);
     const next = { from, to: from, dx: 0 };
     reorderDragRef.current = next;
     setReorderDrag(next);
@@ -647,7 +656,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                     dragging={reorderDrag?.from === clipIndex} shift={reorderDrag?.from === clipIndex ? reorderDrag.dx : 0}
                     dropTarget={Boolean(reorderDrag && reorderDrag.from !== clipIndex && reorderDrag.to === clipIndex)}
                     scrollGesture={scrollGesture}
-                    onSelect={() => onSelectClip(clipIndex)}
+                    onSelect={() => { setActiveSelection('clip'); setEditNotice(''); onSelectClip(clipIndex); }}
                     onStart={() => startClipReorder(clipIndex)}
                     onMove={(dx) => moveClipReorder(clipIndex, dx)}
                     onDrop={(dx, success) => dropClipReorder(clipIndex, dx, success)}
@@ -655,9 +664,10 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                     onScrubMove={moveTimelineScrub}
                     onScrubEnd={endTimelineScrub} />
                 ))}
-                <Pressable accessibilityRole="button" accessibilityLabel="Add clips" hitSlop={hitSlop} onPress={onAdd} style={styles.add}><Ionicons name="add" size={24} color="#FFFFFF" /></Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel="Add clips" hitSlop={hitSlop} onPress={() => { collapseToolbar(); onAdd(); }} style={styles.add}><Ionicons name="add" size={24} color="#FFFFFF" /></Pressable>
               </View>
-              <Pressable accessibilityRole="button" accessibilityLabel={music ? `Edit sound ${music.title}` : 'Add sound'} onPress={onAudio}
+              <Pressable accessibilityRole="button" accessibilityLabel={music ? `Select sound ${music.title}` : 'Add sound'}
+                onPress={() => { if (music) setActiveSelection('audio'); else { collapseToolbar(); onAudio(); } }}
                 style={[styles.audio, music && styles.audioSelected, !music && styles.audioEmpty, { width: Math.max(80, Math.min(total, music?.duration ?? total) * pixelsPerSecond) }]}>
                 {music ? <View pointerEvents="none" style={styles.audioWaveform} accessibilityLabel="Selected sound waveform">
                   {musicWaveform.map((peak, index) => <View key={`music-wave-${index}`}
@@ -667,7 +677,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                   <Ionicons name="musical-note" size={16} color={music ? '#FFFFFF' : '#D1D5DB'} />
                   <Text numberOfLines={1} style={[styles.audioText, !music && styles.audioEmptyText, music && styles.audioSelectedText]}>{music?.title ?? addSoundLabel}</Text>
                 </View>
-                {musicSelected && <View style={styles.selectedMusicBorder} />}
+                {activeSelection === 'audio' && music ? <View style={styles.selectedMusicBorder} /> : null}
               </Pressable>
               {voiceoverDuration > 0 && voiceoverStart < total ? <View style={[styles.extraAudio, {
                 marginLeft: voiceoverStart * pixelsPerSecond, width: Math.max(1, Math.min(total - voiceoverStart, voiceoverDuration) * pixelsPerSecond),
@@ -681,7 +691,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                     <Ionicons name="reorder-two" size={14} color="#20203B" />
                   </View>
                 </GestureDetector>
-                <Pressable accessibilityRole="button" accessibilityLabel="Edit recorded voiceover" onPress={() => onTool('voiceover')} style={{ flex: 1 }}>
+                <Pressable accessibilityRole="button" accessibilityLabel="Edit recorded voiceover" onPress={() => { collapseToolbar(); onTool('voiceover'); }} style={{ flex: 1 }}>
                   <Text style={styles.audioText} numberOfLines={1}>Voiceover</Text>
                 </Pressable>
                 <GestureDetector gesture={voiceGesture('end').enabled(Platform.OS !== 'web')}>
@@ -696,14 +706,14 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                 <GestureDetector gesture={videoLayerGesture(item.id, 'start')}><View accessibilityLabel="Trim video overlay start" style={styles.voiceEdge} /></GestureDetector>
                 <GestureDetector gesture={videoLayerGesture(item.id, 'move')}><View accessibilityLabel="Move video overlay" style={styles.voiceMove}><Ionicons name="reorder-two" size={14} color="#20203B" /></View></GestureDetector>
                 <Pressable accessibilityRole="button" accessibilityLabel="Select video overlay" accessibilityState={{ selected: item.id === selectedVideoOverlay }}
-                  onPress={() => onSelectVideoOverlay?.(item.id)} style={{ flex: 1 }}><Text style={styles.audioText} numberOfLines={1}>Overlay</Text></Pressable>
+                  onPress={() => { collapseToolbar(); onSelectVideoOverlay?.(item.id); }} style={{ flex: 1 }}><Text style={styles.audioText} numberOfLines={1}>Overlay</Text></Pressable>
                 <GestureDetector gesture={videoLayerGesture(item.id, 'end')}><View accessibilityLabel="Trim video overlay end" style={styles.voiceEdge} /></GestureDetector>
               </View>)}
               {soundCues.length ? <View style={[styles.effectLane, { width: timelineWidth }]}>
                 {soundCues.filter((cue) => cue.startMs / 1000 < total).map((cue) => {
                   const effect = TIMELINE_SOUND_EFFECTS[cue.soundId];
                   return <Pressable key={cue.id} accessibilityRole="button" accessibilityLabel={`Edit sound effect ${effect.title}`}
-                    accessibilityState={{ selected: cue.id === selectedSfx }} onPress={() => onSfxClip(cue.id)}
+                    accessibilityState={{ selected: cue.id === selectedSfx }} onPress={() => { collapseToolbar(); onSfxClip(cue.id); }}
                     style={[styles.extraAudio, styles.effectCue, cue.id === selectedSfx && styles.sfxSelected, {
                       left: cue.startMs / 1000 * pixelsPerSecond,
                       width: Math.max(18, Math.min((cue.durationMs ?? effect.durationMs) / 1000, total - cue.startMs / 1000) * pixelsPerSecond),
@@ -716,7 +726,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                   const width = Math.max(24, (Math.min(total, item.end) - Math.max(0, item.start)) * pixelsPerSecond);
                   const selected = item.id === selectedCaptionId;
                   return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`Caption clip ${item.text}`}
-                    accessibilityState={{ selected }} onPress={() => (onSelectCaptionClip ? onSelectCaptionClip(item.id) : onTool('captions'))}
+                    accessibilityState={{ selected }} onPress={() => { collapseToolbar(); if (onSelectCaptionClip) onSelectCaptionClip(item.id); else onTool('captions'); }}
                     style={[styles.captionClip, selected && styles.captionClipSelected, { left, width }]}>
                     <Text numberOfLines={1} style={styles.captionClipText}>{item.text || 'Caption'}</Text>
                   </Pressable>;
@@ -741,24 +751,14 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
         </View> : null}
       </View>
     </View>
-    {music ? <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.musicActions}
-      contentContainerStyle={styles.musicActionsContent}>
-      {musicActions.map((action, index) => (
-        <Pressable key={action.id} accessibilityRole="button" accessibilityLabel={musicActionNames[index]}
-          onPress={() => onMusicControl(action.id)} style={styles.musicAction}>
-          <Ionicons name={action.icon} size={20} color={action.id === 'delete' ? '#FF6B75' : chrome.text} />
-          <Text numberOfLines={1} style={[styles.musicActionText, action.id === 'delete' && styles.musicActionDelete]}>{musicActionNames[index]}</Text>
-        </Pressable>
-      ))}
-    </ScrollView> : null}
     {active && voiceClipId && activeClip?.id === voiceClipId ? <VoiceEffectsSheet key={voiceClipId} clip={activeClip}
       onSave={(filter) => useEditorStore.getState().setActiveClipVoiceFilter(voiceClipId, filter)}
       onClose={() => setVoiceClipId(null)} onRecord={(sourceSeconds) => { setVoiceClipId(null); onSeek(timelineAtSource(clips, currentClip, sourceSeconds, speed)); onTool('voiceover'); }} /> : null}
     {renderMagic?.(frames[clips[currentClip]?.id]?.[0])}
     {captionSheet ? <View style={[styles.captionSheetOverlay, { height: sheetHeight, bottom: keyboardPad }]}>{captionSheet}</View> : null}
-    {editNotice && editMode ? <Text accessibilityLiveRegion="polite" style={styles.editNotice}>{editNotice}</Text> : null}
-    {motionBlurSession && activeClip?.id === motionBlurSession.clipId ? <MotionBlurSheet session={motionBlurSession} /> : speedClipId && activeClip?.id === speedClipId ? (curveSession?.clipId === speedClipId ? <CurveSpeedSheet clip={activeClip} session={curveSession} value={activeClip.editSpeed ?? 1} baseRate={speed * (activeClip.initialSpeed ?? 1) * (activeClip.editSpeed ?? 1)} onChangeSpeed={(value) => onChangeSpeed(speedClipId, value)} onCustomChange={setCurveCustomOpen} onDone={() => { finishCurveSession(true); setCurveCustomOpen(false); setSpeedClipId(null); onTrimInteraction(false); }} /> : <SpeedSheet value={activeClip.editSpeed ?? 1} onChange={(value) => onChangeSpeed(speedClipId, value)} onDone={() => { setSpeedClipId(null); onTrimInteraction(false); }} />) : captionSheet ? null : editMode ? <ScrollView horizontal showsHorizontalScrollIndicator={false} style={[styles.dock, hideTimelineChrome && styles.hiddenSheetContent]} contentContainerStyle={styles.editDock}>
-      <Pressable accessibilityRole="button" accessibilityLabel={editNames[5]} onPress={() => { setEditNotice(''); setEditMode(false); }} style={[styles.editTool, { width: toolWidth }]}>
+    {editNotice && activeSelection === 'clip' ? <Text accessibilityLiveRegion="polite" style={styles.editNotice}>{editNotice}</Text> : null}
+    {motionBlurSession && activeClip?.id === motionBlurSession.clipId ? <MotionBlurSheet session={motionBlurSession} /> : speedClipId && activeClip?.id === speedClipId ? (curveSession?.clipId === speedClipId ? <CurveSpeedSheet clip={activeClip} session={curveSession} value={activeClip.editSpeed ?? 1} baseRate={speed * (activeClip.initialSpeed ?? 1) * (activeClip.editSpeed ?? 1)} onChangeSpeed={(value) => onChangeSpeed(speedClipId, value)} onCustomChange={setCurveCustomOpen} onDone={() => { finishCurveSession(true); setCurveCustomOpen(false); setSpeedClipId(null); onTrimInteraction(false); }} /> : <SpeedSheet value={activeClip.editSpeed ?? 1} onChange={(value) => onChangeSpeed(speedClipId, value)} onDone={() => { setSpeedClipId(null); onTrimInteraction(false); }} />) : captionSheet ? null : activeSelection === 'clip' ? <ScrollView horizontal showsHorizontalScrollIndicator={false} style={[styles.dock, hideTimelineChrome && styles.hiddenSheetContent]} contentContainerStyle={styles.editDock}>
+      <Pressable accessibilityRole="button" accessibilityLabel={editNames[5]} onPress={collapseToolbar} style={[styles.editTool, { width: toolWidth }]}>
         <Ionicons name="chevron-down" color={chrome.text} size={24} />
       </Pressable>
       {([
@@ -768,21 +768,12 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
         { id: 'voice', icon: 'stats-chart-outline', name: editNames[3] },
         { id: 'motion', icon: 'walk-outline', name: editNames[4] },
       ] as const).map((item) => {
-        const disabled = splitting || (item.id === 'delete' ? clips.length <= 1 && !musicSelected : item.id === 'motion' ? activeClip?.type !== 'video' || !onOpenMotionBlur : (item.id === 'speed' || item.id === 'voice') ? activeClip?.type !== 'video' : item.id !== 'split');
+        const disabled = splitting || (item.id === 'delete' ? clips.length <= 1 : item.id === 'motion' ? activeClip?.type !== 'video' || !onOpenMotionBlur : (item.id === 'speed' || item.id === 'voice') ? activeClip?.type !== 'video' : item.id !== 'split');
         return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={item.name} accessibilityState={{ disabled }} disabled={disabled}
           onPress={() => {
             if (splitPending.current) return;
             if (item.id === 'delete') {
-              if (activeClip) {
-                if (clips.length <= 1 && !musicSelected) {
-                  // Single clip delete: exit editor instead of removing (preserves discardClip guard)
-                  setEditNotice('');
-                  onBack();
-                  return;
-                }
-                if (onDelete(activeClip.id)) setEditNotice('');
-                return;
-              }
+              if (activeClip && onDelete(activeClip.id)) setEditNotice('');
               return;
             }
             if (item.id === 'voice') {
@@ -817,19 +808,34 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
           <Text numberOfLines={1} style={[styles.toolText, styles.editToolText, disabled && styles.editToolLabelDisabled]}>{item.name}</Text>
         </Pressable>;
       })}
-    </ScrollView> : <FlatList horizontal data={canAddVideoOverlay ? tools : tools.filter((item) => item.id !== 'overlay')} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={[styles.dock, hideTimelineChrome && styles.hiddenSheetContent]}
-      contentContainerStyle={styles.dockContent}       renderItem={({ item, index }) =>
-        <Pressable accessibilityRole="button" accessibilityLabel={names[index]} accessibilityState={{ selected: item.id === 'edit' && editMode }} hitSlop={hitSlop} onPress={() => {
+    </ScrollView> : activeSelection === 'audio' && music ? <ScrollView horizontal showsHorizontalScrollIndicator={false}
+      style={[styles.dock, hideTimelineChrome && styles.hiddenSheetContent]} contentContainerStyle={styles.musicActionsContent}>
+      <Pressable accessibilityRole="button" accessibilityLabel={editNames[5]} onPress={collapseToolbar} style={[styles.editTool, { width: toolWidth }]}>
+        <Ionicons name="chevron-down" color={chrome.text} size={24} />
+      </Pressable>
+      {musicActions.map((action, index) => (
+        <Pressable key={action.id} accessibilityRole="button" accessibilityLabel={musicActionNames[index]}
+          onPress={() => onMusicControl(action.id)} style={styles.musicAction}>
+          <Ionicons name={action.icon} size={20} color={action.id === 'delete' ? '#FF6B75' : chrome.text} />
+          <Text numberOfLines={1} style={[styles.musicActionText, action.id === 'delete' && styles.musicActionDelete]}>{musicActionNames[index]}</Text>
+        </Pressable>
+      ))}
+    </ScrollView> : <FlatList horizontal data={tools} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={[styles.dock, hideTimelineChrome && styles.hiddenSheetContent]}
+      contentContainerStyle={styles.dockContent} renderItem={({ item, index }) => {
+        const disabled = item.id === 'overlay' && !canAddVideoOverlay;
+        return <Pressable accessibilityRole="button" accessibilityLabel={names[index]} accessibilityState={{ disabled }} disabled={disabled} hitSlop={hitSlop} onPress={() => {
           if (item.id === 'edit') {
-            if (!editMode) setScrollX(scrollXRef.current);
-            setEditMode(!editMode);
+            setEditNotice('');
+            setActiveSelection('clip');
             return;
           }
-          setEditMode(false); onTool(item.id);
-        }} style={[styles.tool, { width: toolWidth }, compact && styles.compactTool, item.id === 'edit' && editMode && styles.toolActive]}>
-          <Ionicons name={item.icon} color="#FFFFFF" size={23} />
-          <Text numberOfLines={1} adjustsFontSizeToFit style={styles.toolText}>{names[index]}</Text>
-        </Pressable>} />}
+          collapseToolbar();
+          onTool(item.id);
+        }} style={[styles.tool, { width: toolWidth }, compact && styles.compactTool, disabled && { opacity: 0.45 }]}>
+          <Ionicons name={item.icon} color={disabled ? chrome.subtle : '#FFFFFF'} size={23} />
+          <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.toolText, disabled && styles.editToolLabelDisabled]}>{names[index]}</Text>
+        </Pressable>;
+      }} />}
   </View>;
 }
 
@@ -873,7 +879,6 @@ const styles = StyleSheet.create({
   audioWaveform: { ...StyleSheet.absoluteFillObject, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', opacity: 0.68 },
   audioWaveformBar: { flex: 1, marginHorizontal: 0.5, borderRadius: 2, backgroundColor: '#D9E5FF' },
   audioContent: { zIndex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 },
-  musicActions: { flexGrow: 0, flexShrink: 0, height: 58 },
   musicActionsContent: { minWidth: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingHorizontal: 4 },
   musicAction: { width: 58, height: 54, alignItems: 'center', justifyContent: 'center', gap: 3 },
   musicActionText: { color: chrome.text, fontSize: 10, fontWeight: '600' },
@@ -904,7 +909,6 @@ const styles = StyleSheet.create({
   editToolLabelDisabled: { color: chrome.subtle },
   editNotice: { color: chrome.muted, fontSize: 12, textAlign: 'center', paddingHorizontal: 12 },
   tool: { height: 58, borderRadius: 10, backgroundColor: chrome.control, justifyContent: 'center', alignItems: 'center', gap: 4, paddingHorizontal: 4 },
-  toolActive: { backgroundColor: chrome.primary },
   compactTool: { height: 50 },
   audioTool: { width: 72, height: 72, borderRadius: 16, backgroundColor: '#242424' },
   audioToolText: { fontSize: 14 },
