@@ -11,7 +11,7 @@ import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useLanguage } from '@/lib/i18n';
 import { TOUCH_TARGET } from '@/lib/layout';
 import { editorChromeColors as chrome } from '@/lib/theme';
-import { MIN_CLIP_SECONDS, clipOutputDuration, effectiveClipSpeed, timelineAtSource, timelineStartOf, useEditorStore } from '@/src/store/editorStore';
+import { clipOutputDuration, effectiveClipSpeed, isFreezeFrameClip, sourceForClipTime, timelineAtSource, timelineStartOf, useEditorStore } from '@/src/store/editorStore';
 import type { EditorClip, VideoOverlay } from '@/src/types/create';
 import { formatDuration } from '@/src/utils/format';
 import { TIMELINE_SOUND_EFFECTS, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
@@ -32,11 +32,13 @@ import { MotionBlurSheet, type MotionBlurSession } from './MotionBlurSheet';
 import { CurveSpeedSheet, type CurveSpeedSession } from './CurveSpeedSheet';
 
 type Tool = 'edit' | 'sound' | 'voiceover' | 'sfx' | 'text' | 'effects' | 'magic' | 'captions' | 'adjust' | 'overlay';
+type MusicAction = 'adjust' | 'replace' | 'beats' | 'volume' | 'delete' | 'fade';
 type Props = {
   clips: EditorClip[]; currentClip: number; onSelectClip: (index: number) => void; speed: number; total: number; playhead: number; playing: boolean;
-  music: MusicChoice | null; soundCues: TimelineSoundCue[]; voiceoverDuration: number; voiceoverStart: number; onVoiceoverEdit: (mode: 'move' | 'start' | 'end', delta: number) => void; muted: boolean; active: boolean;
+  music: MusicChoice | null; musicWaveform: number[]; soundCues: TimelineSoundCue[]; voiceoverDuration: number; voiceoverStart: number; onVoiceoverEdit: (mode: 'move' | 'start' | 'end', delta: number) => void; muted: boolean; active: boolean;
   onSeek: (seconds: number) => void; onPlay: () => void; onMute: () => void;
   onBack: () => void; onNext: () => void; onAdd: () => void; onAudio: () => void;
+  onMusicControl: (action: MusicAction) => void;
   onSfxClip: (id: string) => void;
   selectedSfx: string | null;
   onTool: (tool: Tool) => void; onTrim: (start: number, end: number) => void; onTrimInteraction: (active: boolean) => void; onUndo: () => void; onRedo: () => void;
@@ -70,6 +72,28 @@ const labels = {
   de: ['Bearbeiten', 'Ton', 'Voiceover', 'SFX', 'Text', 'Effekte', 'Magie', 'Untertitel', 'Anpassen', 'Overlay'],
   pt: ['Editar', 'Som', 'Narração', 'SFX', 'Texto', 'Efeitos', 'Mágica', 'Legendas', 'Ajustar', 'Sobreposição'],
 } as const;
+const addSoundLabels = {
+  en: 'Add sound',
+  es: 'Añadir sonido',
+  fr: 'Ajouter un son',
+  de: 'Ton hinzufügen',
+  pt: 'Adicionar som',
+} as const;
+const musicActionLabels = {
+  en: ['Adjust', 'Replace', 'Beats', 'Volume', 'Delete', 'Fade'],
+  es: ['Ajustar', 'Reemplazar', 'Ritmo', 'Volumen', 'Eliminar', 'Fundido'],
+  fr: ['Ajuster', 'Remplacer', 'Rythme', 'Volume', 'Supprimer', 'Fondu'],
+  de: ['Anpassen', 'Ersetzen', 'Takt', 'Lautstärke', 'Löschen', 'Überblenden'],
+  pt: ['Ajustar', 'Substituir', 'Batidas', 'Volume', 'Excluir', 'Transição'],
+} as const;
+const musicActions: { id: MusicAction; icon: keyof typeof Ionicons.glyphMap }[] = [
+  { id: 'adjust', icon: 'options-outline' },
+  { id: 'replace', icon: 'swap-horizontal-outline' },
+  { id: 'beats', icon: 'pulse-outline' },
+  { id: 'volume', icon: 'volume-high-outline' },
+  { id: 'delete', icon: 'trash-outline' },
+  { id: 'fade', icon: 'trending-up-outline' },
+];
 const editLabels = {
   en: ['Split', 'Speed', 'Delete', 'Voice effect', 'Motion blur', 'Close edit tools', 'Move the playhead inside the clip to split it.', 'Could not read the video position. Try again.', 'Move earlier', 'Move later'],
   es: ['Dividir', 'Velocidad', 'Eliminar', 'Efecto de voz', 'Desenfoque', 'Cerrar edición', 'Mueve el cursor dentro del clip para dividirlo.', 'No se pudo leer la posición del video. Inténtalo de nuevo.', 'Mover antes', 'Mover después'],
@@ -88,6 +112,17 @@ const TRIM_HANDLE_W = 24;
 /** Width taken by the add-clip button after the last clip. */
 const ADD_SLOT_WIDTH = 48;
 const frameCache = new Map<string, string[]>();
+
+function sourceAtTrimEdge(clip: EditorClip, speed: number, edge: 'left' | 'right', deltaOutput: number): number {
+  const fullClip = { ...clip, start: 0, end: clip.sourceDuration };
+  const reverse = Boolean(clip.reverse);
+  const sourceAtEdge = edge === 'left'
+    ? (reverse ? clip.end : clip.start)
+    : (reverse ? clip.start : clip.end);
+  const outputAtEdge = timelineAtSource([fullClip], 0, sourceAtEdge, speed);
+  const output = Math.max(0, Math.min(clipOutputDuration(fullClip, speed), outputAtEdge + deltaOutput));
+  return sourceForClipTime(fullClip, output, speed);
+}
 
 async function makeFrames(clip: EditorClip, signal: AbortSignal): Promise<string[]> {
   const key = `${clip.uri}|${clip.start}|${clip.end}`;
@@ -153,8 +188,8 @@ function ReorderableClip({ index, total, width, images, selected, dragging, shif
   </GestureDetector>;
 }
 
-export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, total, playhead, playing, music, soundCues, voiceoverDuration, voiceoverStart, onVoiceoverEdit, muted, active,
-  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, onSplit, onDelete, onReorderClip, onOpenVoiceEffects, onOpenSpeed, onChangeSpeed, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, captionSheet, adjustSheetOpen, renderPreview, renderMagic, curveSession, motionBlurSession, onOpenMotionBlur, canAddVideoOverlay, videoOverlays = [], selectedVideoOverlay, onSelectVideoOverlay, onVideoOverlayEdit }: Props) {
+export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, total, playhead, playing, music, musicWaveform, soundCues, voiceoverDuration, voiceoverStart, onVoiceoverEdit, muted, active,
+  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onMusicControl, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, onSplit, onDelete, onReorderClip, onOpenVoiceEffects, onOpenSpeed, onChangeSpeed, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, captionSheet, adjustSheetOpen, renderPreview, renderMagic, curveSession, motionBlurSession, onOpenMotionBlur, canAddVideoOverlay, videoOverlays = [], selectedVideoOverlay, onSelectVideoOverlay, onVideoOverlayEdit }: Props) {
   const { width, height } = useWindowDimensions();
   const keyboardPad = useKeyboardPadding();
   const insets = useSafeAreaInsets();
@@ -162,6 +197,8 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const compact = height < 450;
   const toolWidth = Math.max(TOUCH_TARGET, Math.min(72, Math.floor((width - insets.left - insets.right - 24 - 5 * 6) / 6)));
   const names = labels[language.code as keyof typeof labels] ?? labels.en;
+  const addSoundLabel = addSoundLabels[language.code as keyof typeof addSoundLabels] ?? addSoundLabels.en;
+  const musicActionNames = musicActionLabels[language.code as keyof typeof musicActionLabels] ?? musicActionLabels.en;
   const editNames = editLabels[language.code as keyof typeof editLabels] ?? editLabels.en;
   const [expanded, setExpanded] = useState(false);
   const [editMode, setEditMode] = useState(true);
@@ -237,30 +274,31 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   }, [curveSession?.clipId, speedClipId, onTrimInteraction]);
   useEffect(() => () => onTrimInteraction(false), [onTrimInteraction]);
   useEffect(() => () => { finishCurveSession(false); }, []);
-  const trimRef = useRef({ start: 0, end: 0, sourceDuration: 1, speed: 1, pps: 40 });
+  const trimRef = useRef({ clip: null as EditorClip | null, start: 0, end: 0, speed: 1, pps: 40 });
   trimRef.current = {
+    clip: activeClip ?? null,
     start: activeClip?.start ?? 0, end: activeClip?.end ?? 0,
-    sourceDuration: Math.max(MIN_CLIP_SECONDS, activeClip?.sourceDuration ?? MIN_CLIP_SECONDS),
-    speed: activeClip ? effectiveClipSpeed(activeClip, speed) : 1, pps: pixelsPerSecond,
+    speed, pps: pixelsPerSecond,
   };
-  const trimOrigin = useRef({ start: 0, end: 0 });
+  const trimOrigin = useRef<{ clip: EditorClip | null; start: number; end: number; speed: number }>({ clip: null, start: 0, end: 0, speed: 1 });
   const leftTrimPan = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderGrant: () => {
       setTrimHandle('left');
       const current = trimRef.current;
-      trimOrigin.current = { start: current.start, end: current.end };
+      trimOrigin.current = { clip: current.clip, start: current.start, end: current.end, speed: current.speed };
       isTrimmingRef.current = true;
       setTrimDragging(true);
       onTrimInteractionRef.current(true);
     },
     onPanResponderMove: (_event, gesture) => {
       setTrimHandle('left');
+      const origin = trimOrigin.current;
+      if (!origin.clip) return;
       const current = trimRef.current;
-      const deltaSource = (gesture.dx / Math.max(1, current.pps)) * current.speed;
-      const nextStart = Math.min(Math.max(trimOrigin.current.start + deltaSource, 0), trimOrigin.current.end - MIN_CLIP_SECONDS);
-      onTrimRef.current(nextStart, trimOrigin.current.end);
+      const boundary = sourceAtTrimEdge(origin.clip, origin.speed, 'left', gesture.dx / Math.max(1, current.pps));
+      onTrimRef.current(origin.clip.reverse ? origin.start : boundary, origin.clip.reverse ? boundary : origin.end);
     },
     onPanResponderRelease: () => {
       setTrimHandle(null);
@@ -281,17 +319,18 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     onPanResponderGrant: () => {
       setTrimHandle('right');
       const current = trimRef.current;
-      trimOrigin.current = { start: current.start, end: current.end };
+      trimOrigin.current = { clip: current.clip, start: current.start, end: current.end, speed: current.speed };
       isTrimmingRef.current = true;
       setTrimDragging(true);
       onTrimInteractionRef.current(true);
     },
     onPanResponderMove: (_event, gesture) => {
       setTrimHandle('right');
+      const origin = trimOrigin.current;
+      if (!origin.clip) return;
       const current = trimRef.current;
-      const deltaSource = (gesture.dx / Math.max(1, current.pps)) * current.speed;
-      const nextEnd = Math.max(Math.min(trimOrigin.current.end + deltaSource, current.sourceDuration), trimOrigin.current.start + MIN_CLIP_SECONDS);
-      onTrimRef.current(trimOrigin.current.start, nextEnd);
+      const boundary = sourceAtTrimEdge(origin.clip, origin.speed, 'right', gesture.dx / Math.max(1, current.pps));
+      onTrimRef.current(origin.clip.reverse ? boundary : origin.start, origin.clip.reverse ? origin.end : boundary);
     },
     onPanResponderRelease: () => {
       setTrimHandle(null);
@@ -559,9 +598,15 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                 <Pressable accessibilityRole="button" accessibilityLabel="Add clips" hitSlop={hitSlop} onPress={onAdd} style={styles.add}><Ionicons name="add" size={24} color="#FFFFFF" /></Pressable>
               </View>
               <Pressable accessibilityRole="button" accessibilityLabel={music ? `Edit sound ${music.title}` : 'Add sound'} onPress={onAudio}
-                style={[styles.audio, { width: Math.max(80, Math.min(total, music?.duration ?? total) * pixelsPerSecond) }]}>
-                <Ionicons name="musical-note" size={16} color="#101326" />
-                <Text numberOfLines={1} style={styles.audioText}>{music?.title ?? names[1]}</Text>
+                style={[styles.audio, music && styles.audioSelected, !music && styles.audioEmpty, { width: Math.max(80, Math.min(total, music?.duration ?? total) * pixelsPerSecond) }]}>
+                {music ? <View pointerEvents="none" style={styles.audioWaveform} accessibilityLabel="Selected sound waveform">
+                  {musicWaveform.map((peak, index) => <View key={`music-wave-${index}`}
+                    style={[styles.audioWaveformBar, { height: Math.max(2, Math.min(1, Math.max(0, peak)) * 22) }]} />)}
+                </View> : null}
+                <View pointerEvents="none" style={styles.audioContent}>
+                  <Ionicons name="musical-note" size={16} color={music ? '#FFFFFF' : '#D1D5DB'} />
+                  <Text numberOfLines={1} style={[styles.audioText, !music && styles.audioEmptyText, music && styles.audioSelectedText]}>{music?.title ?? addSoundLabel}</Text>
+                </View>
                 {musicSelected && <View style={styles.selectedMusicBorder} />}
               </Pressable>
               {voiceoverDuration > 0 && voiceoverStart < total ? <View style={[styles.extraAudio, {
@@ -621,13 +666,13 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
           </ScrollView>
         </GestureDetector>
         <View pointerEvents="none" style={[styles.playhead, { left: playheadX - 1 }]} />
-        {activeClip?.type === 'video' ? <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+        {activeClip?.type === 'video' && !isFreezeFrameClip(activeClip) ? <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
           <View accessibilityRole="adjustable" accessibilityLabel="Trim clip start" accessibilityHint="Drag left or right to shorten or lengthen the start of the clip" {...leftTrimPan.panHandlers}
-            style={[styles.trimHandle, { left: trimLeftX, top: 29 }]}>
+            style={[styles.trimHandle, trimHandle === 'left' && styles.trimHandleActive, { left: trimLeftX, top: 29 }]}>
             <View style={styles.trimGrip} />
           </View>
           <View accessibilityRole="adjustable" accessibilityLabel="Trim clip end" accessibilityHint="Drag left or right to shorten or lengthen the end of the clip" {...rightTrimPan.panHandlers}
-            style={[styles.trimHandle, { left: trimRightX, top: 29 }]}>
+            style={[styles.trimHandle, trimHandle === 'right' && styles.trimHandleActive, { left: trimRightX, top: 29 }]}>
             <View style={styles.trimGrip} />
           </View>
         </View> : null}
@@ -636,6 +681,16 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
         </View> : null}
       </View>
     </View>
+    {music ? <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.musicActions}
+      contentContainerStyle={styles.musicActionsContent}>
+      {musicActions.map((action, index) => (
+        <Pressable key={action.id} accessibilityRole="button" accessibilityLabel={musicActionNames[index]}
+          onPress={() => onMusicControl(action.id)} style={styles.musicAction}>
+          <Ionicons name={action.icon} size={20} color={action.id === 'delete' ? '#FF6B75' : chrome.text} />
+          <Text numberOfLines={1} style={[styles.musicActionText, action.id === 'delete' && styles.musicActionDelete]}>{musicActionNames[index]}</Text>
+        </Pressable>
+      ))}
+    </ScrollView> : null}
     {active && voiceClipId && activeClip?.id === voiceClipId ? <VoiceEffectsSheet key={voiceClipId} clip={activeClip}
       onSave={(filter) => useEditorStore.getState().setActiveClipVoiceFilter(voiceClipId, filter)}
       onClose={() => setVoiceClipId(null)} onRecord={(sourceSeconds) => { setVoiceClipId(null); onSeek(timelineAtSource(clips, currentClip, sourceSeconds, speed)); onTool('voiceover'); }} /> : null}
@@ -750,7 +805,19 @@ const styles = StyleSheet.create({
   clipDropTarget: { borderWidth: 2, borderColor: chrome.primary },
   add: { width: 44, height: 44, marginLeft: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: '#232326', borderRadius: 8 },
   audio: { height: 34, flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, paddingHorizontal: 9, borderRadius: 8, backgroundColor: '#2DD4BF' },
+  audioSelected: { position: 'relative', overflow: 'hidden', backgroundColor: '#2867E8' },
+  audioEmpty: { backgroundColor: '#202124', borderWidth: 1, borderColor: '#55565A', borderStyle: 'dashed' },
   audioText: { color: '#0B1F1C', flex: 1, fontSize: 12, fontWeight: '600' },
+  audioSelectedText: { color: '#FFFFFF', textShadowColor: 'rgba(0,0,0,0.65)', textShadowRadius: 3, textShadowOffset: { width: 0, height: 1 } },
+  audioEmptyText: { color: '#D1D5DB' },
+  audioWaveform: { ...StyleSheet.absoluteFillObject, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', opacity: 0.68 },
+  audioWaveformBar: { flex: 1, marginHorizontal: 0.5, borderRadius: 2, backgroundColor: '#D9E5FF' },
+  audioContent: { zIndex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 },
+  musicActions: { flexGrow: 0, flexShrink: 0, height: 58 },
+  musicActionsContent: { minWidth: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingHorizontal: 4 },
+  musicAction: { width: 58, height: 54, alignItems: 'center', justifyContent: 'center', gap: 3 },
+  musicActionText: { color: chrome.text, fontSize: 10, fontWeight: '600' },
+  musicActionDelete: { color: '#FF6B75' },
   selectedMusicBorder: { position: 'absolute', top: -3, right: -3, bottom: -3, left: -3, borderWidth: 2, borderColor: '#0B1F1C', borderRadius: 12 },
   voiceMove: { width: 14, justifyContent: 'center' },
   voiceEdge: { width: 9, backgroundColor: 'rgba(255,255,255,0.45)', alignSelf: 'stretch' },
@@ -764,6 +831,7 @@ const styles = StyleSheet.create({
   captionClipText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
   playhead: { position: 'absolute', top: 20, bottom: 16, width: 2, backgroundColor: '#FFFFFF', borderRadius: 1 },
   trimHandle: { position: 'absolute', width: TRIM_HANDLE_W, height: 58, borderRadius: 9, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', zIndex: 6, elevation: 6, borderWidth: 1, borderColor: 'rgba(0,0,0,0.28)' },
+  trimHandleActive: { borderColor: chrome.primary, borderWidth: 2 },
   trimGrip: { width: 4, height: 26, borderRadius: 2, backgroundColor: chrome.primary },
   trimGhost: { position: 'absolute', top: 29, bottom: 29, backgroundColor: 'rgba(0,0,0,0.15)', zIndex: 5, pointerEvents: 'none' },
   trimDuration: { position: 'absolute', top: 32, alignSelf: 'center', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: 'rgba(18,18,18,0.85)', zIndex: 7, elevation: 7 },

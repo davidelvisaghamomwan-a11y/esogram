@@ -57,7 +57,9 @@ test('the first preview loops the same song and never advances on its own', () =
   assert.match(load, /if \(status\.didJustFinish \|\| \(passedEnd && status\.isPlaying\)\) \{[\s\S]*?setPositionAsync\(startMs\)[\s\S]*?sound\.playAsync\(\)/, 'preview end restarts the same sound at its start');
   assert.ok(!load.includes('applySound(') && !load.includes('setMusic('), 'the end callback never selects another row');
   const autoMusic = slice(editor, '// Only the initial editor load', '// Keep the saved music clip matched');
-  assert.match(autoMusic, /if \(!primaryTrack \|\| autoMusicSuppressed\.current \|\| soundOpenRef\.current/, 'late auto-music cannot replace the open picker first row');
+  assert.match(autoMusic, /if \(!active \|\| !appActiveRef\.current \|\| signal\.aborted/, 'stale recommendations are ignored');
+  assert.doesNotMatch(autoMusic, /setMusic\(/, 'auto music only populates recommendations, never the soundtrack');
+  assert.match(autoMusic, /setMusicAlternatives\(primaryTrack \? \[primaryTrack, \.\.\.alternatives\] : alternatives\)/);
 });
 
 test('tapping the same track toggles pause/resume; another track replaces it', () => {
@@ -94,12 +96,14 @@ test('picker open, close, Done and posting keep the right song', () => {
   assert.match(picker, /setSoundRows\(\[\]\);/, 'reopen resets the list before first-row preview');
   assert.match(picker, /setPickerPlaying\(false\);[\s\S]*?setSoundOpen\(true\);/, 'sheet opens with a fresh preview state');
   assert.match(picker, /if \(addedSoundMuted\) \{[\s\S]*?setMusicMuted\(false\);[\s\S]*?setMusicVolume\(defaultMusicLevel\);/, 'opening unmutes so the preview is audible');
-  const close = slice(editor, 'const closeSounds = useCallback', '// The check button / Done keeps');
+  const close = slice(editor, 'const closeSounds = useCallback', '// Done commits only a track');
   assert.match(close, /const restored = committedMusicRef\.current;/, 'cancel reads the attached song');
   assert.match(close, /setMusic\(\(current\) => \(current === restored \? current : restored\)\);/, 'cancel restores the attached song');
   assert.match(close, /setPickerPlaying\(false\);[\s\S]*?setSoundOpen\(false\);/, 'preview stops when the sheet closes');
   const commit = slice(editor, 'const commitSounds = useCallback', '/** Select a track in the picker');
-  assert.match(commit, /committedMusicRef\.current = music;/, 'Done keeps the selected song');
+  assert.match(commit, /pickerExplicitSelection\.current\s*\?\s*pickerSelectedMusicRef\.current\s*:\s*committedMusicRef\.current/,
+    'Done keeps a tapped track or restores the prior song after autoplay only');
+  assert.match(commit, /setMusic\(selected\);/, 'the committed selection becomes the editor soundtrack');
   assert.ok(!editor.includes('accessibilityLabel={`Use ${track.title}`}'), 'active row has no extra check button');
   assert.match(editor, /onPress=\{commitSounds\} style=\{styles\.volumeDone\}/, 'Volume Done commits the song');
   assert.match(editor, /void stopVoicePlayback\(\);/, 'opening the picker stops voiceover preview');
