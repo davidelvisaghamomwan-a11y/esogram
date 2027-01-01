@@ -1,14 +1,14 @@
 # Esogram Natural Beauty — Lens Studio prototype
 
-This folder contains the first Esogram-authored Lens Studio effect prototype. It is intentionally isolated from the production app. It does not add Camera Kit, change the existing camera, or alter the editor.
+This folder contains the first Esogram-authored Lens Studio effect prototype. It is isolated from the production app. It does not add Camera Kit, change the existing camera, or alter the editor.
 
 ## Effect intent
 
 A restrained, natural portrait retouch:
-- Soft skin enabled at low intensity (0.28).
-- Eye sharpening enabled subtly (0.16).
-- Teeth whitening disabled.
-- Eye whitening disabled.
+- Soft Skin enabled at low intensity (0.28).
+- Eye Sharpening enabled subtly (0.16).
+- Teeth Whitening disabled.
+- Eye Whitening disabled.
 - No face reshaping, eye enlargement, makeup overlay, or skin-tone replacement.
 
 The goal is to preserve facial identity, texture, and natural lighting rather than produce a plastic or heavily filtered look.
@@ -17,11 +17,14 @@ The goal is to preserve facial identity, texture, and natural lighting rather th
 
 1. Create a new Face Lens project in Lens Studio.
 2. In Scene Hierarchy, add **Face Retouch**.
-3. Select the Face Retouch object and turn **Auto Mode** off so the explicit values below are used.
-4. Add a Script component to that object and import `NaturalBeautyRetouch.js`.
-5. In the script input, assign the object's Face Retouch component to `retouchVisual`.
-6. Preview with different faces, skin tones, lighting conditions, facial expressions, and front-camera angles.
-7. Save the Lens Studio project separately. Do not publish it to Snapchat while the Esogram Camera Kit delivery route is still being validated.
+3. Select the Face Retouch object and turn **Auto Mode** off. Enable **Soft Skin** and **Eye Sharpening**; leave **Teeth Whitening** and **Eye Whitening** unchecked.
+4. Set the **Face Index** to 0 for the first tracked face.
+5. Add a Script component to that object and import `NaturalBeautyRetouch.js`.
+6. In the script input, assign the object's Face Retouch component to `retouchVisual`.
+7. Preview with different faces, skin tones, lighting conditions, facial expressions, and front-camera angles.
+8. Save the Lens Studio project separately. Do not publish it to Snapchat while the Esogram Camera Kit delivery route is still being validated.
+
+The script only writes the intensity properties. Lens Studio exposes the feature enable flags as read-only in the scripting API, so those checkboxes must be configured in the Inspector.
 
 ## Camera Kit compatibility
 
