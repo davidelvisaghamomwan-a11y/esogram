@@ -58,6 +58,24 @@ test('the last slide of the last person closes the viewer from every move', () =
   assert.equal(at2(tapNext(queue, 4)), 'close');
 });
 
+test('a tap right on the last slide of a person opens the next person at their first unseen slide', () => {
+  const partial = [
+    { owner: 'alice', seen: true },
+    { owner: 'alice', seen: true },
+    { owner: 'bob', seen: true },
+    { owner: 'bob', seen: false },
+    { owner: 'bob', seen: false },
+  ];
+  assert.deepEqual(tapNext(partial, 1), { kind: 'slide', index: 3 });
+  assert.deepEqual(tapNext(partial, 0), { kind: 'slide', index: 1 });
+  const allSeen = [
+    { owner: 'alice', seen: false },
+    { owner: 'bob', seen: true },
+    { owner: 'bob', seen: true },
+  ];
+  assert.deepEqual(tapNext(allSeen, 0), { kind: 'slide', index: 1 });
+});
+
 const viewer = fs.readFileSync('app/story/[username].tsx', 'utf8');
 const media = fs.readFileSync('components/story/StoryMedia.tsx', 'utf8');
 
@@ -89,14 +107,16 @@ test('a slide is marked seen only when it finishes or is skipped past, and the r
   assert.match(home, /seen: visible\.every\(\(story\) => Boolean\(seenStories\[story\.id\]/);
 });
 
-test('the viewer walks the full tray queue and slides between people', () => {
+test('the viewer walks the full tray queue and turns like a cube between people', () => {
   assert.ok(viewer.includes('return [...own, ...followed];'), 'the viewer queue is the full tray queue');
   assert.ok(!viewer.includes('entry.owner === openedOwner'), 'the viewer does not stop at one person');
-  assert.ok(viewer.includes('turnTo(move, direction, () => setQueueIndex(move.index))'), 'another person slides the page');
+  assert.ok(viewer.includes('turnTo(move, direction, () => setQueueIndex(move.index))'), 'another person turns the page');
   assert.ok(viewer.includes('translateX: currentX') && viewer.includes('turn.interpolate'), 'the next person slides in sideways');
-  assert.ok(!viewer.includes('rotateY'), 'a person change has no cube rotation');
-  assert.ok(!viewer.includes('perspective'), 'a person change has no depth turn');
-  assert.ok(viewer.includes('TURN_MS = 360'), 'a tap or auto-advance slide takes 360 ms');
+  assert.ok(viewer.includes('rotateY: currentRotateY'), 'the current page turns on its Y axis');
+  assert.ok(viewer.includes('rotateY: neighborRotateY'), 'the other page turns on its Y axis');
+  assert.ok(viewer.includes('perspective: cubePerspective'), 'the cube turn uses depth');
+  assert.ok(viewer.includes('styles.cubeShade'), 'a soft shadow follows the cube turn');
+  assert.ok(viewer.includes('TURN_MS = 360'), 'a tap or auto-advance turn takes 360 ms');
   assert.ok(viewer.includes('Easing.out(Easing.cubic)'), 'the slide slows into place');
   assert.ok(viewer.includes('setNeighbor(') && viewer.includes('neighborX'), 'both pages show side by side during the change');
   assert.ok(viewer.includes('function StoryPage('), 'one page component is drawn twice for the slide');

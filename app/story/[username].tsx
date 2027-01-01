@@ -10,11 +10,13 @@
  * The segment is resolved as a story id first, then as a username, so both
  * link shapes land here. `utils/deepLink.ts` maps every one to this screen.
  *
- * Controls follow Instagram: tap right = next slide or next person, tap left =
- * previous slide or the previous person's last slide, hold = pause and hide
- * the UI, swipe left/right = next/previous person with a smooth slide, swipe
- * down or X = close, swipe up = open a link or focus the reply box. Progress
- * is data, not an animation, so a video and a photo share the same bar.
+ * Controls follow Instagram: tap right = next slide or next person's first
+ * unseen slide, tap left = previous slide or the previous person's last
+ * slide, hold = pause and hide the UI, swipe left/right = next/previous person
+ * with a 3D cube turn (Y-axis rotation plus a soft shadow), swipe down or X =
+ * close, swipe up = open a link or focus the reply box. Progress is data, not
+ * an animation, so a video and a photo share the same bar. A story is marked
+ * seen as soon as it shows on screen.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
@@ -440,9 +442,9 @@ export default function StoryViewerScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [neighbor]);
 
-  // A story counts as seen when it finishes or the viewer moves past it.
-  // Leaving in the middle or going back leaves it unseen, so the next tap on
-  // the ring resumes at that story. A slide that failed to load is not seen.
+  // A story counts as seen as soon as it displays, so the person's ring in
+  // the tray is up to date when the viewer closes. A slide that failed to
+  // load is not seen.
   const markStorySeen = (entry: StoryQueueEntry<Story> | undefined, past = false) => {
     if (!entry || !canViewStory) return;
     if (!past && entry.story.id === story?.id && mediaError) return;
@@ -450,6 +452,15 @@ export default function StoryViewerScreen() {
     markSeen(entry.story.id);
     if (entry.story.username !== me) useStoryViewersStore.getState().markSeen(entry.story.id);
   };
+
+  // Mark the visible story seen right away. Each new slide token runs this
+  // once, so a tap back or a replay does not mark it twice.
+  useEffect(() => {
+    if (!story || !canViewStory) return;
+    if (story.id !== queue[queueIndex]?.story.id) return;
+    markStorySeen(queue[queueIndex]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slideToken, canViewStory]);
 
   // Swipe left skips past the rest of this person's stories: the whole run
   // counts as seen, so the ring turns grey and the next open starts fresh.
@@ -908,16 +919,31 @@ export default function StoryViewerScreen() {
     );
   }
 
-  // Both pages sit side by side while the viewer moves to another person.
-  // `turn` runs from 0 to 1 for the next person and from 0 to -1 for the
-  // previous one: the current page slides out while the other person's page
-  // slides in, so the screen never shows an empty gap. When the move ends, the
-  // incoming page takes the current slot and `turn` returns to 0.
-  const currentX = turn.interpolate({ inputRange: [-1, 0, 1], outputRange: [width, 0, -width] });
+  // Both pages sit side by side on the faces of a cube while the viewer moves
+  // to another person. `turn` runs from 0 to 1 for the next person and from 0
+  // to -1 for the previous one: the current page turns away on its Y axis as
+  // the other person's page turns in, with a soft shadow on the folding edge.
+  // When the move ends, the incoming page takes the current slot and `turn`
+  // returns to 0.
+  const cubePerspective = Math.max(800, width * 2);
+  const currentX = turn.interpolate({ inputRange: [-1, 0, 1], outputRange: [width * 0.35, 0, -width * 0.35] });
+  const currentRotateY = turn.interpolate({
+    inputRange: [-1, 0, 1],
+    outputRange: ['70deg', '0deg', '-70deg'],
+  });
+  const currentShade = turn.interpolate({ inputRange: [-1, 0, 1], outputRange: [0.3, 0, 0.3] });
   const neighborSide = neighbor?.side ?? 1;
   const neighborX = turn.interpolate({
     inputRange: [-1, 0, 1],
-    outputRange: neighborSide === 1 ? [width * 2, width, 0] : [0, -width, -width * 2],
+    outputRange: neighborSide === 1 ? [width * 1.35, width * 0.35, 0] : [0, -width * 0.35, -width * 1.35],
+  });
+  const neighborRotateY = turn.interpolate({
+    inputRange: [-1, 0, 1],
+    outputRange: neighborSide === 1 ? ['-70deg', '70deg', '0deg'] : ['0deg', '-70deg', '70deg'],
+  });
+  const neighborShade = turn.interpolate({
+    inputRange: [-1, 0, 1],
+    outputRange: neighborSide === 1 ? [0.3, 0.3, 0] : [0, 0.3, 0],
   });
   const neighborEntry = neighbor ? queue[neighbor.index] : undefined;
   const neighborStory = neighborEntry?.story;
@@ -939,7 +965,17 @@ export default function StoryViewerScreen() {
     <View style={styles.screen} {...swipe.panHandlers}>
       <StatusBar style="light" />
       <Animated.View
-        style={[styles.page, { opacity: fade }, { transform: [{ translateX: currentX }] }]}
+        style={[
+          styles.page,
+          { opacity: fade },
+          {
+            transform: [
+              { perspective: cubePerspective },
+              { translateX: currentX },
+              { rotateY: currentRotateY },
+            ],
+          },
+        ]}
         pointerEvents={neighbor ? 'none' : 'auto'}>
         <StoryPage
           story={story}
@@ -981,12 +1017,22 @@ export default function StoryViewerScreen() {
           next={next}
           previous={previous}
         />
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.cubeShade, { opacity: currentShade }]} />
       </Animated.View>
 
       {neighbor && neighborStory ? (
         <Animated.View
           pointerEvents="none"
-          style={[styles.page, { transform: [{ translateX: neighborX }] }]}>
+          style={[
+            styles.page,
+            {
+              transform: [
+                { perspective: cubePerspective },
+                { translateX: neighborX },
+                { rotateY: neighborRotateY },
+              ],
+            },
+          ]}>
           <StoryPage
             story={neighborStory}
             owner={neighborOwner}
@@ -1007,6 +1053,7 @@ export default function StoryViewerScreen() {
             interactive={false}
             heartScale={heartScale}
           />
+          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.cubeShade, { opacity: neighborShade }]} />
         </Animated.View>
       ) : null}
 
@@ -1696,6 +1743,9 @@ const styles = StyleSheet.create({
   },
   pageContent: {
     flex: 1,
+  },
+  cubeShade: {
+    backgroundColor: '#000000',
   },
   topFade: {
     position: 'absolute',
