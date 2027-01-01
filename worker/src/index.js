@@ -3497,6 +3497,7 @@ async function fetchMusicHeaders(url, init, timeoutMs = 2000) {
 
 /** Stream bytes (including Range requests) through the Worker without exposing the API key. */
 async function musicTrackStream(request, env, params) {
+  const resolveStartedAt = Date.now();
   if (!env.AUDIUS_API_KEY) {
     throw new HttpError(503, 'music_not_configured', 'Audius music is not configured on the server');
   }
@@ -3563,6 +3564,8 @@ async function musicTrackStream(request, env, params) {
     throw new HttpError(502, 'music_stream_failed', 'Audius could not stream this track');
   }
   const responseHeaders = new Headers(CORS);
+  if (resolveStartedAt) responseHeaders.set('x-music-resolve-ms', String(Date.now() - resolveStartedAt));
+  responseHeaders.set('access-control-expose-headers', `${CORS['access-control-expose-headers'] ?? ''},x-music-resolve-ms`.replace(/^,\s*/, ''));
   responseHeaders.set('content-type', upstream.headers.get('content-type') ?? 'audio/mpeg');
   responseHeaders.set('accept-ranges', upstream.headers.get('accept-ranges') ?? 'bytes');
   responseHeaders.set('cache-control', 'public, max-age=3600');
