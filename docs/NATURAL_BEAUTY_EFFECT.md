@@ -7,6 +7,7 @@ Natural Beauty uses Esogram's existing native camera pipeline. It does not requi
 - Camera frames: React Native Vision Camera.
 - Face landmarks: the existing MediaPipe live-stream detector and bundled `face_landmarker.task` model.
 - Rendering: React Native Skia with the existing bilateral-weighted skin-smoothing shader.
+- The older `@esogram/face-ar` ML Kit module detects faces in still image URIs; it is not the live frame pipeline used by this preview.
 - Face limit: detector configured for up to four faces; each detected face is rendered independently.
 - Default treatment: 28% skin smoothing, no lipstick, no blush.
 - No face reshaping, eye enlargement, skin-tone replacement, or whitening.
