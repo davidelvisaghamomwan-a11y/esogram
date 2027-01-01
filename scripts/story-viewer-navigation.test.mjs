@@ -92,12 +92,14 @@ test('a slide is marked seen only when it finishes or is skipped past, and the r
 test('the viewer walks the full tray queue and slides between people', () => {
   assert.ok(viewer.includes('return [...own, ...followed];'), 'the viewer queue is the full tray queue');
   assert.ok(!viewer.includes('entry.owner === openedOwner'), 'the viewer does not stop at one person');
-  assert.ok(viewer.includes('turnTo(direction, () => setQueueIndex(move.index))'), 'another person slides the page');
-  assert.ok(viewer.includes('translateX: turn.interpolate'), 'the next person slides in sideways');
+  assert.ok(viewer.includes('turnTo(move, direction, () => setQueueIndex(move.index))'), 'another person slides the page');
+  assert.ok(viewer.includes('translateX: currentX') && viewer.includes('turn.interpolate'), 'the next person slides in sideways');
   assert.ok(!viewer.includes('rotateY'), 'a person change has no cube rotation');
   assert.ok(!viewer.includes('perspective'), 'a person change has no depth turn');
   assert.ok(viewer.includes('TURN_MS = 360'), 'a tap or auto-advance slide takes 360 ms');
-  assert.ok(viewer.includes('Easing.in(Easing.cubic)') && viewer.includes('Easing.out(Easing.cubic)'), 'the slide speeds out and slows in');
+  assert.ok(viewer.includes('Easing.out(Easing.cubic)'), 'the slide slows into place');
+  assert.ok(viewer.includes('setNeighbor(') && viewer.includes('neighborX'), 'both pages show side by side during the change');
+  assert.ok(viewer.includes('function StoryPage('), 'one page component is drawn twice for the slide');
   assert.ok(viewer.includes('damping: 28, stiffness: 110, mass: 1.2'), 'a swipe settles with a damped spring');
   assert.ok(viewer.includes('clampVelocity'), 'a fling speed is clamped');
   assert.ok(viewer.includes('useNativeDriver: true'), 'the slide runs on the UI thread');
@@ -106,8 +108,8 @@ test('the viewer walks the full tray queue and slides between people', () => {
 });
 
 test('video progress follows the player, and a failed slide skips after 2 seconds', () => {
-  assert.match(viewer, /onProgress=\{\(positionMs, durationMs\) => \{ if \(durationMs > 0\) setProgress/);
-  assert.match(viewer, /onEnded=\{\(\) => nextRef\.current\(\)\}/);
+  assert.match(viewer, /onMediaProgress=\{\(positionMs, durationMs\) => \{ if \(durationMs > 0\) setProgress/);
+  assert.match(viewer, /onMediaEnded=\{\(\) => nextRef\.current\(\)\}/);
   assert.match(viewer, /setTimeout\(\(\) => nextRef\.current\(\), 2000\)/);
   assert.match(media, /addListener\('playToEnd'/);
   assert.match(media, /addListener\('timeUpdate'/);

@@ -25,7 +25,7 @@ import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import {
   Animated,
   Easing,
@@ -256,6 +256,11 @@ export default function StoryViewerScreen() {
   const turn = useRef(new Animated.Value(0)).current;
   const turning = useRef(false);
   const [flipping, setFlipping] = useState(false);
+  // The other person's page, mounted while the viewer moves between people.
+  // Both pages sit side by side, so the screen never shows an empty gap.
+  const [neighbor, setNeighbor] = useState<{ index: number; side: 1 | -1 } | null>(null);
+  const neighborRef = useRef<{ index: number; side: 1 | -1 } | null>(null);
+  const pendingTurn = useRef<{ target: 1 | -1; run: () => void } | null>(null);
   const replyInputRef = useRef<TextInput>(null);
   const elapsed = useRef(0);
   const held = useRef(false);
@@ -350,14 +355,13 @@ export default function StoryViewerScreen() {
   const mediaError = errorToken === slideToken;
   const timedSlide = story?.kind !== 'video';
 
-  // A smooth horizontal slide when the viewer moves to another person.
-  // Only a person change slides the page; a slide change inside one person is
-  // an instant cut. The outgoing page slides off screen, then the new person's
-  // slide enters from the far side, so no black frame shows. The ease speeds
-  // up out, then slows down in, like a normal flow between pages.
+  // A person change slides both pages side by side: the current page moves
+  // out while the other person's page moves in. `turn` runs from 0 to 1 for
+  // the next person and from 0 to -1 for the previous person. A slide change
+  // inside one person is an instant cut. The move eases out, so it starts at
+  // once and slows softly into place over 360 ms.
   const TURN_MS = 360;
-  const turnOut = { duration: TURN_MS / 2, easing: Easing.in(Easing.cubic), useNativeDriver: true };
-  const turnIn = { duration: TURN_MS / 2, easing: Easing.out(Easing.cubic), useNativeDriver: true };
+  const turnEase = { duration: TURN_MS, easing: Easing.out(Easing.cubic), useNativeDriver: true };
   // A released swipe settles with a heavy, damped spring: smooth, no bounce,
   // and never whips past a person.
   const springTurn = { damping: 28, stiffness: 110, mass: 1.2, overshootClamping: true, useNativeDriver: true };
@@ -365,46 +369,64 @@ export default function StoryViewerScreen() {
   const clampVelocity = (velocity: number) => Math.max(-1.2, Math.min(1.2, velocity));
   type DragTurn = { target: 1 | -1; velocity: number };
 
-  const turnTo = (direction: 'next' | 'previous' | 'skip', run: () => void) => {
+  // Show the other person's page on the side the move comes from.
+  const showNeighbor = (side: 1 | -1, index: number) => {
+    const current = neighborRef.current;
+    if (current && current.side === side && current.index === index) return;
+    const nextNeighbor = { index, side };
+    neighborRef.current = nextNeighbor;
+    setNeighbor(nextNeighbor);
+  };
+
+  const clearNeighbor = () => {
+    if (!neighborRef.current) return;
+    neighborRef.current = null;
+    setNeighbor(null);
+  };
+
+  // The incoming page is now in place: swap the current index and remove the
+  // second page in the same render, so nothing moves on screen at that point.
+  const finishTurn = (run: (() => void) | null, finished: boolean) => {
+    if (finished && run) run();
+    clearNeighbor();
+    turn.setValue(0);
+    turning.current = false;
+    setFlipping(false);
+  };
+
+  // Tap, auto-advance or a swipe commit: show the other person's page first,
+  // then start the slide once it is mounted (the effect below).
+  const turnTo = (move: { kind: 'slide'; index: number }, direction: 'next' | 'previous' | 'skip', run: () => void) => {
     if (turning.current) return;
     turning.current = true;
     setFlipping(true);
-    const out = direction === 'previous' ? -1 : 1;
-    Animated.timing(turn, { toValue: out, ...turnOut }).start(({ finished }) => {
-      if (!finished) {
-        turning.current = false;
-        setFlipping(false);
-        return;
-      }
-      run();
-      turn.setValue(-out);
-      Animated.timing(turn, { toValue: 0, ...turnIn }).start(() => {
-        turning.current = false;
-        setFlipping(false);
-      });
-    });
+    const side: 1 | -1 = direction === 'previous' ? -1 : 1;
+    showNeighbor(side, move.index);
+    pendingTurn.current = { target: side, run };
   };
 
-  // A released swipe settles from wherever the finger stopped. With `run` the
-  // person changes at the edge-on point and the new slide springs in from the
-  // far side; without `run` the page springs back to rest.
-  const settleTurn = (target: number, velocity: number, run?: () => void) => {
+  // A released swipe settles from wherever the finger stopped: to the other
+  // person when the swipe commits, or back to rest with no move.
+  const settleTurn = (target: 1 | -1 | 0, velocity: number, run?: () => void) => {
     turning.current = true;
     setFlipping(true);
-    Animated.spring(turn, { toValue: target, velocity: clampVelocity(velocity), ...springTurn }).start(({ finished }) => {
-      if (!finished || !run) {
-        turning.current = false;
-        setFlipping(false);
-        return;
-      }
-      run();
-      turn.setValue(-target);
-      Animated.spring(turn, { toValue: 0, velocity: 0, ...springTurn }).start(() => {
-        turning.current = false;
-        setFlipping(false);
-      });
-    });
+    Animated.spring(turn, { toValue: target, velocity: clampVelocity(velocity), ...springTurn }).start(({ finished }) =>
+      finishTurn(run ?? null, finished)
+    );
   };
+
+  // Start the programmatic slide after the other person's page has mounted.
+  useEffect(() => {
+    if (!neighbor) return;
+    const pending = pendingTurn.current;
+    if (!pending) return;
+    pendingTurn.current = null;
+    Animated.timing(turn, { toValue: pending.target, ...turnEase }).start(({ finished }) =>
+      finishTurn(pending.run, finished)
+    );
+    // The effect runs once each time a new neighbor page mounts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [neighbor]);
 
   // A story counts as seen when it finishes or the viewer moves past it.
   // Leaving in the middle or going back leaves it unseen, so the next tap on
@@ -447,8 +469,12 @@ export default function StoryViewerScreen() {
     const fromOwner = queue[queueIndex]?.owner;
     const toOwner = queue[move.index]?.owner;
     if (fromOwner && toOwner && fromOwner !== toOwner) {
-      if (drag) settleTurn(drag.target, drag.velocity, () => setQueueIndex(move.index));
-      else turnTo(direction, () => setQueueIndex(move.index));
+      if (drag) {
+        showNeighbor(drag.target, move.index);
+        settleTurn(drag.target, drag.velocity, () => setQueueIndex(move.index));
+      } else {
+        turnTo(move, direction, () => setQueueIndex(move.index));
+      }
       return;
     }
     if (drag) {
@@ -504,6 +530,14 @@ export default function StoryViewerScreen() {
   nextUserRef.current = nextUser;
   const previousUserRef = useRef(previousUser);
   previousUserRef.current = previousUser;
+  // While the finger drags sideways, mount the page on that side (one per person).
+  const dragNeighborRef = useRef<(side: 1 | -1) => boolean>(() => false);
+  dragNeighborRef.current = (side: 1 | -1) => {
+    const move = side === 1 ? swipeNextUser(queue, queueIndex) : swipePreviousUser(queue, queueIndex);
+    if (move.kind !== 'slide') return false;
+    showNeighbor(side, move.index);
+    return true;
+  };
 
   // A failed slide skips to the next one after 2 seconds, with no error text.
   useEffect(() => {
@@ -541,10 +575,11 @@ export default function StoryViewerScreen() {
           setFlipping(true);
         },
         onPanResponderMove: (_event, gesture) => {
-          // The cube follows the finger on the UI thread: only the animated
-          // value changes here, so the screen does not re-render mid-swipe.
-          // Dragging left (negative dx) moves toward the next person (turn +1).
+          // Both pages follow the finger on the UI thread. Dragging left
+          // (negative dx) moves toward the next person (turn +1).
           if (Math.abs(gesture.dx) > Math.abs(gesture.dy)) {
+            const side: 1 | -1 = gesture.dx < 0 ? 1 : -1;
+            if (!dragNeighborRef.current(side)) return;
             turn.setValue(Math.max(-1, Math.min(1, -gesture.dx / width)));
             return;
           }
@@ -580,16 +615,17 @@ export default function StoryViewerScreen() {
               else previousUserRef.current({ target, velocity });
               return;
             }
-            Animated.spring(turn, { toValue: 0, velocity: clampVelocity(velocity), ...springTurn }).start(() => setFlipping(false));
+            Animated.spring(turn, { toValue: 0, velocity: clampVelocity(velocity), ...springTurn }).start(({ finished }) =>
+              finishTurn(null, finished)
+            );
             Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
             return;
           }
-          turn.setValue(0);
-          setFlipping(false);
+          finishTurn(null, true);
           Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
         },
         onPanResponderTerminate: () => {
-          Animated.spring(turn, { toValue: 0, ...springTurn }).start(() => setFlipping(false));
+          Animated.spring(turn, { toValue: 0, ...springTurn }).start(({ finished }) => finishTurn(null, finished));
           Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
         },
       }),
@@ -851,356 +887,107 @@ export default function StoryViewerScreen() {
     );
   }
 
-  // The editor saved the filter name and the strength; draw the same numbers.
-  const storyParams = scaleParams(
-    findBuiltIn(typeof story.filter === 'string' ? story.filter : null)?.params ?? {
-      brightness: 1,
-      contrast: 1,
-      saturation: 1,
-      warmth: 0,
-      vignette: 0,
-      grain: 0,
-      fade: 0,
-      sepia: 0,
-      grayscale: 0,
-      tintColor: '#FFFFFF',
-      tintIntensity: 0,
-      skinSmoothness: 0,
-      whitening: 0,
-      eyeEnlargement: 0,
-      faceSlimming: 0,
-    },
-    0.9
-  );
-
-  // The whole page slides sideways. Only a person change moves `turn`; a slide
-  // change inside one person leaves it at 0, so those stay instant cuts.
-  // Dragging left (positive turn) moves the page toward the next person and
-  // the new slide arrives from the right.
-  const turnTransform = {
-    transform: [
-      { translateX: turn.interpolate({ inputRange: [-1, 0, 1], outputRange: [width, 0, -width] }) },
-    ],
-  };
+  // Both pages sit side by side while the viewer moves to another person.
+  // `turn` runs from 0 to 1 for the next person and from 0 to -1 for the
+  // previous one: the current page slides out while the other person's page
+  // slides in, so the screen never shows an empty gap. When the move ends, the
+  // incoming page takes the current slot and `turn` returns to 0.
+  const currentX = turn.interpolate({ inputRange: [-1, 0, 1], outputRange: [width, 0, -width] });
+  const neighborSide = neighbor?.side ?? 1;
+  const neighborX = turn.interpolate({
+    inputRange: [-1, 0, 1],
+    outputRange: neighborSide === 1 ? [width * 2, width, 0] : [0, -width, -width * 2],
+  });
+  const neighborEntry = neighbor ? queue[neighbor.index] : undefined;
+  const neighborStory = neighborEntry?.story;
+  const neighborOwner = neighborEntry?.owner ?? '';
+  const neighborStories = neighborEntry
+    ? queue.filter((entry) => entry.owner === neighborEntry.owner).map((entry) => entry.story)
+    : [];
+  const neighborIndex = neighborStory
+    ? Math.max(0, neighborStories.findIndex((item) => item.id === neighborStory.id))
+    : 0;
+  const neighborIsMine = neighborOwner === me;
+  const neighborCanReply =
+    Boolean(neighborStory) &&
+    !neighborIsMine &&
+    neighborStory?.replyPrivacy !== 'off' &&
+    neighborStory?.canReply !== false;
 
   return (
-    <Animated.View
-      style={[styles.screen, { opacity: fade }, turnTransform]}
-      {...swipe.panHandlers}>
+    <View style={styles.screen} {...swipe.panHandlers}>
       <StatusBar style="light" />
-      <View style={[StyleSheet.absoluteFill, filterStyle(storyParams)]}>
-        {/* The music level set in the editor, so the mix here is the mix viewers get. */}
-        {story.music ? <StorySoundtrack key={story.id} trackId={story.music.id}
-          volume={story.musicMuted ? 0 : story.musicVolume ?? 1} startTime={story.music.startTime}
-          loop={story.kind === 'video' || story.kind === 'boomerang'}
-          duration={story.kind === 'video' || story.kind === 'boomerang' ? undefined : barMs / 1000}
-          playing={focused && !muted && !isPaused && !moreOpen && !viewersOpen && !shareOpen} /> : null}
-        <StoryMedia key={slideToken} story={story} muted={muted} volume={story.videoVolume ?? 1}
-          paused={!focused || isPaused || flipping || moreOpen || viewersOpen || shareOpen}
-          onReady={() => setReadyToken(slideToken)}
-          onError={() => setErrorToken(slideToken)}
-          onProgress={(positionMs, durationMs) => { if (durationMs > 0) setProgress(Math.min(1, positionMs / durationMs)); }}
-          onEnded={() => nextRef.current()} />
-      </View>
+      <Animated.View
+        style={[styles.page, { opacity: fade }, { transform: [{ translateX: currentX }] }]}
+        pointerEvents={neighbor ? 'none' : 'auto'}>
+        <StoryPage
+          story={story}
+          owner={owner}
+          stories={stories}
+          index={index}
+          progress={progress}
+          paused={paused}
+          mediaKey={slideToken}
+          mediaPaused={!focused || isPaused || flipping || moreOpen || viewersOpen || shareOpen}
+          soundtrackPlaying={focused && !muted && !isPaused && !moreOpen && !viewersOpen && !shareOpen}
+          overlaysPaused={!focused || isPaused || moreOpen || viewersOpen || shareOpen}
+          muted={muted}
+          holding={holding}
+          isMine={isMine}
+          canReply={canReply}
+          viewCount={viewCount}
+          reply={reply}
+          heartScale={heartScale}
+          resharing={resharing}
+          replyInputRef={replyInputRef}
+          onMediaReady={() => setReadyToken(slideToken)}
+          onMediaError={() => setErrorToken(slideToken)}
+          onMediaProgress={(positionMs, durationMs) => { if (durationMs > 0) setProgress(Math.min(1, positionMs / durationMs)); }}
+          onMediaEnded={() => nextRef.current()}
+          toggleMute={toggleMute}
+          setPaused={setPaused}
+          setReply={setReply}
+          submitReply={() => void submitReply()}
+          like={like}
+          setShareOpen={setShareOpen}
+          setMoreOpen={setMoreOpen}
+          close={close}
+          setViewersTab={setViewersTab}
+          setViewersOpen={setViewersOpen}
+          addToStory={() => void addToStory()}
+          held={held}
+          setHolding={setHolding}
+          next={next}
+          previous={previous}
+        />
+      </Animated.View>
 
-      {/* The editor filter, redrawn from the same numbers, at the same intensity. */}
-      <FilterOverlay params={storyParams} />
-
-      {/* Drawn strokes from the editor, as round brush dots. */}
-      {story.drawings?.map((stroke) =>
-        stroke.points.map((point, pointIndex) => (
-          <View
-            key={`${stroke.id}-${pointIndex}`}
-            pointerEvents="none"
-            style={{
-              position: 'absolute',
-              left: point.x * width - stroke.width / 2,
-              top: point.y * height - stroke.width / 2,
-              width: stroke.width,
-              height: stroke.width,
-              borderRadius: stroke.width / 2,
-              backgroundColor: stroke.color,
-              ...(stroke.pen === 'neon'
-                ? {
-                    shadowColor: stroke.color,
-                    shadowOpacity: 1,
-                    shadowRadius: 8,
-                    shadowOffset: { width: 0, height: 0 },
-                    elevation: 6,
-                  }
-                : null),
-            }}
+      {neighbor && neighborStory ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.page, { transform: [{ translateX: neighborX }] }]}>
+          <StoryPage
+            story={neighborStory}
+            owner={neighborOwner}
+            stories={neighborStories}
+            index={neighborIndex}
+            progress={0}
+            paused={false}
+            mediaKey={`${neighbor.index}:${neighborStory.id}`}
+            mediaPaused
+            soundtrackPlaying={false}
+            overlaysPaused
+            muted={muted}
+            holding={false}
+            isMine={neighborIsMine}
+            canReply={neighborCanReply}
+            viewCount={Math.max(neighborStory.viewers.length, neighborStory.viewCount ?? 0)}
+            reply=""
+            interactive={false}
+            heartScale={heartScale}
           />
-        ))
-      )}
-
-      {/* Text stories: the words sit over their colour. */}
-      {story.kind === 'text' && story.text ? (
-        <View style={styles.textStory} pointerEvents="none">
-          <Text style={styles.textStoryText}>{story.text}</Text>
-        </View>
+        </Animated.View>
       ) : null}
-
-      {/* Soft fades only behind the top header and the bottom reply bar. */}
-      <LinearGradient
-        pointerEvents="none"
-        colors={['rgba(0,0,0,0.58)', 'rgba(0,0,0,0.22)', 'rgba(0,0,0,0)']}
-        locations={[0, 0.5, 1]}
-        style={styles.topFade}
-      />
-      <LinearGradient
-        pointerEvents="none"
-        colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.3)', 'rgba(0,0,0,0.66)']}
-        locations={[0, 0.5, 1]}
-        style={styles.bottomFade}
-      />
-
-      {/* Tap zones: right 70% = next, left 30% = previous, hold = pause and
-          hide the chrome. They sit under the header, the stickers and the
-          bottom bar, so those controls still take their own taps. */}
-      <View style={styles.tapRow}>
-        <Pressable
-          style={styles.tapLeft}
-          accessibilityLabel="Previous story"
-          delayLongPress={180}
-          onPressIn={() => {
-            held.current = false;
-          }}
-          onLongPress={() => {
-            held.current = true;
-            setHolding(true);
-          }}
-          onPressOut={() => {
-            if (held.current) setHolding(false);
-          }}
-          onPress={() => {
-            if (!held.current) previous();
-          }}
-        />
-        <Pressable
-          style={styles.tapRight}
-          accessibilityLabel="Next story"
-          delayLongPress={180}
-          onPressIn={() => {
-            held.current = false;
-          }}
-          onLongPress={() => {
-            held.current = true;
-            setHolding(true);
-          }}
-          onPressOut={() => {
-            if (held.current) setHolding(false);
-          }}
-          onPress={() => {
-            if (!held.current) next();
-          }}
-        />
-      </View>
-
-      {/* Text links sit above the story navigation tap zones. */}
-      {story.texts?.map((layer) => (
-        <View key={layer.id} pointerEvents={parseCaption(layer.text).some((part) => part.type !== 'text') ? 'box-none' : 'none'} style={[styles.textLayer, { left: `${layer.x * 100}%`, top: `${layer.y * 100}%` }]}>
-          <StoryText layer={layer} interactive paused={!focused || isPaused || moreOpen || viewersOpen || shareOpen} />
-        </View>
-      ))}
-
-      {/* Top: progress, avatar, username, time, close, more. */}
-      <View style={[styles.top, { paddingTop: insets.top + 6 }, holding ? styles.chromeHidden : null]}>
-        <StoryProgress count={stories.length} index={index} progress={progress} paused={isPaused} />
-        <View style={styles.header}>
-          <Pressable
-            onPress={() => go(`/profile/${owner}`)}
-            style={styles.headerLeft}
-            accessibilityRole="button"
-            accessibilityLabel={`Open ${owner}'s profile`}
-          >
-            <Avatar source={story.avatarUrl ?? user?.avatar} name={owner} size={36} />
-            <View style={styles.ownerLine}>
-              <Text style={[styles.username, brandFontReady ? { fontFamily: BRAND_FONT } : null]} numberOfLines={1}>
-                @{owner}
-              </Text>
-              <VerifiedInline username={owner} isVerified={Boolean(user?.isVerified || story.isVerified)} size={13} />
-            </View>
-            <Text style={styles.time}>{storyTimeAgo(story.createdAt)}</Text>
-          </Pressable>
-          <View style={styles.headerRight}>
-            {story.music || story.kind === 'video' || story.kind === 'boomerang' ? (
-              <Pressable onPress={toggleMute} style={styles.circleButton} accessibilityRole="button" accessibilityLabel={muted ? 'Turn story sound on' : 'Mute story sound'}>
-                <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={22} color={STORY.text} />
-              </Pressable>
-            ) : null}
-            <Pressable
-              onPress={() => setMoreOpen(true)}
-              style={styles.circleButton}
-              accessibilityRole="button"
-              accessibilityLabel="More story options"
-            >
-              <Ionicons name="ellipsis-horizontal" size={20} color={STORY.text} />
-            </Pressable>
-            <Pressable
-              onPress={close}
-              style={styles.circleButton}
-              accessibilityRole="button"
-              accessibilityLabel="Close story"
-            >
-              <Ionicons name="close" size={22} color={STORY.text} />
-            </Pressable>
-          </View>
-        </View>
-        {/* Instagram style: the track sits under the username, on the left. */}
-        {story.music ? (
-          <Pressable
-            onPress={() => go(`/reels/audio/${story.music?.id}`)}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            style={styles.musicLine}
-            accessibilityRole="link"
-            accessibilityLabel={`Open audio ${story.music.title}`}
-          >
-            <Ionicons name="musical-notes" size={13} color={STORY.text} />
-            <Text style={styles.musicLineText} numberOfLines={1}>
-              {story.music.title} · {story.music.artist}
-            </Text>
-          </Pressable>
-        ) : null}
-      </View>
-
-      {story.originalUsername ? <Pressable onPress={() => go(`/profile/${encodeURIComponent(story.originalUsername!)}`)} style={{ position: 'absolute', top: insets.top + 82, left: 16, padding: 8, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.55)' }}><Text style={{ color: '#fff' }}>Shared from @{story.originalUsername}</Text></Pressable> : null}
-
-      {story.canReshare ? <Pressable accessibilityRole="button" disabled={resharing} onPress={() => void addToStory()} style={{ position: 'absolute', bottom: Math.max(insets.bottom, 14) + 80, alignSelf: 'center', paddingHorizontal: 18, paddingVertical: 10, borderRadius: 20, backgroundColor: 'rgba(0,0,0,0.65)' }}><Text style={{ color: '#fff', fontWeight: '700' }}>{resharing ? 'Sharing…' : 'Add to your Story'}</Text></Pressable> : null}
-
-      {/* Every sticker on the slide. */}
-      <View style={styles.stickers} pointerEvents="box-none">
-        {story.stickers.map((sticker) => (
-          <StoryStickerView
-            key={sticker.id}
-            storyId={story.remoteId ?? story.id}
-            sticker={sticker}
-            isOwner={isMine}
-            endsAt={new Date(new Date(story.createdAt).getTime() + 86_400_000).toISOString()}
-            onAnswerFocus={setPaused}
-          />
-        ))}
-      </View>
-
-      {locationSticker?.type === 'location' ? <Pressable onPress={() => go(storyLocationPath(locationSticker))} accessibilityRole="link" accessibilityLabel={`View place ${locationSticker.name}`} style={{ position: 'absolute', alignSelf: 'center', bottom: Math.max(insets.bottom, 14) + 74, backgroundColor: theme.overlaySurface, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8 }}><Text style={{ color: theme.accent, fontWeight: '700', fontSize: 16 }}>View Place</Text></Pressable> : null}
-
-      {/* Bottom: reply, heart, share (other people) or viewers + counts (you). */}
-      {/* Android draws edge to edge: the window does not shrink for the
-          keyboard, so the reply field needs the height as bottom padding. */}
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={[
-          styles.bottom,
-          holding ? styles.chromeHidden : null,
-          {
-            paddingBottom:
-              Math.max(insets.bottom, 14) + 6 + (Platform.OS === 'ios' ? 0 : keyboardHeight),
-          },
-        ]}
-      >
-        {isMine ? (
-          // Your own story: viewers and likes lists, never a reply box.
-          <View style={styles.ownRow}>
-            <Pressable
-              onPress={() => {
-                setViewersTab('viewers');
-                setViewersOpen(true);
-              }}
-              style={styles.viewPill}
-              accessibilityRole="button"
-              accessibilityLabel={`${viewCount} views. Tap to see who watched`}
-            >
-              <Ionicons name="eye" size={19} color={STORY.text} />
-              <Text style={styles.viewPillText}>{`${viewCount} ${
-                viewCount === 1 ? 'View' : 'Views'
-              }`}</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                setViewersTab('likes');
-                setViewersOpen(true);
-              }}
-              style={styles.viewPill}
-              accessibilityRole="button"
-              accessibilityLabel={`${story.likes} likes. Tap to see who liked`}
-            >
-              <Ionicons name="heart" size={18} color={STORY.text} />
-              <Text style={styles.viewPillText}>{`${story.likes} ${
-                story.likes === 1 ? 'Like' : 'Likes'
-              }`}</Text>
-            </Pressable>
-          </View>
-        ) : canReply ? (
-          <View style={styles.replyRow}>
-            <View style={[styles.replyBox, { height: width < 380 ? 40 : width > 430 ? 48 : 44 }]}>
-              <TextInput
-                ref={replyInputRef}
-                value={reply}
-                onChangeText={setReply}
-                onFocus={() => setPaused(true)}
-                onBlur={() => setPaused(false)}
-                onSubmitEditing={() => void submitReply()}
-                placeholder={`Reply to ${owner}...`}
-                placeholderTextColor="rgba(255,255,255,0.75)"
-                style={styles.replyInput}
-                returnKeyType="send"
-                autoCapitalize="sentences"
-                accessibilityLabel={`Reply to ${owner}`}
-              />
-            </View>
-            <Pressable
-              onPress={like}
-              hitSlop={6}
-              accessibilityRole="button"
-              accessibilityLabel={liked[story.id] ? 'Unlike story' : 'Like story'}
-            >
-              <Animated.View style={{ transform: [{ scale: heartScale }] }}>
-                <Ionicons
-                  name={liked[story.id] ? 'heart' : 'heart-outline'}
-                  size={28}
-                  color={liked[story.id] ? STORY.heart : STORY.text}
-                />
-              </Animated.View>
-            </Pressable>
-            {typingReply ? (
-              <Pressable
-                onPress={() => void submitReply()}
-                hitSlop={6}
-                style={styles.sendButton}
-                accessibilityRole="button"
-                accessibilityLabel="Send reply"
-              >
-                <Text style={styles.sendButtonText}>Send</Text>
-              </Pressable>
-            ) : (
-              <Pressable
-                onPress={() => setShareOpen(true)}
-                hitSlop={6}
-                accessibilityRole="button"
-                accessibilityLabel="Send story to a friend"
-              >
-                <Ionicons name="paper-plane-outline" size={25} color={STORY.text} />
-              </Pressable>
-            )}
-          </View>
-        ) : null}
-
-        {(() => {
-          if (!story.caption) return null;
-          const mediaPaths = [
-            typeof story.image === 'string' ? story.image : '',
-            typeof story.video === 'string' ? story.video : '',
-            typeof story.avatarUrl === 'string' ? story.avatarUrl : '',
-          ];
-          const rawStory = story as { isAi?: boolean; is_ai?: number | boolean | null };
-          const rawUser = user as { isAi?: boolean; is_ai?: number | boolean | null } | undefined;
-          const isAiStory =
-            Boolean(rawStory.isAi || rawStory.is_ai || rawUser?.isAi || rawUser?.is_ai) ||
-            mediaPaths.some((url) => /\/media\/ai-(character|scheduled)\//i.test(url));
-          if (isAiStory) return null;
-          return <Text style={styles.caption}>{story.caption}</Text>;
-        })()}
-      </KeyboardAvoidingView>
 
       {/* Bottom-center toast above the reply pill: never blocks story taps on success. */}
       {viewerToast ? (
@@ -1409,7 +1196,454 @@ export default function StoryViewerScreen() {
         initialTab={viewersTab}
         onClose={() => setViewersOpen(false)}
       />
-    </Animated.View>
+    </View>
+  );
+}
+
+const noop = () => {};
+const noopBool = (_value: boolean) => {};
+const noopText = (_text: string) => {};
+const noopTab = (_tab: ViewerTab) => {};
+const noopProgress = (_positionMs: number, _durationMs: number) => {};
+
+type StoryPageProps = {
+  story: Story;
+  owner: string;
+  stories: Story[];
+  index: number;
+  progress: number;
+  paused: boolean;
+  mediaKey: string;
+  mediaPaused: boolean;
+  soundtrackPlaying: boolean;
+  overlaysPaused: boolean;
+  muted: boolean;
+  holding: boolean;
+  isMine: boolean;
+  canReply: boolean;
+  viewCount: number;
+  reply: string;
+  heartScale: Animated.Value;
+  interactive?: boolean;
+  resharing?: boolean;
+  replyInputRef?: RefObject<TextInput | null>;
+  onMediaReady?: () => void;
+  onMediaError?: () => void;
+  onMediaProgress?: (positionMs: number, durationMs: number) => void;
+  onMediaEnded?: () => void;
+  toggleMute?: () => void;
+  setPaused?: (value: boolean) => void;
+  setReply?: (text: string) => void;
+  submitReply?: () => void;
+  like?: () => void;
+  setShareOpen?: (open: boolean) => void;
+  setMoreOpen?: (open: boolean) => void;
+  close?: () => void;
+  setViewersTab?: (tab: ViewerTab) => void;
+  setViewersOpen?: (open: boolean) => void;
+  addToStory?: () => void;
+  held?: RefObject<boolean>;
+  setHolding?: (value: boolean) => void;
+  next?: () => void;
+  previous?: () => void;
+};
+
+/** One story page: media, stickers, header and bottom bar for one person. */
+function StoryPage(props: StoryPageProps) {
+  const {
+    story,
+    owner,
+    stories,
+    index,
+    progress,
+    paused,
+    mediaKey,
+    mediaPaused,
+    soundtrackPlaying,
+    overlaysPaused,
+    muted,
+    holding,
+    isMine,
+    canReply,
+    viewCount,
+    reply,
+    heartScale,
+    interactive = true,
+    resharing = false,
+    replyInputRef,
+  } = props;
+  const insets = useSafeAreaInsets();
+  const theme = useTheme();
+  const keyboardHeight = useKeyboardHeight();
+  const { width, height } = useWindowDimensions();
+  const brandFontReady = useBrandFont();
+  const users = useProfileStore((state) => state.users);
+  const me = useProfileStore((state) => state.me);
+  const liked = useStoryStore((state) => state.liked);
+  const user = owner === me ? users[me] : users[owner];
+  const isPaused = paused || holding;
+  const typingReply = reply.trim().length > 0;
+  const locationSticker = story.stickers.find((item) => item.type === 'location');
+  const barMs = storyPlaybackDuration(story);
+  const next = props.next ?? noop;
+  const previous = props.previous ?? noop;
+  const held: RefObject<boolean> = props.held ?? { current: false };
+  const setHolding = props.setHolding ?? noop;
+  const toggleMute = props.toggleMute ?? noop;
+  const setPaused = props.setPaused ?? noop;
+  const setReply = props.setReply ?? noopText;
+  const submitReply = props.submitReply ?? noop;
+  const like = props.like ?? noop;
+  const setShareOpen = props.setShareOpen ?? noopBool;
+  const setMoreOpen = props.setMoreOpen ?? noopBool;
+  const close = props.close ?? noop;
+  const setViewersTab = props.setViewersTab ?? noopTab;
+  const setViewersOpen = props.setViewersOpen ?? noopBool;
+  const addToStory = props.addToStory ?? noop;
+  const onMediaReady = props.onMediaReady ?? noop;
+  const onMediaError = props.onMediaError ?? noop;
+  const onMediaProgress = props.onMediaProgress ?? noopProgress;
+  const onMediaEnded = props.onMediaEnded ?? noop;
+
+  // The editor saved the filter name and the strength; draw the same numbers.
+  const storyParams = scaleParams(
+    findBuiltIn(typeof story.filter === 'string' ? story.filter : null)?.params ?? {
+      brightness: 1,
+      contrast: 1,
+      saturation: 1,
+      warmth: 0,
+      vignette: 0,
+      grain: 0,
+      fade: 0,
+      sepia: 0,
+      grayscale: 0,
+      tintColor: '#FFFFFF',
+      tintIntensity: 0,
+      skinSmoothness: 0,
+      whitening: 0,
+      eyeEnlargement: 0,
+      faceSlimming: 0,
+    },
+    0.9
+  );
+
+  return (
+    <View style={styles.pageContent} pointerEvents={interactive ? 'auto' : 'none'}>
+      <View style={[StyleSheet.absoluteFill, filterStyle(storyParams)]}>
+        {/* The music level set in the editor, so the mix here is the mix viewers get. */}
+        {story.music ? <StorySoundtrack key={story.id} trackId={story.music.id}
+          volume={story.musicMuted ? 0 : story.musicVolume ?? 1} startTime={story.music.startTime}
+          loop={story.kind === 'video' || story.kind === 'boomerang'}
+          duration={story.kind === 'video' || story.kind === 'boomerang' ? undefined : barMs / 1000}
+          playing={soundtrackPlaying} /> : null}
+        <StoryMedia key={mediaKey} story={story} muted={muted} volume={story.videoVolume ?? 1}
+          paused={mediaPaused}
+          onReady={onMediaReady}
+          onError={onMediaError}
+          onProgress={onMediaProgress}
+          onEnded={onMediaEnded} />
+      </View>
+
+      {/* The editor filter, redrawn from the same numbers, at the same intensity. */}
+      <FilterOverlay params={storyParams} />
+
+      {/* Drawn strokes from the editor, as round brush dots. */}
+      {story.drawings?.map((stroke) =>
+        stroke.points.map((point, pointIndex) => (
+          <View
+            key={`${stroke.id}-${pointIndex}`}
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              left: point.x * width - stroke.width / 2,
+              top: point.y * height - stroke.width / 2,
+              width: stroke.width,
+              height: stroke.width,
+              borderRadius: stroke.width / 2,
+              backgroundColor: stroke.color,
+              ...(stroke.pen === 'neon'
+                ? {
+                    shadowColor: stroke.color,
+                    shadowOpacity: 1,
+                    shadowRadius: 8,
+                    shadowOffset: { width: 0, height: 0 },
+                    elevation: 6,
+                  }
+                : null),
+            }}
+          />
+        ))
+      )}
+
+      {/* Text stories: the words sit over their colour. */}
+      {story.kind === 'text' && story.text ? (
+        <View style={styles.textStory} pointerEvents="none">
+          <Text style={styles.textStoryText}>{story.text}</Text>
+        </View>
+      ) : null}
+
+      {/* Soft fades only behind the top header and the bottom reply bar. */}
+      <LinearGradient
+        pointerEvents="none"
+        colors={['rgba(0,0,0,0.58)', 'rgba(0,0,0,0.22)', 'rgba(0,0,0,0)']}
+        locations={[0, 0.5, 1]}
+        style={styles.topFade}
+      />
+      <LinearGradient
+        pointerEvents="none"
+        colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.3)', 'rgba(0,0,0,0.66)']}
+        locations={[0, 0.5, 1]}
+        style={styles.bottomFade}
+      />
+
+      {/* Tap zones: right 70% = next, left 30% = previous, hold = pause and
+          hide the chrome. They sit under the header, the stickers and the
+          bottom bar, so those controls still take their own taps. */}
+      <View style={styles.tapRow}>
+        <Pressable
+          style={styles.tapLeft}
+          accessibilityLabel="Previous story"
+          delayLongPress={180}
+          onPressIn={() => {
+            held.current = false;
+          }}
+          onLongPress={() => {
+            held.current = true;
+            setHolding(true);
+          }}
+          onPressOut={() => {
+            if (held.current) setHolding(false);
+          }}
+          onPress={() => {
+            if (!held.current) previous();
+          }}
+        />
+        <Pressable
+          style={styles.tapRight}
+          accessibilityLabel="Next story"
+          delayLongPress={180}
+          onPressIn={() => {
+            held.current = false;
+          }}
+          onLongPress={() => {
+            held.current = true;
+            setHolding(true);
+          }}
+          onPressOut={() => {
+            if (held.current) setHolding(false);
+          }}
+          onPress={() => {
+            if (!held.current) next();
+          }}
+        />
+      </View>
+
+      {/* Text links sit above the story navigation tap zones. */}
+      {story.texts?.map((layer) => (
+        <View key={layer.id} pointerEvents={parseCaption(layer.text).some((part) => part.type !== 'text') ? 'box-none' : 'none'} style={[styles.textLayer, { left: `${layer.x * 100}%`, top: `${layer.y * 100}%` }]}>
+          <StoryText layer={layer} interactive paused={overlaysPaused} />
+        </View>
+      ))}
+
+      {/* Top: progress, avatar, username, time, close, more. */}
+      <View style={[styles.top, { paddingTop: insets.top + 6 }, holding ? styles.chromeHidden : null]}>
+        <StoryProgress count={stories.length} index={index} progress={progress} paused={isPaused} />
+        <View style={styles.header}>
+          <Pressable
+            onPress={() => go(`/profile/${owner}`)}
+            style={styles.headerLeft}
+            accessibilityRole="button"
+            accessibilityLabel={`Open ${owner}'s profile`}
+          >
+            <Avatar source={story.avatarUrl ?? user?.avatar} name={owner} size={36} />
+            <View style={styles.ownerLine}>
+              <Text style={[styles.username, brandFontReady ? { fontFamily: BRAND_FONT } : null]} numberOfLines={1}>
+                @{owner}
+              </Text>
+              <VerifiedInline username={owner} isVerified={Boolean(user?.isVerified || story.isVerified)} size={13} />
+            </View>
+            <Text style={styles.time}>{storyTimeAgo(story.createdAt)}</Text>
+          </Pressable>
+          <View style={styles.headerRight}>
+            {story.music || story.kind === 'video' || story.kind === 'boomerang' ? (
+              <Pressable onPress={toggleMute} style={styles.circleButton} accessibilityRole="button" accessibilityLabel={muted ? 'Turn story sound on' : 'Mute story sound'}>
+                <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={22} color={STORY.text} />
+              </Pressable>
+            ) : null}
+            <Pressable
+              onPress={() => setMoreOpen(true)}
+              style={styles.circleButton}
+              accessibilityRole="button"
+              accessibilityLabel="More story options"
+            >
+              <Ionicons name="ellipsis-horizontal" size={20} color={STORY.text} />
+            </Pressable>
+            <Pressable
+              onPress={close}
+              style={styles.circleButton}
+              accessibilityRole="button"
+              accessibilityLabel="Close story"
+            >
+              <Ionicons name="close" size={22} color={STORY.text} />
+            </Pressable>
+          </View>
+        </View>
+        {/* Instagram style: the track sits under the username, on the left. */}
+        {story.music ? (
+          <Pressable
+            onPress={() => go(`/reels/audio/${story.music?.id}`)}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            style={styles.musicLine}
+            accessibilityRole="link"
+            accessibilityLabel={`Open audio ${story.music.title}`}
+          >
+            <Ionicons name="musical-notes" size={13} color={STORY.text} />
+            <Text style={styles.musicLineText} numberOfLines={1}>
+              {story.music.title} · {story.music.artist}
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
+
+      {story.originalUsername ? <Pressable onPress={() => go(`/profile/${encodeURIComponent(story.originalUsername!)}`)} style={{ position: 'absolute', top: insets.top + 82, left: 16, padding: 8, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.55)' }}><Text style={{ color: '#fff' }}>Shared from @{story.originalUsername}</Text></Pressable> : null}
+
+      {story.canReshare ? <Pressable accessibilityRole="button" disabled={resharing} onPress={() => void addToStory()} style={{ position: 'absolute', bottom: Math.max(insets.bottom, 14) + 80, alignSelf: 'center', paddingHorizontal: 18, paddingVertical: 10, borderRadius: 20, backgroundColor: 'rgba(0,0,0,0.65)' }}><Text style={{ color: '#fff', fontWeight: '700' }}>{resharing ? 'Sharing…' : 'Add to your Story'}</Text></Pressable> : null}
+
+      {/* Every sticker on the slide. */}
+      <View style={styles.stickers} pointerEvents="box-none">
+        {story.stickers.map((sticker) => (
+          <StoryStickerView
+            key={sticker.id}
+            storyId={story.remoteId ?? story.id}
+            sticker={sticker}
+            isOwner={isMine}
+            endsAt={new Date(new Date(story.createdAt).getTime() + 86_400_000).toISOString()}
+            onAnswerFocus={setPaused}
+          />
+        ))}
+      </View>
+
+      {locationSticker?.type === 'location' ? <Pressable onPress={() => go(storyLocationPath(locationSticker))} accessibilityRole="link" accessibilityLabel={`View place ${locationSticker.name}`} style={{ position: 'absolute', alignSelf: 'center', bottom: Math.max(insets.bottom, 14) + 74, backgroundColor: theme.overlaySurface, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8 }}><Text style={{ color: theme.accent, fontWeight: '700', fontSize: 16 }}>View Place</Text></Pressable> : null}
+
+      {/* Bottom: reply, heart, share (other people) or viewers + counts (you). */}
+      {/* Android draws edge to edge: the window does not shrink for the
+          keyboard, so the reply field needs the height as bottom padding. */}
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={[
+          styles.bottom,
+          holding ? styles.chromeHidden : null,
+          {
+            paddingBottom:
+              Math.max(insets.bottom, 14) + 6 + (Platform.OS === 'ios' ? 0 : keyboardHeight),
+          },
+        ]}
+      >
+        {isMine ? (
+          // Your own story: viewers and likes lists, never a reply box.
+          <View style={styles.ownRow}>
+            <Pressable
+              onPress={() => {
+                setViewersTab('viewers');
+                setViewersOpen(true);
+              }}
+              style={styles.viewPill}
+              accessibilityRole="button"
+              accessibilityLabel={`${viewCount} views. Tap to see who watched`}
+            >
+              <Ionicons name="eye" size={19} color={STORY.text} />
+              <Text style={styles.viewPillText}>{`${viewCount} ${
+                viewCount === 1 ? 'View' : 'Views'
+              }`}</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setViewersTab('likes');
+                setViewersOpen(true);
+              }}
+              style={styles.viewPill}
+              accessibilityRole="button"
+              accessibilityLabel={`${story.likes} likes. Tap to see who liked`}
+            >
+              <Ionicons name="heart" size={18} color={STORY.text} />
+              <Text style={styles.viewPillText}>{`${story.likes} ${
+                story.likes === 1 ? 'Like' : 'Likes'
+              }`}</Text>
+            </Pressable>
+          </View>
+        ) : canReply ? (
+          <View style={styles.replyRow}>
+            <View style={[styles.replyBox, { height: width < 380 ? 40 : width > 430 ? 48 : 44 }]}>
+              <TextInput
+                ref={replyInputRef}
+                editable={interactive}
+                value={reply}
+                onChangeText={setReply}
+                onFocus={() => setPaused(true)}
+                onBlur={() => setPaused(false)}
+                onSubmitEditing={() => void submitReply()}
+                placeholder={`Reply to ${owner}...`}
+                placeholderTextColor="rgba(255,255,255,0.75)"
+                style={styles.replyInput}
+                returnKeyType="send"
+                autoCapitalize="sentences"
+                accessibilityLabel={`Reply to ${owner}`}
+              />
+            </View>
+            <Pressable
+              onPress={like}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel={liked[story.id] ? 'Unlike story' : 'Like story'}
+            >
+              <Animated.View style={{ transform: [{ scale: heartScale }] }}>
+                <Ionicons
+                  name={liked[story.id] ? 'heart' : 'heart-outline'}
+                  size={28}
+                  color={liked[story.id] ? STORY.heart : STORY.text}
+                />
+              </Animated.View>
+            </Pressable>
+            {typingReply ? (
+              <Pressable
+                onPress={() => void submitReply()}
+                hitSlop={6}
+                style={styles.sendButton}
+                accessibilityRole="button"
+                accessibilityLabel="Send reply"
+              >
+                <Text style={styles.sendButtonText}>Send</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={() => setShareOpen(true)}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Send story to a friend"
+              >
+                <Ionicons name="paper-plane-outline" size={25} color={STORY.text} />
+              </Pressable>
+            )}
+          </View>
+        ) : null}
+
+        {(() => {
+          if (!story.caption) return null;
+          const mediaPaths = [
+            typeof story.image === 'string' ? story.image : '',
+            typeof story.video === 'string' ? story.video : '',
+            typeof story.avatarUrl === 'string' ? story.avatarUrl : '',
+          ];
+          const rawStory = story as { isAi?: boolean; is_ai?: number | boolean | null };
+          const rawUser = user as { isAi?: boolean; is_ai?: number | boolean | null } | undefined;
+          const isAiStory =
+            Boolean(rawStory.isAi || rawStory.is_ai || rawUser?.isAi || rawUser?.is_ai) ||
+            mediaPaths.some((url) => /\/media\/ai-(character|scheduled)\//i.test(url));
+          if (isAiStory) return null;
+          return <Text style={styles.caption}>{story.caption}</Text>;
+        })()}
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -1434,6 +1668,13 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: STORY.background,
+  },
+  page: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: STORY.background,
+  },
+  pageContent: {
+    flex: 1,
   },
   topFade: {
     position: 'absolute',
