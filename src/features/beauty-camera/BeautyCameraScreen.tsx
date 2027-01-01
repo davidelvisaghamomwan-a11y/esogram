@@ -440,8 +440,6 @@ export function BeautyCameraScreen({
   const frameProcessor = useSkiaFrameProcessor(
     (frame) => {
       "worklet";
-      frame.render();
-
       const handle = detectorHandleVal.value;
       if (faceLandmarkPlugin && handle !== null) {
         faceLandmarkPlugin.call(frame, { detectorHandle: handle });
