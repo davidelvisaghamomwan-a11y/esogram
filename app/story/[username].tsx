@@ -343,7 +343,7 @@ export default function StoryViewerScreen() {
 
   // Seen is recorded when the viewer leaves a slide, so a quick tap still counts.
   const markCurrentSeen = () => {
-    if (!story || isMine || !canViewStory) return;
+    if (!story || !canViewStory) return;
     markSeen(story.id);
     if (story.username !== me) useStoryViewersStore.getState().markSeen(story.id);
   };
@@ -404,7 +404,7 @@ export default function StoryViewerScreen() {
   // Seen only after this story has actually played in the open viewer. No
   // other story from the same account becomes seen here.
   useEffect(() => {
-    if (!focused || !story || !canViewStory || isMine || isPaused || moreOpen || viewersOpen || shareOpen) return;
+    if (!focused || !story || !canViewStory || isPaused || moreOpen || viewersOpen || shareOpen) return;
     const timer = setTimeout(() => {
       openedCountRef.current += 1;
       markSeen(story.id);
@@ -412,7 +412,7 @@ export default function StoryViewerScreen() {
     }, 1000);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [story?.id, markSeen, me, canViewStory, isMine, focused, isPaused, moreOpen, viewersOpen, shareOpen]);
+  }, [story?.id, markSeen, me, canViewStory, focused, isPaused, moreOpen, viewersOpen, shareOpen]);
 
   const linkSticker = story?.stickers.find((sticker) => sticker.type === 'link');
 
