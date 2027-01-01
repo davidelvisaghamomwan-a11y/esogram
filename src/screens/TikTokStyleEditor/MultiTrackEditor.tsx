@@ -24,6 +24,7 @@ import {
   timelineMaxPixelsPerSecond,
   timelineMinPixelsPerSecond,
   timelineRulerSteps,
+  timelineScrubTime,
 } from './multiTrackLayout';
 import { readWebFilmstrip } from './webFilmstrip';
 import { VoiceEffectsSheet } from './VoiceEffectsSheet';
@@ -36,7 +37,7 @@ type MusicAction = 'adjust' | 'replace' | 'beats' | 'volume' | 'delete' | 'fade'
 type Props = {
   clips: EditorClip[]; currentClip: number; onSelectClip: (index: number) => void; speed: number; total: number; playhead: number; playing: boolean;
   music: MusicChoice | null; musicWaveform: number[]; soundCues: TimelineSoundCue[]; voiceoverDuration: number; voiceoverStart: number; onVoiceoverEdit: (mode: 'move' | 'start' | 'end', delta: number) => void; muted: boolean; active: boolean;
-  onSeek: (seconds: number) => void; onPlay: () => void; onMute: () => void;
+  onSeek: (seconds: number, preservePlayback?: boolean) => void; onPlay: () => void; onMute: () => void;
   onBack: () => void; onNext: () => void; onAdd: () => void; onAudio: () => void;
   onMusicControl: (action: MusicAction) => void;
   onSfxClip: (id: string) => void;
@@ -163,21 +164,37 @@ function reorderTargetIndex(starts: number[], widths: number[], from: number, dx
 }
 
 /** A filmstrip clip that can be held and dragged to a new place on the track. */
-function ReorderableClip({ index, total, width, images, selected, dragging, shift, dropTarget, onSelect, onStart, onMove, onDrop }: {
+function ReorderableClip({ index, total, width, images, selected, dragging, shift, dropTarget, scrollGesture,
+  onSelect, onStart, onMove, onDrop, onScrubStart, onScrubMove, onScrubEnd }: {
   index: number; total: number; width: number; images: string[]; selected: boolean; dragging: boolean; shift: number; dropTarget: boolean;
+  scrollGesture: ReturnType<typeof Gesture.Native>;
   onSelect: () => void; onStart: () => void; onMove: (dx: number) => void; onDrop: (dx: number, success: boolean) => void;
+  onScrubStart: () => void; onScrubMove: (dx: number) => void; onScrubEnd: () => void;
 }) {
-  const handlers = useRef({ onSelect, onStart, onMove, onDrop });
-  handlers.current = { onSelect, onStart, onMove, onDrop };
-  const gesture = useMemo(() => Gesture.Pan()
+  const handlers = useRef({ onSelect, onStart, onMove, onDrop, onScrubStart, onScrubMove, onScrubEnd });
+  handlers.current = { onSelect, onStart, onMove, onDrop, onScrubStart, onScrubMove, onScrubEnd };
+  const scrubActive = useRef(false);
+  const reorderGesture = useMemo(() => Gesture.Pan()
     .activateAfterLongPress(300)
     .runOnJS(true)
+    .blocksExternalGesture(scrollGesture)
     .onStart(() => handlers.current.onStart())
     .onUpdate((event) => handlers.current.onMove(event.translationX))
-    .onFinalize((event, success) => handlers.current.onDrop(success ? event.translationX : 0, success)), []);
+    .onFinalize((event, success) => handlers.current.onDrop(success ? event.translationX : 0, success)), [scrollGesture]);
+  const scrubGesture = useMemo(() => Gesture.Pan()
+    .activeOffsetX([-5, 5])
+    .runOnJS(true)
+    .blocksExternalGesture(scrollGesture)
+    .onStart(() => { scrubActive.current = true; handlers.current.onScrubStart(); })
+    .onUpdate((event) => handlers.current.onScrubMove(event.translationX))
+    .onFinalize(() => {
+      if (scrubActive.current) handlers.current.onScrubEnd();
+      scrubActive.current = false;
+    }), [scrollGesture]);
+  const gesture = useMemo(() => Gesture.Race(scrubGesture, reorderGesture), [reorderGesture, scrubGesture]);
   return <GestureDetector gesture={gesture}>
     <Pressable accessibilityRole="button"
-      accessibilityLabel={`Select clip ${index + 1}${total > 1 ? ', hold and drag to change order' : ''}`}
+      accessibilityLabel={`Select clip ${index + 1}${total > 1 ? ', drag to scrub, hold and drag to change order' : ', drag to scrub'}`}
       accessibilityState={{ selected }} onPress={() => handlers.current.onSelect()}
       style={[styles.filmstrip, { width }, dragging && styles.clipDragging,
         dropTarget && styles.clipDropTarget, dragging && { transform: [{ translateX: shift }, { scale: 1.05 }] }]}>
@@ -223,6 +240,8 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const splitPending = useRef(false);
   const [trimDragging, setTrimDragging] = useState(false);
   const [trimHandle, setTrimHandle] = useState<'left' | 'right' | null>(null);
+  const [scrubbing, setScrubbing] = useState(false);
+  const [scrubOffsetX, setScrubOffsetX] = useState(0);
   const [scrollX, setScrollX] = useState(0);
   const [frames, setFrames] = useState<Record<string, string[]>>({});
   const [trackWidth, setTrackWidth] = useState(Math.max(1, width - 52));
@@ -263,6 +282,8 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   onTrimRef.current = onTrim;
   const onTrimInteractionRef = useRef(onTrimInteraction);
   onTrimInteractionRef.current = onTrimInteraction;
+  const scrubOffsetRef = useRef(0);
+  const scrubOrigin = useRef({ playhead: 0, offsetX: 0, pixelsPerSecond: 1, screenX: 0 });
   const activeClip = clips[currentClip];
   useEffect(() => {
     if (speedClipId && activeClip?.id !== speedClipId) { finishCurveSession(false); setCurveCustomOpen(false); setSpeedClipId(null); onTrimInteraction(false); }
@@ -274,6 +295,10 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   }, [curveSession?.clipId, speedClipId, onTrimInteraction]);
   useEffect(() => () => onTrimInteraction(false), [onTrimInteraction]);
   useEffect(() => () => { finishCurveSession(false); }, []);
+  useEffect(() => {
+    scrubOffsetRef.current = 0;
+    setScrubOffsetX(0);
+  }, [pixelsPerSecond]);
   const trimRef = useRef({ clip: null as EditorClip | null, start: 0, end: 0, speed: 1, pps: 40 });
   trimRef.current = {
     clip: activeClip ?? null,
@@ -377,9 +402,36 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     scrollRef.current?.scrollTo({ x: next, animated: false });
   }, []);
 
+  const startTimelineScrub = useCallback(() => {
+    const pps = ppsRef.current;
+    const time = playheadRef.current;
+    const offsetX = scrubOffsetRef.current;
+    scrubOrigin.current = { playhead: time, offsetX, pixelsPerSecond: pps, screenX: time * pps - scrollXRef.current + offsetX };
+    isDragging.current = true;
+    setScrubbing(true);
+    onSeekRef.current(time);
+  }, []);
+
+  const moveTimelineScrub = useCallback((translationX: number) => {
+    const origin = scrubOrigin.current;
+    const time = timelineScrubTime(origin.playhead, translationX, origin.pixelsPerSecond, totalRef.current);
+    const appliedTranslation = (origin.playhead - time) * origin.pixelsPerSecond;
+    const offsetX = origin.offsetX + appliedTranslation;
+    scrubOffsetRef.current = offsetX;
+    setScrubOffsetX(offsetX);
+    onSeekRef.current(time, true);
+  }, []);
+
+  const endTimelineScrub = useCallback(() => {
+    isDragging.current = false;
+    setScrubbing(false);
+  }, []);
+
   /** Zoom around the playhead: the playhead keeps its time and stays at the same screen point when possible. */
   const applyZoom = useCallback((nextRaw: number, anchor?: { screenX: number; playhead: number }) => {
     const nextPps = clampTimelinePixelsPerSecond(nextRaw, totalRef.current, trackWidthRef.current);
+    scrubOffsetRef.current = 0;
+    setScrubOffsetX(0);
     setZoom(nextPps);
     if (!anchor) return;
     const viewport = trackWidthRef.current;
@@ -389,6 +441,8 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   }, [scrollTimelineTo]);
 
   const fitWholeVideo = useCallback(() => {
+    scrubOffsetRef.current = 0;
+    setScrubOffsetX(0);
     setZoom('fit');
     scrollTimelineTo(0);
   }, [scrollTimelineTo]);
@@ -411,10 +465,10 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     }
     const maxScroll = Math.max(0, timelineWidthNow + ADD_SLOT_WIDTH - viewport);
     const current = Math.min(scrollXRef.current, maxScroll);
-    const screenX = playhead * pps - current;
+    const screenX = playhead * pps - current + scrubOffsetRef.current;
     const rightMargin = Math.min(44, viewport * 0.14);
     if (screenX < 0 || screenX > viewport - rightMargin) {
-      scrollTimelineTo(Math.max(0, Math.min(maxScroll, playhead * pps - viewport * 0.5)));
+      scrollTimelineTo(Math.max(0, Math.min(maxScroll, playhead * pps + scrubOffsetRef.current - viewport * 0.5)));
     }
   // The zoom handlers place the scroll themselves; this effect only follows the playhead.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -436,7 +490,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     .onStart(() => {
       const pps = ppsRef.current;
       const viewport = trackWidthRef.current;
-      const rawScreenX = playheadRef.current * pps - scrollXRef.current;
+      const rawScreenX = playheadRef.current * pps - scrollXRef.current + scrubOffsetRef.current;
       const screenX = rawScreenX < 0 || rawScreenX > viewport ? viewport / 2 : rawScreenX;
       pinchStart.current = { pps, screenX, playhead: playheadRef.current };
       setPinching(true);
@@ -494,9 +548,11 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const previewWidth = curveCustomOpen ? previewHeight * 9 / 16 : captionSheet || renderMagic || adjustSheetOpen ? width : standardPreview.width;
   const sheetOverlayOpen = Boolean(captionSheet || renderMagic || adjustSheetOpen);
   const hideTimelineChrome = Boolean(adjustSheetOpen || captionSheet);
-  const trimLeftX = (activeClip ? timelineStartOf(clips, currentClip, speed) : 0) * pixelsPerSecond - scrollX;
+  const trimLeftX = (activeClip ? timelineStartOf(clips, currentClip, speed) : 0) * pixelsPerSecond - scrollX + scrubOffsetX;
   const trimRightX = trimLeftX + (activeClip ? clipOutputDuration(activeClip, speed) * pixelsPerSecond : 0) - TRIM_HANDLE_W;
-  const playheadX = playhead * pixelsPerSecond - scrollX;
+  const playheadX = scrubbing
+    ? scrubOrigin.current.screenX
+    : playhead * pixelsPerSecond - scrollX + scrubOffsetX;
 
   const clipWidths = clips.map((clip) => Math.max(1, clipOutputDuration(clip, speed) * pixelsPerSecond));
   const clipStarts: number[] = [];
@@ -562,7 +618,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
       </View>
       <View style={styles.timelineViewport} onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}>
         <GestureDetector gesture={timelineGesture}>
-                    <ScrollView ref={scrollRef} horizontal showsHorizontalScrollIndicator={false} scrollEventThrottle={16} scrollEnabled={!trimDragging && !pinching && !reorderDrag}
+                    <ScrollView ref={scrollRef} horizontal showsHorizontalScrollIndicator={false} scrollEventThrottle={16} scrollEnabled={!trimDragging && !pinching && !reorderDrag && !scrubbing}
             onScrollBeginDrag={() => { isDragging.current = true; }}
             onScrollEndDrag={(event) => { if (Math.abs(event.nativeEvent.velocity?.x ?? 0) < 0.01) isDragging.current = false; }}
             onMomentumScrollBegin={() => { isDragging.current = true; }}
@@ -572,7 +628,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
               scrollXRef.current = x;
               setScrollX(x);
             }}>
-            <View style={{ width: Math.max(timelineWidth, 80) + ADD_SLOT_WIDTH }}>
+            <View style={{ width: Math.max(timelineWidth, 80) + ADD_SLOT_WIDTH, transform: [{ translateX: scrubOffsetX }] }}>
               <GestureDetector gesture={rulerGesture}>
                 <View style={[styles.ruler, { width: timelineWidth }]}>
                   {rulerMinorTicks.map((time) => <View key={`minor-${time}`} pointerEvents="none" style={[styles.minorTick, { left: time * pixelsPerSecond }]} />)}
@@ -590,10 +646,14 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                     images={frames[clip.id] ?? []} selected={clipIndex === currentClip}
                     dragging={reorderDrag?.from === clipIndex} shift={reorderDrag?.from === clipIndex ? reorderDrag.dx : 0}
                     dropTarget={Boolean(reorderDrag && reorderDrag.from !== clipIndex && reorderDrag.to === clipIndex)}
+                    scrollGesture={scrollGesture}
                     onSelect={() => onSelectClip(clipIndex)}
                     onStart={() => startClipReorder(clipIndex)}
                     onMove={(dx) => moveClipReorder(clipIndex, dx)}
-                    onDrop={(dx, success) => dropClipReorder(clipIndex, dx, success)} />
+                    onDrop={(dx, success) => dropClipReorder(clipIndex, dx, success)}
+                    onScrubStart={startTimelineScrub}
+                    onScrubMove={moveTimelineScrub}
+                    onScrubEnd={endTimelineScrub} />
                 ))}
                 <Pressable accessibilityRole="button" accessibilityLabel="Add clips" hitSlop={hitSlop} onPress={onAdd} style={styles.add}><Ionicons name="add" size={24} color="#FFFFFF" /></Pressable>
               </View>

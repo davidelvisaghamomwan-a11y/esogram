@@ -4,6 +4,12 @@ export function timeAtOffset(offset: number, pixelsPerSecond: number, duration: 
   return Math.max(0, Math.min(Math.max(0, duration), offset / pixelsPerSecond));
 }
 
+/** Map a horizontal filmstrip drag to the timeline time passing under a fixed playhead. */
+export function timelineScrubTime(originTime: number, translationX: number, pixelsPerSecond: number, duration: number): number {
+  if (![originTime, translationX, pixelsPerSecond, duration].every(Number.isFinite) || pixelsPerSecond <= 0) return 0;
+  return Math.max(0, Math.min(Math.max(0, duration), originTime - translationX / pixelsPerSecond));
+}
+
 /** Seconds that fill the timeline viewport by default for a video of this length. */
 export function timelineDefaultSeconds(duration: number): number {
   if (!Number.isFinite(duration) || duration <= 0) return 15;
