@@ -18,16 +18,18 @@ Open `/face-filter/live-preview` in a development build with the native frame-pr
 
 Expo Go is not sufficient for this native frame-processor path.
 
-## Verification still required
+## Adaptive framing rules
 
-The repository changes configure the four-face path, but no physical-device run has been completed in this task. Verify:
+- Exactly one face: uniform crop zoom is derived from the face-oval bounding-box height and is clamped to 1.0x–1.2x. A larger/closer face reduces zoom toward 1.0x.
+- Single-face pan uses horizontal and vertical dead zones, critically damped smoothing, and hard translation limits of 8% frame width and 6% frame height. It deliberately does not pin the face to the exact centre.
+- Two to four faces: automatic zoom and pan are switched off immediately; zoom and translation are reset to 1.0x / zero. The original camera framing is preserved.
+- Beauty masks continue to be rendered independently for each detected face.
+- The crop transform scales both axes equally. It does not stretch, reshape, or alter facial proportions.
+- A rolling processing-FPS measurement is emitted once per second in the device log with the `[NaturalBeauty] processing FPS:` prefix. This is processed camera-frame throughput, not display refresh rate.
 
-1. One face receives smoothing without affecting the background.
-2. Two, three, and four faces are all tracked and treated independently.
-3. A fifth face is ignored rather than causing unstable rendering.
-4. Eye, eyebrow, and lip details remain outside the smoothing mask.
-5. Front-camera orientation and mirroring are correct on Android and iOS.
-6. Losing a face clears its old overlay within the existing timeout.
-7. Camera release occurs when leaving the preview.
+## Required device acceptance videos
 
-Do not connect this preview to the production camera until these checks pass. No Worker, database, R2, upload, or production camera/editor changes are part of this implementation.
+1. **Single-face clip:** one person moves left, pauses inside the dead zone, moves right, then moves closer and farther. Show the zoom never exceeding 1.2x, reducing as the face gets closer, with bounded gentle pan and no background swim.
+2. **Two-face clip:** a second person enters the frame. Show the camera immediately returning to original framing, staying unzoomed and uncentred while both faces receive independent beauty masks.
+
+Record both clips on a physical Android device and capture the processing-FPS log during the run. Source checks and a successful APK build are not substitutes for these camera videos or a measured device FPS result.
