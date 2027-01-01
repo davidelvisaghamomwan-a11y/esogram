@@ -1,5 +1,6 @@
 /** Shared types for the Create flow: gallery -> camera -> editor -> export. */
 import type { VideoAdjustments } from '@/lib/media/videoAdjustments';
+import type { TimeEffectId } from '@/lib/effects/timeEffects';
 import type { SpeedCurvePoint } from '@/lib/media/speedCurve';
 import type { PersonTransform, VideoVoiceFilter } from '@esogram/audio-mixer';
 
@@ -117,6 +118,8 @@ export type EditorClip = {
   motionBlur?: number;
   /** Play this video clip backward. Missing or false means forward playback. */
   reverse?: boolean;
+  /** Time effect for this clip (see lib/effects/timeEffects). */
+  timeEffect?: TimeEffectId;
   /** Local still image that holds one source frame as a freeze frame clip. */
   freezeFrameUri?: string;
   /** Output hold length for a freeze frame clip, in seconds. */

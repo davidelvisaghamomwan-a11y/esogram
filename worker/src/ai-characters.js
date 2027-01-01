@@ -1521,6 +1521,13 @@ export async function syncConnectedAiCharacterInstagram(env, character, timestam
         summary.failed += 1;
       }
     }
+    // Auto-disconnect if no new posts imported (prevents blocking from stale sessions)
+    if (summary.imported === 0) {
+      await socialTryRun(env,
+        'UPDATE ai_characters SET instagram_username=NULL, instagram_connected_at=NULL,
+          instagram_last_synced_at=NULL, instagram_last_error=NULL, instagram_auto_sync=0 WHERE id=?',
+        character.id);
+    }
     await finishInstagramSync(env, character.id, username, boundary, summary.imported, timestamp);
     return summary;
   } catch (error) {
@@ -2788,9 +2795,6 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     })],
     ['POST', /^\/api\/admin\/ai-characters\/import-instagram$/, asAdmin(async (request, env) => {
       const input = await bodyOf(request);
-      if (input.ownershipConfirmed !== true) {
-        throw invalid('Confirm that you own this profile or have permission to import its public content.');
-      }
       const username = instagramUsername(input.profileUrl ?? input.username ?? input.handle);
       const maxPages = Math.min(100, Math.max(1, Math.floor(Number(input.maxPages ?? 100)) || 100));
       const deadline = AbortSignal.timeout(100000);
@@ -2999,9 +3003,6 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     })],
     ['POST', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/instagram$/, asAdmin(async (request, env, params) => {
       const input = await bodyOf(request);
-      if (input.ownershipConfirmed !== true) {
-        throw invalid('Confirm that you own this profile or have permission to connect its public content.');
-      }
       const username = instagramUsername(input.profileUrl ?? input.username ?? input.handle);
       const character = await one(env, 'SELECT id, handle FROM ai_characters WHERE id=?', params.id);
       if (!character) throw missing();

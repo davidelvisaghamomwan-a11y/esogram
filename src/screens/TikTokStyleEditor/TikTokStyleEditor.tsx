@@ -114,6 +114,7 @@ import {
 } from '@/src/store/editorStore';
 import type { EditorClip, FilterName, MediaAsset, StickerKind, StickerOverlay, TextOverlay, VideoOverlay } from '@/src/types/create';
 import { TRANSITIONS, TRANSITION_DURATIONS, transitionStyle, type TransitionId, type TransitionStyle } from '@/lib/effects/transitions';
+import { TIME_EFFECTS, type TimeEffectId } from '@/lib/effects/timeEffects';
 import { analyzeAutoCutSong, autoCutExportClips, autoCutForClip, autoCutPunchCenters, autoCutPunchStrength, buildAutoCutPlanForRange, buildTemplateAutoCutPlan, detectAutoCutBeats, photoBeatPreviewBoundaries, type AutoCutPlan, type AutoCutPresetId } from '@/lib/media/autoCut';
 import { buildEditorDraft, draftPublishMetadata } from './unifiedDraft';
 import { CaptionTranscribeError, transcribeCaptions } from './captionTranscribe';
@@ -3357,6 +3358,15 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setError(null);
     return true;
   }, [autoCutOpen, autoCutPreviewPlan, autoCutPlan]);
+  const changeClipTimeEffect = useCallback((id: string, effect: TimeEffectId | null): boolean => {
+    const state = useEditorStore.getState();
+    const current = state.clips[state.currentClip];
+    if (!current || current.id !== id || current.type !== 'video' || isFreezeFrameClip(current)) return false;
+    if (!state.setActiveClipTimeEffect(id, effect)) { setError('Could not change the clip time effect.'); return false; }
+    setError(null);
+    return true;
+  }, []);
+
 
   const addFreezeFrameAtPlayhead = useCallback(async (): Promise<void> => {
     if (busy || freezeBusy) return;
@@ -7702,6 +7712,16 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                   onPress={() => { if (changeClipReverse(clip.id, true)) pauseVideo(); }} />
               </View>
               <Text style={styles.sheetHint}>Reverse plays and saves this clip backward. Original clip audio is muted. Reset the speed curve before reversing.</Text>
+              <View style={styles.sheetButtonRow}>
+                <ToolButton label="None" accessibilityLabel="Time effect none" disabled={busy} selected={!clip.timeEffect}
+                  onPress={() => { if (changeClipTimeEffect(clip.id, null)) pauseVideo(); }} />
+                {TIME_EFFECTS.filter((item) => item.id !== 'none' && item.id !== 'reverse').map((item) => (
+                  <ToolButton key={item.id} label={item.label} accessibilityLabel={`Time effect ${item.label}`} disabled={busy}
+                    selected={clip.timeEffect === item.id}
+                    onPress={() => { if (changeClipTimeEffect(clip.id, item.id)) pauseVideo(); }} />
+                ))}
+              </View>
+              <Text style={styles.sheetHint}>Time effects remap the frames this clip plays (boomerang, slow motion, fast motion, ramps). Reverse stays on its own toggle.</Text>
             </>
           ) : null}
           {videoTool === 'time' ? (
