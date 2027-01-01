@@ -13,6 +13,7 @@ import { ensureLaunchCleanup } from '@/lib/launchCleanup';
 import { resolvePlaybackSpeed } from '@/lib/media/playbackSpeed';
 import { clipCurveClock } from '@/lib/media/clipCurveTiming';
 import type { SpeedCurvePoint } from '@/lib/media/speedCurve';
+import { TIME_EFFECTS, type TimeEffectId } from '@/lib/effects/timeEffects';
 import type { PersonTransform, VideoVoiceFilter } from '@esogram/audio-mixer';
 import { getAudiusStreamUrl, getTrendingAudiusTracks } from '@/lib/audius';
 import {
@@ -222,6 +223,8 @@ export type EditorState = {
   setActiveClipCurve: (clipId: string, points: readonly SpeedCurvePoint[] | null) => boolean;
   /** Turn reverse playback on or off for the active video clip. */
   setActiveClipReverse: (clipId: string, reverse: boolean) => boolean;
+  /** Set or clear the time effect for the active video clip. */
+  setActiveClipTimeEffect: (clipId: string, effect: TimeEffectId | null) => boolean;
   /** Set or clear the motion animation for the active video clip. */
   setActiveClipAnimation: (clipId: string, animation: ClipAnimation) => boolean;
   /** Mirror the active video clip on the horizontal or vertical axis. */
@@ -545,6 +548,18 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     else delete nextClip.reverse;
     const clips = state.clips.map((item, index) => index === state.currentClip ? nextClip : item);
     set({ clips, isPlaying: false, playhead: clamp(state.playhead, 0, timelineDuration(clips, state.speed)) });
+    return true;
+  },
+
+  setActiveClipTimeEffect: (clipId, effect) => {
+    const state = get();
+    const clip = state.clips[state.currentClip];
+    if (!clip || clip.id !== clipId || clip.type !== 'video' || isFreezeFrameClip(clip)) return false;
+    if (effect !== null && !TIME_EFFECTS.some((item) => item.id === effect)) return false;
+    const nextClip: EditorClip = { ...clip };
+    if (effect === null || effect === 'none') delete nextClip.timeEffect;
+    else nextClip.timeEffect = effect;
+    set({ clips: state.clips.map((item, index) => index === state.currentClip ? nextClip : item), isPlaying: false });
     return true;
   },
 

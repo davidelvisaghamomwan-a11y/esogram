@@ -391,14 +391,6 @@ function autoCutTitle(t: { editor: { autocut: { beat15s: string; fastPunch: stri
 /** Playback speeds offered in the Time tool. The store keeps one speed for the whole timeline. */
 const TIME_SPEEDS = [0.25, 0.3, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
-/** Transitions that really change the preview and the export. */
-type TransitionId = 'none' | 'fade' | 'flash' | 'zoom';
-const TRANSITIONS: { id: TransitionId; label: string }[] = [
-  { id: 'none', label: 'None' },
-  { id: 'fade', label: 'Fade' },
-  { id: 'flash', label: 'Flash' },
-  { id: 'zoom', label: 'Zoom' },
-];
 /** Each transition ramps in over half this time before a cut, then out after it. */
 const TRANSITION_HALF_SECONDS = 0.2;
 /** The video tools that open a bottom editor from More. */

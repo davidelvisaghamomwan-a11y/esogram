@@ -208,9 +208,9 @@ export const aiCharacters = {
   instagramImportStep: (jobId: string) =>
     write<{ job: InstagramImportJob }>(`${adminPath}/import-instagram/${encodeURIComponent(jobId)}/step`, 'POST', {}, 120000),
   /** Connect a character to a public Instagram profile for automatic new-post import. */
-  connectInstagram: (character: string, profileUrl: string) =>
+  connectInstagram: (character: string, profileUrl: string, ownershipConfirmed: boolean) =>
     write<{ ok: boolean; character: ManagedAiCharacter; profile: InstagramImportProfile }>(
-      `${adminPath}/${encodeURIComponent(character)}/instagram`, 'POST', { profileUrl }, 60000
+      `${adminPath}/${encodeURIComponent(character)}/instagram`, 'POST', { profileUrl, ownershipConfirmed }, 60000
     ),
   disconnectInstagram: (character: string) =>
     write<{ ok: boolean }>(`${adminPath}/${encodeURIComponent(character)}/instagram`, 'DELETE'),
