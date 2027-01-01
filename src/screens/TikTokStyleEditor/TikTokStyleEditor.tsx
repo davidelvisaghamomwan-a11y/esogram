@@ -52,7 +52,7 @@ import { fetchGlobalTracks, formatTrackTime, type AudioTrack } from '@/lib/globa
 import { fetchAudiusWaveformPeaks, isMusicSearchConfigured } from '@/lib/audius';
 import { musicSheetDetents, nearestMusicDetent, type MusicDetent } from './musicSheetLayout';
 import { editorMusicStreamUrl } from '@/lib/audioPlayback';
-import { loadAutoMusic, rememberAutoMusic, reportAutoMusicDismissal } from '@/lib/autoMusic';
+import { loadAutoMusic, reportAutoMusicDismissal } from '@/lib/autoMusic';
 import { auth } from '@/lib/firebase';
 import { useMusicStore } from '@/store/musicStore';
 import { useAudioPreviewStore } from '@/store/audioPreviewStore';
@@ -1036,6 +1036,19 @@ function webVideoStatus(media: HTMLVideoElement): AVPlaybackStatus | null {
   };
 }
 
+function musicChoiceForTrack(track: AudioTrack, duration: number): MusicChoice {
+  return {
+    id: track.id,
+    title: track.title,
+    artist: track.artist,
+    previewUrl: track.previewUrl,
+    startTime: 0,
+    duration,
+    loopToFit: true,
+    trackDuration: track.durationSec,
+  };
+}
+
 export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, storyMode = false, postMode = false, initialAudience = 'EVERYONE', initialAudio = null, onClose, onPosted: exitAfterPost, backHandler }: TikTokStyleEditorProps) {
   const colors = useTheme();
   const { t, language } = useLanguage();
@@ -1431,25 +1444,25 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   );
   const beatMusicRef = useRef(music);
   beatMusicRef.current = music;
-  const [trimWaveform, setTrimWaveform] = useState<number[]>([]);
-  const [trimWaveformLoading, setTrimWaveformLoading] = useState(false);
+  const [musicWaveform, setMusicWaveform] = useState<number[]>([]);
+  const [musicWaveformLoading, setMusicWaveformLoading] = useState(false);
   useEffect(() => {
     let active = true;
-    setTrimWaveform([]);
-    if (!soundOpen || soundView !== 'trim' || !music?.id || music.isOriginal) {
-      setTrimWaveformLoading(false);
+    setMusicWaveform([]);
+    if (!music?.id || music.isOriginal) {
+      setMusicWaveformLoading(false);
       return () => { active = false; };
     }
-    setTrimWaveformLoading(true);
+    setMusicWaveformLoading(true);
     void fetchAudiusWaveformPeaks(music.id).then((peaks) => {
-      if (active) setTrimWaveform(peaks);
+      if (active) setMusicWaveform(peaks);
     }).catch(() => {
-      if (active) setTrimWaveform([]);
+      if (active) setMusicWaveform([]);
     }).finally(() => {
-      if (active) setTrimWaveformLoading(false);
+      if (active) setMusicWaveformLoading(false);
     });
     return () => { active = false; };
-  }, [music?.id, music?.isOriginal, soundOpen, soundView]);
+  }, [music?.id, music?.isOriginal]);
   const [chosenMusicLevel, setMusicVolume] = useState<number | null>(null);
   const [originalLevel, setVideoVolume] = useState(0.5);
   const lastOriginalVolume = useRef(0.5);
@@ -1475,6 +1488,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [previewStatus, setPreviewStatus] = useState<'idle' | 'loading' | 'playing' | 'paused' | 'error'>('idle');
   const [musicLoadAttempt, setMusicLoadAttempt] = useState(0);
   const committedMusicRef = useRef<MusicChoice | null>(null);
+  const pickerExplicitSelection = useRef(false);
+  const pickerSelectedMusicRef = useRef<MusicChoice | null>(null);
   const soundOpenRef = useRef(false);
   soundOpenRef.current = soundOpen;
   const autoMusicState = useRef<DraftAutoMusic>({
@@ -1483,7 +1498,6 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     userDismissedAutoAudio: draft?.autoMusic?.userDismissedAutoAudio ?? false,
     autoTrackId: draft?.autoMusic?.autoTrackId,
   });
-  const autoMusicSuppressed = useRef(false);
   const autoMusicRequest = useRef<ReturnType<typeof loadAutoMusic> | null>(null);
   const [musicAlternatives, setMusicAlternatives] = useState<AudioTrack[]>([]);
   const musicWindowRef = useRef({ startMs: 0, durationMs: 15000 });
@@ -1648,8 +1662,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       setSlideFilters(normalizeSlideFilters(draft.slideFilters));
       setSlideRetouch(Object.fromEntries(Object.entries(draft.retouches ?? {}).map(([id, value]) => [id, normalizePhotoRetouch(value)])));
       setSlideAdjustments(Object.fromEntries(Object.entries(draft.photoAdjustments ?? {}).map(([id, value]) => [id, normalizeVideoAdjustments(value)])));
-      setMusic(draft.music);
-      setAppliedPhotoBeat(restorePhotoBeatDraft(draft.photoBeat, draft.clips, draft.music?.id));
+      const wasUnselectedAutoMusic = Boolean(draft.autoMusic?.autoTrackId &&
+        !draft.autoMusic.userHasSelectedAudio && draft.music?.id === draft.autoMusic.autoTrackId);
+      const restoredMusic = wasUnselectedAutoMusic ? null : draft.music;
+      if (wasUnselectedAutoMusic) autoMusicState.current.autoTrackId = undefined;
+      setMusic(restoredMusic);
+      setAppliedPhotoBeat(restorePhotoBeatDraft(draft.photoBeat, draft.clips, restoredMusic?.id));
       setMusicVolume(draft.musicLevel);
       setMusicMuted(draft.musicMuted || draft.musicLevel <= 0);
       setVideoVolume(draft.videoVolume);
@@ -3038,7 +3056,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setMusic((current) => {
       if (!current) return current;
       const selection = musicSegmentSelection(current.trackDuration, trimOffset, musicSegmentSeconds);
-      return { ...current, ...selection, trimStart: selection.startTime, trimDuration: selection.duration };
+      const selected = { ...current, ...selection, trimStart: selection.startTime, trimDuration: selection.duration };
+      pickerExplicitSelection.current = true;
+      pickerSelectedMusicRef.current = selected;
+      return selected;
     });
     setSoundView('list');
   }, [trimOffset, musicSegmentSeconds]);
@@ -4599,6 +4620,8 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const closeSounds = useCallback(() => {
     const restored = committedMusicRef.current;
     setMusic((current) => (current === restored ? current : restored));
+    pickerExplicitSelection.current = false;
+    pickerSelectedMusicRef.current = null;
     setPickerPlaying(false);
     setSoundOpen(false);
     setSoundView('list');
@@ -4607,24 +4630,40 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setPreviewStatus('idle');
   }, []);
 
-  // The check button / Done keeps the previewed song for the edit and posting.
+  // Done commits only a track the user tapped; autoplay is only a preview.
   const commitSounds = useCallback(() => {
-    if (music && (autoMusicState.current.userHasSelectedAudio || music.id !== autoMusicState.current.autoTrackId)) {
+    const selected = pickerExplicitSelection.current
+      ? pickerSelectedMusicRef.current
+      : committedMusicRef.current;
+    if (pickerExplicitSelection.current) {
       autoMusicState.current.userHasSelectedAudio = true;
       autoMusicState.current.autoTrackId = undefined;
     }
-    committedMusicRef.current = music;
+    setMusic(selected);
+    committedMusicRef.current = selected;
+    pickerExplicitSelection.current = false;
+    pickerSelectedMusicRef.current = null;
     setPickerPlaying(false);
     setSoundOpen(false);
     setSoundView('list');
     setSearchOpen(false);
     setSoundQuery('');
     setPreviewStatus('idle');
-  }, [music]);
+  }, []);
 
   /** Select a track in the picker or attach it as the edit's sound. */
   const applySound = useCallback((track: AudioTrack, options?: { restart?: boolean; automaticPreview?: boolean }) => {
-    if (!options?.automaticPreview) autoMusicState.current.userHasSelectedAudio = true;
+    if (!options?.automaticPreview) {
+      if (soundOpen) {
+        pickerExplicitSelection.current = true;
+        pickerSelectedMusicRef.current = music?.id === track.id
+          ? music
+          : musicChoiceForTrack(track, musicSegmentSeconds);
+      } else {
+        autoMusicState.current.userHasSelectedAudio = true;
+        autoMusicState.current.autoTrackId = undefined;
+      }
+    }
     const remember = () => {
       const store = useMusicStore.getState();
       useMusicStore.setState({
@@ -4709,7 +4748,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       trackDuration: track.durationSec,
     });
     remember();
-  }, [music?.id, music?.loopToFit, musicSegmentSeconds, pickerPlaying, previewStatus, silenceFailedMusic, soundOpen]);
+  }, [music, musicSegmentSeconds, pickerPlaying, previewStatus, silenceFailedMusic, soundOpen]);
 
   // Only the initial editor load requests an automatic soundtrack. Keep picker
   // autoplay separate from an explicit selection and never race the picker.
@@ -4737,23 +4776,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       }, [...preferred, ...library.tracks], signal);
     }
     let active = true;
-    void autoMusicRequest.current.then(({ primaryTrack, alternatives, reasonTag, confidence }) => {
+    void autoMusicRequest.current.then(({ primaryTrack, alternatives }) => {
       if (!active || !appActiveRef.current || signal.aborted || (auth?.currentUser?.uid ?? 'anonymous') !== userId) return;
-      setMusicAlternatives(alternatives);
-      if (!primaryTrack || autoMusicSuppressed.current || soundOpenRef.current ||
-          preference.userHasSelectedAudio || preference.userDismissedAutoAudio) return;
-      preference.autoTrackId = primaryTrack.id;
-      setMusic({
-        id: primaryTrack.id,
-        title: primaryTrack.title,
-        artist: primaryTrack.artist,
-        previewUrl: primaryTrack.previewUrl,
-        startTime: 0,
-        duration: musicWindowRef.current.durationMs / 1000,
-        loopToFit: true,
-        trackDuration: primaryTrack.durationSec,
-      });
-      rememberAutoMusic(userId, primaryTrack);
+      setMusicAlternatives(primaryTrack ? [primaryTrack, ...alternatives] : alternatives);
     }).catch(() => {});
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4773,13 +4798,14 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
 
   const removeSound = useCallback(() => {
     const preference = autoMusicState.current;
-    autoMusicSuppressed.current = true;
     if (music && preference.autoTrackId === music.id) {
       preference.userDismissedAutoAudio = true;
       preference.autoTrackId = undefined;
       reportAutoMusicDismissal(auth?.currentUser?.uid ?? 'anonymous', music);
     }
     committedMusicRef.current = null;
+    pickerExplicitSelection.current = false;
+    pickerSelectedMusicRef.current = null;
     void stopMusicSound();
     setPickerPlaying(false);
     setMusic(null);
@@ -5972,10 +5998,11 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
     setTimelineMusic(false);
     musicHeight.setValue(musicDetents[musicDetent]);
     musicScrollOffset.current = 0;
-    autoMusicSuppressed.current = true;
     // Keep the song that was attached to the edit. The picker previews the
     // first row and only attaches it when the red check / Done is pressed.
     committedMusicRef.current = music;
+    pickerExplicitSelection.current = false;
+    pickerSelectedMusicRef.current = null;
     useAudioPreviewStore.getState().stop();
     void stopVoicePlayback();
     if (addedSoundMuted) {
@@ -6662,6 +6689,26 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       showSoundPicker();
       setTimelineMusic(true);
     };
+    const openTimelineMusicControl = (action: 'adjust' | 'replace' | 'beats' | 'volume' | 'delete' | 'fade') => {
+      if (action === 'replace') { openTimelineMusic(); return; }
+      if (action === 'delete') { removeSound(); return; }
+      if (action === 'beats') {
+        returnFromMultiTool.current = true;
+        leaveMultiTrack();
+        openAutoCut();
+        return;
+      }
+      if (!music) return;
+      returnFromMultiTool.current = true;
+      leaveMultiTrack();
+      showSoundPicker();
+      setTimelineMusic(true);
+      setPickerPlaying(true);
+      setSoundView(action === 'adjust' ? 'trim' : action);
+      if (action === 'adjust') {
+        setTrimOffset(musicSegmentSelection(music.trackDuration, music.trimStart ?? music.startTime, musicSegmentSeconds).startTime);
+      }
+    };
     const closeAdjust = () => { setAdjustmentPreview(null); setTimelineAdjustOpen(false); };
     const commitClipAdjustments = (next: VideoAdjustments, enhance?: boolean) => {
       if (!clip) return;
@@ -6750,7 +6797,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       onSelectClip={(index) => {
         if (index !== currentClip) { setMotionEdit(null); seekTimeline(timelineStartOf(clips, index, speed)); }
       }} speed={speed} total={totalSeconds} playhead={playhead} playing={playing}
-      music={music} soundCues={soundCues} voiceoverDuration={voiceDurationSec} voiceoverStart={voiceStart}
+      music={music} musicWaveform={musicWaveform} soundCues={soundCues} voiceoverDuration={voiceDurationSec} voiceoverStart={voiceStart}
       onVoiceoverEdit={(mode, delta) => {
         const length = Math.min(voiceDurationSec, Math.max(0, totalSeconds - voiceStart));
         if (mode === 'move') setVoiceStart(clampNumber(voiceStart + delta, 0, Math.max(0, totalSeconds - length)));
@@ -6765,7 +6812,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       onMute={() => setVideoVolume((value) => { if (value > 0) { lastOriginalVolume.current = value; return 0; } return lastOriginalVolume.current; })}
       onBack={() => { if (captionsOpen) closeCaptions(); else if (magicOpen) setMagicOpen(false); else if (panel === 'effects') setPanel(null); else leaveMultiTrack(); }} onNext={() => { leaveMultiTrack(false); goNext(); }}
       onAdd={() => { returnToMultiTrack.current = true; leaveMultiTrack(); setGalleryOpen(true); }}
-      onAudio={openTimelineMusic}
+      onAudio={openTimelineMusic} onMusicControl={openTimelineMusicControl}
       onSfxClip={openSfx} selectedSfx={sfxOpen ? selectedSfx : null}
       captions={captions} selectedCaptionId={captionsOpen ? selectedCaptionId : null}
       onSelectCaptionClip={(id) => {
@@ -8413,10 +8460,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                       width: `${(trimSelection.duration / trimTrackDuration) * 100}%`,
                     }]} />
                   </View>
-                  {trimWaveformLoading ? <ActivityIndicator color={colors.danger} accessibilityLabel="Loading waveform" /> : trimWaveform.length ? (
+                  {musicWaveformLoading ? <ActivityIndicator color={colors.danger} accessibilityLabel="Loading waveform" /> : musicWaveform.length ? (
                     <View style={styles.waveformRow} accessibilityLabel="Music waveform">
-                      {trimWaveform.map((peak, index) => {
-                        const time = index * trimTrackDuration / trimWaveform.length;
+                      {musicWaveform.map((peak, index) => {
+                        const time = index * trimTrackDuration / musicWaveform.length;
                         const selected = time >= trimSelection.startTime && time < trimSelection.startTime + trimSelection.duration;
                         return <View key={index} style={[styles.waveformBar, { height: Math.max(3, Math.min(1, Math.max(0, peak)) * 40), opacity: selected ? 1 : 0.35 }]} />;
                       })}

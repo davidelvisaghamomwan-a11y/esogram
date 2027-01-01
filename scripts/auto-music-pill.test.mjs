@@ -2,14 +2,21 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 const editor = readFileSync('src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx', 'utf8');
+const timeline = readFileSync('src/screens/TikTokStyleEditor/MultiTrackEditor.tsx', 'utf8');
 
-test('auto music guards initial load and preserves explicit choices', () => {
+test('auto music recommends tracks without attaching or exporting them', () => {
   const effect = editor.slice(editor.indexOf('// Only the initial editor load'), editor.indexOf('// Keep the saved music clip matched'));
   assert.match(effect, /if \(preference\.evaluated\) return;/);
-  assert.match(effect, /autoMusicSuppressed\.current \|\| soundOpenRef\.current/);
-  assert.match(effect, /preference\.userHasSelectedAudio \|\| preference\.userDismissedAutoAudio\) return;/);
-  assert.match(effect, /rememberAutoMusic\(userId, primaryTrack\)/);
-  assert.match(editor, /if \(!options\?\.automaticPreview\) autoMusicState\.current\.userHasSelectedAudio = true;/);
+  assert.match(effect, /preference\.userHasSelectedAudio \|\|/);
+  assert.match(effect, /setMusicAlternatives\(primaryTrack \? \[primaryTrack, \.\.\.alternatives\] : alternatives\)/);
+  assert.doesNotMatch(effect, /setMusic\(/, 'a recommendation never becomes the editor or export soundtrack');
+  assert.doesNotMatch(effect, /rememberAutoMusic/, 'unselected recommendations are not recorded as assignments');
+  assert.match(editor, /if \(!options\?\.automaticPreview\) \{\s*if \(soundOpen\) \{\s*pickerExplicitSelection\.current = true;/);
+  assert.match(editor, /if \(pickerExplicitSelection\.current\) \{\s*autoMusicState\.current\.userHasSelectedAudio = true;/,
+    'canceling a picker preview does not persist an audio-selection preference');
+  assert.match(editor, /pickerExplicitSelection\.current\s*\?\s*pickerSelectedMusicRef\.current\s*:\s*committedMusicRef\.current/,
+    'Done commits only a manually tapped track; autoplay restores the prior choice');
+  assert.match(editor, /const wasUnselectedAutoMusic = Boolean\(draft\.autoMusic\?\.autoTrackId/);
   const removeSound = editor.slice(editor.indexOf('  const removeSound = '), editor.indexOf('  const toggleMusicMuted = '));
   assert.match(removeSound, /if \(music && preference\.autoTrackId === music\.id\) \{\s*preference\.userDismissedAutoAudio = true;\s*preference\.autoTrackId = undefined;\s*reportAutoMusicDismissal\([^;]+, music\);\s*\}/,
     'only removing an automatic recommendation records its dismissal for future ranking');
@@ -51,8 +58,9 @@ test('controls: tap pill pauses and opens picker; previews play; X removes to si
   assert.match(editor, /const defaultMusicLevel = originalAudioAvailable \? 0\.5 : 0\.4;/, 'music is mixed quietly, not at full blast');
 });
 
-test('draft reopen keeps the song and post story/reel attach the chosen or automatic song', () => {
-  assert.match(editor, /if \(draft\) \{[\s\S]*?setMusic\(draft\.music\);/, 'draft keeps its saved song');
+test('draft reopen keeps only selected audio and posts attach the chosen song', () => {
+  assert.match(editor, /const restoredMusic = wasUnselectedAutoMusic \? null : draft\.music;\s*if \(wasUnselectedAutoMusic\) autoMusicState\.current\.autoTrackId = undefined;\s*setMusic\(restoredMusic\);/,
+    'draft migration removes only a known, unselected auto-track');
   assert.match(editor, /evaluated: draft\?\.autoMusic\?\.evaluated \?\? Boolean\(draft\)/, 'older drafts do not trigger automatic music');
   assert.match(editor, /saveSharedEditorDraft\(owner, \{[\s\S]*?texts, stickers, music, musicMuted, musicLevel,/, 'draft saves the music choice');
   const postStart = editor.indexOf('const photoPayload = {');
@@ -62,4 +70,10 @@ test('draft reopen keeps the song and post story/reel attach the chosen or autom
   assert.match(editor, /music: usingOriginalAudio \? null : music,/, 'reel posts attach the chosen track');
   const publishPost = readFileSync('lib/media/publishPost.ts', 'utf8');
   assert.match(publishPost, /audio: music[\s\S]*?id: music\.id,[\s\S]*?name: music\.title,[\s\S]*?startTime: window\.startTime,/, 'the post row stores the exact song and start time for viewers');
+});
+
+test('empty soundtrack lane invites sound selection without looking like an attached song', () => {
+  assert.match(timeline, /music\?\.title \?\? addSoundLabel/);
+  assert.match(timeline, /!music && styles\.audioEmpty/);
+  assert.match(timeline, /audioEmpty: \{[^}]*backgroundColor: '#202124'[^}]*borderStyle: 'dashed'/);
 });

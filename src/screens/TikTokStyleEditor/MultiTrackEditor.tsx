@@ -11,7 +11,7 @@ import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useLanguage } from '@/lib/i18n';
 import { TOUCH_TARGET } from '@/lib/layout';
 import { editorChromeColors as chrome } from '@/lib/theme';
-import { MIN_CLIP_SECONDS, clipOutputDuration, effectiveClipSpeed, timelineAtSource, timelineStartOf, useEditorStore } from '@/src/store/editorStore';
+import { clipOutputDuration, effectiveClipSpeed, isFreezeFrameClip, sourceForClipTime, timelineAtSource, timelineStartOf, useEditorStore } from '@/src/store/editorStore';
 import type { EditorClip, VideoOverlay } from '@/src/types/create';
 import { formatDuration } from '@/src/utils/format';
 import { TIMELINE_SOUND_EFFECTS, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
@@ -24,6 +24,7 @@ import {
   timelineMaxPixelsPerSecond,
   timelineMinPixelsPerSecond,
   timelineRulerSteps,
+  timelineScrubTime,
 } from './multiTrackLayout';
 import { readWebFilmstrip } from './webFilmstrip';
 import { VoiceEffectsSheet } from './VoiceEffectsSheet';
@@ -32,11 +33,13 @@ import { MotionBlurSheet, type MotionBlurSession } from './MotionBlurSheet';
 import { CurveSpeedSheet, type CurveSpeedSession } from './CurveSpeedSheet';
 
 type Tool = 'edit' | 'sound' | 'voiceover' | 'sfx' | 'text' | 'effects' | 'magic' | 'captions' | 'adjust' | 'overlay';
+type MusicAction = 'adjust' | 'replace' | 'beats' | 'volume' | 'delete' | 'fade';
 type Props = {
   clips: EditorClip[]; currentClip: number; onSelectClip: (index: number) => void; speed: number; total: number; playhead: number; playing: boolean;
-  music: MusicChoice | null; soundCues: TimelineSoundCue[]; voiceoverDuration: number; voiceoverStart: number; onVoiceoverEdit: (mode: 'move' | 'start' | 'end', delta: number) => void; muted: boolean; active: boolean;
-  onSeek: (seconds: number) => void; onPlay: () => void; onMute: () => void;
+  music: MusicChoice | null; musicWaveform: number[]; soundCues: TimelineSoundCue[]; voiceoverDuration: number; voiceoverStart: number; onVoiceoverEdit: (mode: 'move' | 'start' | 'end', delta: number) => void; muted: boolean; active: boolean;
+  onSeek: (seconds: number, preservePlayback?: boolean) => void; onPlay: () => void; onMute: () => void;
   onBack: () => void; onNext: () => void; onAdd: () => void; onAudio: () => void;
+  onMusicControl: (action: MusicAction) => void;
   onSfxClip: (id: string) => void;
   selectedSfx: string | null;
   onTool: (tool: Tool) => void; onTrim: (start: number, end: number) => void; onTrimInteraction: (active: boolean) => void; onUndo: () => void; onRedo: () => void;
@@ -70,6 +73,28 @@ const labels = {
   de: ['Bearbeiten', 'Ton', 'Voiceover', 'SFX', 'Text', 'Effekte', 'Magie', 'Untertitel', 'Anpassen', 'Overlay'],
   pt: ['Editar', 'Som', 'Narração', 'SFX', 'Texto', 'Efeitos', 'Mágica', 'Legendas', 'Ajustar', 'Sobreposição'],
 } as const;
+const addSoundLabels = {
+  en: 'Add sound',
+  es: 'Añadir sonido',
+  fr: 'Ajouter un son',
+  de: 'Ton hinzufügen',
+  pt: 'Adicionar som',
+} as const;
+const musicActionLabels = {
+  en: ['Adjust', 'Replace', 'Beats', 'Volume', 'Delete', 'Fade'],
+  es: ['Ajustar', 'Reemplazar', 'Ritmo', 'Volumen', 'Eliminar', 'Fundido'],
+  fr: ['Ajuster', 'Remplacer', 'Rythme', 'Volume', 'Supprimer', 'Fondu'],
+  de: ['Anpassen', 'Ersetzen', 'Takt', 'Lautstärke', 'Löschen', 'Überblenden'],
+  pt: ['Ajustar', 'Substituir', 'Batidas', 'Volume', 'Excluir', 'Transição'],
+} as const;
+const musicActions: { id: MusicAction; icon: keyof typeof Ionicons.glyphMap }[] = [
+  { id: 'adjust', icon: 'options-outline' },
+  { id: 'replace', icon: 'swap-horizontal-outline' },
+  { id: 'beats', icon: 'pulse-outline' },
+  { id: 'volume', icon: 'volume-high-outline' },
+  { id: 'delete', icon: 'trash-outline' },
+  { id: 'fade', icon: 'trending-up-outline' },
+];
 const editLabels = {
   en: ['Split', 'Speed', 'Delete', 'Voice effect', 'Motion blur', 'Close edit tools', 'Move the playhead inside the clip to split it.', 'Could not read the video position. Try again.', 'Move earlier', 'Move later'],
   es: ['Dividir', 'Velocidad', 'Eliminar', 'Efecto de voz', 'Desenfoque', 'Cerrar edición', 'Mueve el cursor dentro del clip para dividirlo.', 'No se pudo leer la posición del video. Inténtalo de nuevo.', 'Mover antes', 'Mover después'],
@@ -88,6 +113,17 @@ const TRIM_HANDLE_W = 24;
 /** Width taken by the add-clip button after the last clip. */
 const ADD_SLOT_WIDTH = 48;
 const frameCache = new Map<string, string[]>();
+
+function sourceAtTrimEdge(clip: EditorClip, speed: number, edge: 'left' | 'right', deltaOutput: number): number {
+  const fullClip = { ...clip, start: 0, end: clip.sourceDuration };
+  const reverse = Boolean(clip.reverse);
+  const sourceAtEdge = edge === 'left'
+    ? (reverse ? clip.end : clip.start)
+    : (reverse ? clip.start : clip.end);
+  const outputAtEdge = timelineAtSource([fullClip], 0, sourceAtEdge, speed);
+  const output = Math.max(0, Math.min(clipOutputDuration(fullClip, speed), outputAtEdge + deltaOutput));
+  return sourceForClipTime(fullClip, output, speed);
+}
 
 async function makeFrames(clip: EditorClip, signal: AbortSignal): Promise<string[]> {
   const key = `${clip.uri}|${clip.start}|${clip.end}`;
@@ -128,21 +164,37 @@ function reorderTargetIndex(starts: number[], widths: number[], from: number, dx
 }
 
 /** A filmstrip clip that can be held and dragged to a new place on the track. */
-function ReorderableClip({ index, total, width, images, selected, dragging, shift, dropTarget, onSelect, onStart, onMove, onDrop }: {
+function ReorderableClip({ index, total, width, images, selected, dragging, shift, dropTarget, scrollGesture,
+  onSelect, onStart, onMove, onDrop, onScrubStart, onScrubMove, onScrubEnd }: {
   index: number; total: number; width: number; images: string[]; selected: boolean; dragging: boolean; shift: number; dropTarget: boolean;
+  scrollGesture: ReturnType<typeof Gesture.Native>;
   onSelect: () => void; onStart: () => void; onMove: (dx: number) => void; onDrop: (dx: number, success: boolean) => void;
+  onScrubStart: () => void; onScrubMove: (dx: number) => void; onScrubEnd: () => void;
 }) {
-  const handlers = useRef({ onSelect, onStart, onMove, onDrop });
-  handlers.current = { onSelect, onStart, onMove, onDrop };
-  const gesture = useMemo(() => Gesture.Pan()
+  const handlers = useRef({ onSelect, onStart, onMove, onDrop, onScrubStart, onScrubMove, onScrubEnd });
+  handlers.current = { onSelect, onStart, onMove, onDrop, onScrubStart, onScrubMove, onScrubEnd };
+  const scrubActive = useRef(false);
+  const reorderGesture = useMemo(() => Gesture.Pan()
     .activateAfterLongPress(300)
     .runOnJS(true)
+    .blocksExternalGesture(scrollGesture)
     .onStart(() => handlers.current.onStart())
     .onUpdate((event) => handlers.current.onMove(event.translationX))
-    .onFinalize((event, success) => handlers.current.onDrop(success ? event.translationX : 0, success)), []);
+    .onFinalize((event, success) => handlers.current.onDrop(success ? event.translationX : 0, success)), [scrollGesture]);
+  const scrubGesture = useMemo(() => Gesture.Pan()
+    .activeOffsetX([-5, 5])
+    .runOnJS(true)
+    .blocksExternalGesture(scrollGesture)
+    .onStart(() => { scrubActive.current = true; handlers.current.onScrubStart(); })
+    .onUpdate((event) => handlers.current.onScrubMove(event.translationX))
+    .onFinalize(() => {
+      if (scrubActive.current) handlers.current.onScrubEnd();
+      scrubActive.current = false;
+    }), [scrollGesture]);
+  const gesture = useMemo(() => Gesture.Race(scrubGesture, reorderGesture), [reorderGesture, scrubGesture]);
   return <GestureDetector gesture={gesture}>
     <Pressable accessibilityRole="button"
-      accessibilityLabel={`Select clip ${index + 1}${total > 1 ? ', hold and drag to change order' : ''}`}
+      accessibilityLabel={`Select clip ${index + 1}${total > 1 ? ', drag to scrub, hold and drag to change order' : ', drag to scrub'}`}
       accessibilityState={{ selected }} onPress={() => handlers.current.onSelect()}
       style={[styles.filmstrip, { width }, dragging && styles.clipDragging,
         dropTarget && styles.clipDropTarget, dragging && { transform: [{ translateX: shift }, { scale: 1.05 }] }]}>
@@ -153,8 +205,8 @@ function ReorderableClip({ index, total, width, images, selected, dragging, shif
   </GestureDetector>;
 }
 
-export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, total, playhead, playing, music, soundCues, voiceoverDuration, voiceoverStart, onVoiceoverEdit, muted, active,
-  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, onSplit, onDelete, onReorderClip, onOpenVoiceEffects, onOpenSpeed, onChangeSpeed, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, captionSheet, adjustSheetOpen, renderPreview, renderMagic, curveSession, motionBlurSession, onOpenMotionBlur, canAddVideoOverlay, videoOverlays = [], selectedVideoOverlay, onSelectVideoOverlay, onVideoOverlayEdit }: Props) {
+export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, total, playhead, playing, music, musicWaveform, soundCues, voiceoverDuration, voiceoverStart, onVoiceoverEdit, muted, active,
+  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onMusicControl, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, onSplit, onDelete, onReorderClip, onOpenVoiceEffects, onOpenSpeed, onChangeSpeed, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, captionSheet, adjustSheetOpen, renderPreview, renderMagic, curveSession, motionBlurSession, onOpenMotionBlur, canAddVideoOverlay, videoOverlays = [], selectedVideoOverlay, onSelectVideoOverlay, onVideoOverlayEdit }: Props) {
   const { width, height } = useWindowDimensions();
   const keyboardPad = useKeyboardPadding();
   const insets = useSafeAreaInsets();
@@ -162,20 +214,24 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const compact = height < 450;
   const toolWidth = Math.max(TOUCH_TARGET, Math.min(72, Math.floor((width - insets.left - insets.right - 24 - 5 * 6) / 6)));
   const names = labels[language.code as keyof typeof labels] ?? labels.en;
+  const addSoundLabel = addSoundLabels[language.code as keyof typeof addSoundLabels] ?? addSoundLabels.en;
+  const musicActionNames = musicActionLabels[language.code as keyof typeof musicActionLabels] ?? musicActionLabels.en;
   const editNames = editLabels[language.code as keyof typeof editLabels] ?? editLabels.en;
   const [expanded, setExpanded] = useState(false);
-  const [editMode, setEditMode] = useState(true);
+  const [activeSelection, setActiveSelection] = useState<'clip' | 'audio' | null>(null);
   const [editNotice, setEditNotice] = useState('');
   const [splitting, setSplitting] = useState(false);
   const [voiceClipId, setVoiceClipId] = useState<string | null>(null);
   const [speedClipId, setSpeedClipId] = useState<string | null>(null);
-  const [musicSelected, setMusicSelected] = useState(false);
   const [curveCustomOpen, setCurveCustomOpen] = useState(false);
   const curveSessionRef = useRef(curveSession);
   curveSessionRef.current = curveSession;
   const curveSessionClip = useRef<string | null>(null);
   const activeCurveSessionRef = useRef<CurveSpeedSession | undefined>(undefined);
   if (curveSession && curveSession.clipId === curveSessionClip.current) activeCurveSessionRef.current = curveSession;
+  useEffect(() => {
+    if (activeSelection === 'audio' && !music) setActiveSelection(null);
+  }, [activeSelection, music]);
   const finishCurveSession = (apply: boolean) => {
     const id = curveSessionClip.current;
     curveSessionClip.current = null;
@@ -186,6 +242,8 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const splitPending = useRef(false);
   const [trimDragging, setTrimDragging] = useState(false);
   const [trimHandle, setTrimHandle] = useState<'left' | 'right' | null>(null);
+  const [scrubbing, setScrubbing] = useState(false);
+  const [scrubOffsetX, setScrubOffsetX] = useState(0);
   const [scrollX, setScrollX] = useState(0);
   const [frames, setFrames] = useState<Record<string, string[]>>({});
   const [trackWidth, setTrackWidth] = useState(Math.max(1, width - 52));
@@ -206,8 +264,6 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
       : clampTimelinePixelsPerSecond(zoom, total, trackWidth);
   const scrollRef = useRef<ScrollView>(null);
   const scrollXRef = useRef(0);
-  const editModeRef = useRef(editMode);
-  editModeRef.current = editMode;
   const isTrimmingRef = useRef(false);
   const isDragging = useRef(false);
   const ppsRef = useRef(pixelsPerSecond);
@@ -226,6 +282,8 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   onTrimRef.current = onTrim;
   const onTrimInteractionRef = useRef(onTrimInteraction);
   onTrimInteractionRef.current = onTrimInteraction;
+  const scrubOffsetRef = useRef(0);
+  const scrubOrigin = useRef({ playhead: 0, offsetX: 0, pixelsPerSecond: 1, screenX: 0 });
   const activeClip = clips[currentClip];
   useEffect(() => {
     if (speedClipId && activeClip?.id !== speedClipId) { finishCurveSession(false); setCurveCustomOpen(false); setSpeedClipId(null); onTrimInteraction(false); }
@@ -237,30 +295,36 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   }, [curveSession?.clipId, speedClipId, onTrimInteraction]);
   useEffect(() => () => onTrimInteraction(false), [onTrimInteraction]);
   useEffect(() => () => { finishCurveSession(false); }, []);
-  const trimRef = useRef({ start: 0, end: 0, sourceDuration: 1, speed: 1, pps: 40 });
+  useEffect(() => {
+    scrubOffsetRef.current = 0;
+    setScrubOffsetX(0);
+  }, [pixelsPerSecond]);
+  const trimRef = useRef({ clip: null as EditorClip | null, start: 0, end: 0, speed: 1, pps: 40 });
   trimRef.current = {
+    clip: activeClip ?? null,
     start: activeClip?.start ?? 0, end: activeClip?.end ?? 0,
-    sourceDuration: Math.max(MIN_CLIP_SECONDS, activeClip?.sourceDuration ?? MIN_CLIP_SECONDS),
-    speed: activeClip ? effectiveClipSpeed(activeClip, speed) : 1, pps: pixelsPerSecond,
+    speed, pps: pixelsPerSecond,
   };
-  const trimOrigin = useRef({ start: 0, end: 0 });
+  const trimOrigin = useRef<{ clip: EditorClip | null; start: number; end: number; speed: number }>({ clip: null, start: 0, end: 0, speed: 1 });
   const leftTrimPan = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderGrant: () => {
+      setActiveSelection(null);
       setTrimHandle('left');
       const current = trimRef.current;
-      trimOrigin.current = { start: current.start, end: current.end };
+      trimOrigin.current = { clip: current.clip, start: current.start, end: current.end, speed: current.speed };
       isTrimmingRef.current = true;
       setTrimDragging(true);
       onTrimInteractionRef.current(true);
     },
     onPanResponderMove: (_event, gesture) => {
       setTrimHandle('left');
+      const origin = trimOrigin.current;
+      if (!origin.clip) return;
       const current = trimRef.current;
-      const deltaSource = (gesture.dx / Math.max(1, current.pps)) * current.speed;
-      const nextStart = Math.min(Math.max(trimOrigin.current.start + deltaSource, 0), trimOrigin.current.end - MIN_CLIP_SECONDS);
-      onTrimRef.current(nextStart, trimOrigin.current.end);
+      const boundary = sourceAtTrimEdge(origin.clip, origin.speed, 'left', gesture.dx / Math.max(1, current.pps));
+      onTrimRef.current(origin.clip.reverse ? origin.start : boundary, origin.clip.reverse ? boundary : origin.end);
     },
     onPanResponderRelease: () => {
       setTrimHandle(null);
@@ -279,19 +343,21 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderGrant: () => {
+      setActiveSelection(null);
       setTrimHandle('right');
       const current = trimRef.current;
-      trimOrigin.current = { start: current.start, end: current.end };
+      trimOrigin.current = { clip: current.clip, start: current.start, end: current.end, speed: current.speed };
       isTrimmingRef.current = true;
       setTrimDragging(true);
       onTrimInteractionRef.current(true);
     },
     onPanResponderMove: (_event, gesture) => {
       setTrimHandle('right');
+      const origin = trimOrigin.current;
+      if (!origin.clip) return;
       const current = trimRef.current;
-      const deltaSource = (gesture.dx / Math.max(1, current.pps)) * current.speed;
-      const nextEnd = Math.max(Math.min(trimOrigin.current.end + deltaSource, current.sourceDuration), trimOrigin.current.start + MIN_CLIP_SECONDS);
-      onTrimRef.current(trimOrigin.current.start, nextEnd);
+      const boundary = sourceAtTrimEdge(origin.clip, origin.speed, 'right', gesture.dx / Math.max(1, current.pps));
+      onTrimRef.current(origin.clip.reverse ? boundary : origin.start, origin.clip.reverse ? origin.end : boundary);
     },
     onPanResponderRelease: () => {
       setTrimHandle(null);
@@ -338,9 +404,41 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     scrollRef.current?.scrollTo({ x: next, animated: false });
   }, []);
 
+  const startTimelineScrub = useCallback(() => {
+    const pps = ppsRef.current;
+    const time = playheadRef.current;
+    const offsetX = scrubOffsetRef.current;
+    scrubOrigin.current = { playhead: time, offsetX, pixelsPerSecond: pps, screenX: time * pps - scrollXRef.current + offsetX };
+    isDragging.current = true;
+    setScrubbing(true);
+    setActiveSelection(null);
+    onSeekRef.current(time);
+  }, []);
+
+  const moveTimelineScrub = useCallback((translationX: number) => {
+    const origin = scrubOrigin.current;
+    const time = timelineScrubTime(origin.playhead, translationX, origin.pixelsPerSecond, totalRef.current);
+    const appliedTranslation = (origin.playhead - time) * origin.pixelsPerSecond;
+    const offsetX = origin.offsetX + appliedTranslation;
+    scrubOffsetRef.current = offsetX;
+    setScrubOffsetX(offsetX);
+    onSeekRef.current(time, true);
+  }, []);
+
+  const endTimelineScrub = useCallback(() => {
+    isDragging.current = false;
+    setScrubbing(false);
+  }, []);
+  const collapseToolbar = useCallback(() => {
+    setActiveSelection(null);
+    setEditNotice('');
+  }, []);
+
   /** Zoom around the playhead: the playhead keeps its time and stays at the same screen point when possible. */
   const applyZoom = useCallback((nextRaw: number, anchor?: { screenX: number; playhead: number }) => {
     const nextPps = clampTimelinePixelsPerSecond(nextRaw, totalRef.current, trackWidthRef.current);
+    scrubOffsetRef.current = 0;
+    setScrubOffsetX(0);
     setZoom(nextPps);
     if (!anchor) return;
     const viewport = trackWidthRef.current;
@@ -350,11 +448,14 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   }, [scrollTimelineTo]);
 
   const fitWholeVideo = useCallback(() => {
+    scrubOffsetRef.current = 0;
+    setScrubOffsetX(0);
     setZoom('fit');
     scrollTimelineTo(0);
   }, [scrollTimelineTo]);
 
   const seekAtRulerX = useCallback((x: number) => {
+    setActiveSelection(null);
     onSeekRef.current(timeAtOffset(x, ppsRef.current, totalRef.current));
   }, []);
 
@@ -372,10 +473,10 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     }
     const maxScroll = Math.max(0, timelineWidthNow + ADD_SLOT_WIDTH - viewport);
     const current = Math.min(scrollXRef.current, maxScroll);
-    const screenX = playhead * pps - current;
+    const screenX = playhead * pps - current + scrubOffsetRef.current;
     const rightMargin = Math.min(44, viewport * 0.14);
     if (screenX < 0 || screenX > viewport - rightMargin) {
-      scrollTimelineTo(Math.max(0, Math.min(maxScroll, playhead * pps - viewport * 0.5)));
+      scrollTimelineTo(Math.max(0, Math.min(maxScroll, playhead * pps + scrubOffsetRef.current - viewport * 0.5)));
     }
   // The zoom handlers place the scroll themselves; this effect only follows the playhead.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -397,7 +498,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     .onStart(() => {
       const pps = ppsRef.current;
       const viewport = trackWidthRef.current;
-      const rawScreenX = playheadRef.current * pps - scrollXRef.current;
+      const rawScreenX = playheadRef.current * pps - scrollXRef.current + scrubOffsetRef.current;
       const screenX = rawScreenX < 0 || rawScreenX > viewport ? viewport / 2 : rawScreenX;
       pinchStart.current = { pps, screenX, playhead: playheadRef.current };
       setPinching(true);
@@ -455,9 +556,11 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const previewWidth = curveCustomOpen ? previewHeight * 9 / 16 : captionSheet || renderMagic || adjustSheetOpen ? width : standardPreview.width;
   const sheetOverlayOpen = Boolean(captionSheet || renderMagic || adjustSheetOpen);
   const hideTimelineChrome = Boolean(adjustSheetOpen || captionSheet);
-  const trimLeftX = (activeClip ? timelineStartOf(clips, currentClip, speed) : 0) * pixelsPerSecond - scrollX;
+  const trimLeftX = (activeClip ? timelineStartOf(clips, currentClip, speed) : 0) * pixelsPerSecond - scrollX + scrubOffsetX;
   const trimRightX = trimLeftX + (activeClip ? clipOutputDuration(activeClip, speed) * pixelsPerSecond : 0) - TRIM_HANDLE_W;
-  const playheadX = playhead * pixelsPerSecond - scrollX;
+  const playheadX = scrubbing
+    ? scrubOrigin.current.screenX
+    : playhead * pixelsPerSecond - scrollX + scrubOffsetX;
 
   const clipWidths = clips.map((clip) => Math.max(1, clipOutputDuration(clip, speed) * pixelsPerSecond));
   const clipStarts: number[] = [];
@@ -468,6 +571,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const reorderDragRef = useRef<{ from: number; to: number; dx: number } | null>(null);
   const [reorderDrag, setReorderDrag] = useState<{ from: number; to: number; dx: number } | null>(null);
   const startClipReorder = useCallback((from: number) => {
+    setActiveSelection(null);
     const next = { from, to: from, dx: 0 };
     reorderDragRef.current = next;
     setReorderDrag(next);
@@ -523,7 +627,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
       </View>
       <View style={styles.timelineViewport} onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}>
         <GestureDetector gesture={timelineGesture}>
-                    <ScrollView ref={scrollRef} horizontal showsHorizontalScrollIndicator={false} scrollEventThrottle={16} scrollEnabled={!trimDragging && !pinching && !reorderDrag}
+                    <ScrollView ref={scrollRef} horizontal showsHorizontalScrollIndicator={false} scrollEventThrottle={16} scrollEnabled={!trimDragging && !pinching && !reorderDrag && !scrubbing}
             onScrollBeginDrag={() => { isDragging.current = true; }}
             onScrollEndDrag={(event) => { if (Math.abs(event.nativeEvent.velocity?.x ?? 0) < 0.01) isDragging.current = false; }}
             onMomentumScrollBegin={() => { isDragging.current = true; }}
@@ -533,7 +637,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
               scrollXRef.current = x;
               setScrollX(x);
             }}>
-            <View style={{ width: Math.max(timelineWidth, 80) + ADD_SLOT_WIDTH }}>
+            <View style={{ width: Math.max(timelineWidth, 80) + ADD_SLOT_WIDTH, transform: [{ translateX: scrubOffsetX }] }}>
               <GestureDetector gesture={rulerGesture}>
                 <View style={[styles.ruler, { width: timelineWidth }]}>
                   {rulerMinorTicks.map((time) => <View key={`minor-${time}`} pointerEvents="none" style={[styles.minorTick, { left: time * pixelsPerSecond }]} />)}
@@ -551,18 +655,29 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                     images={frames[clip.id] ?? []} selected={clipIndex === currentClip}
                     dragging={reorderDrag?.from === clipIndex} shift={reorderDrag?.from === clipIndex ? reorderDrag.dx : 0}
                     dropTarget={Boolean(reorderDrag && reorderDrag.from !== clipIndex && reorderDrag.to === clipIndex)}
-                    onSelect={() => onSelectClip(clipIndex)}
+                    scrollGesture={scrollGesture}
+                    onSelect={() => { setActiveSelection('clip'); setEditNotice(''); onSelectClip(clipIndex); }}
                     onStart={() => startClipReorder(clipIndex)}
                     onMove={(dx) => moveClipReorder(clipIndex, dx)}
-                    onDrop={(dx, success) => dropClipReorder(clipIndex, dx, success)} />
+                    onDrop={(dx, success) => dropClipReorder(clipIndex, dx, success)}
+                    onScrubStart={startTimelineScrub}
+                    onScrubMove={moveTimelineScrub}
+                    onScrubEnd={endTimelineScrub} />
                 ))}
-                <Pressable accessibilityRole="button" accessibilityLabel="Add clips" hitSlop={hitSlop} onPress={onAdd} style={styles.add}><Ionicons name="add" size={24} color="#FFFFFF" /></Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel="Add clips" hitSlop={hitSlop} onPress={() => { collapseToolbar(); onAdd(); }} style={styles.add}><Ionicons name="add" size={24} color="#FFFFFF" /></Pressable>
               </View>
-              <Pressable accessibilityRole="button" accessibilityLabel={music ? `Edit sound ${music.title}` : 'Add sound'} onPress={onAudio}
-                style={[styles.audio, { width: Math.max(80, Math.min(total, music?.duration ?? total) * pixelsPerSecond) }]}>
-                <Ionicons name="musical-note" size={16} color="#101326" />
-                <Text numberOfLines={1} style={styles.audioText}>{music?.title ?? names[1]}</Text>
-                {musicSelected && <View style={styles.selectedMusicBorder} />}
+              <Pressable accessibilityRole="button" accessibilityLabel={music ? `Select sound ${music.title}` : 'Add sound'}
+                onPress={() => { if (music) setActiveSelection('audio'); else { collapseToolbar(); onAudio(); } }}
+                style={[styles.audio, music && styles.audioSelected, !music && styles.audioEmpty, { width: Math.max(80, Math.min(total, music?.duration ?? total) * pixelsPerSecond) }]}>
+                {music ? <View pointerEvents="none" style={styles.audioWaveform} accessibilityLabel="Selected sound waveform">
+                  {musicWaveform.map((peak, index) => <View key={`music-wave-${index}`}
+                    style={[styles.audioWaveformBar, { height: Math.max(2, Math.min(1, Math.max(0, peak)) * 22) }]} />)}
+                </View> : null}
+                <View pointerEvents="none" style={styles.audioContent}>
+                  <Ionicons name="musical-note" size={16} color={music ? '#FFFFFF' : '#D1D5DB'} />
+                  <Text numberOfLines={1} style={[styles.audioText, !music && styles.audioEmptyText, music && styles.audioSelectedText]}>{music?.title ?? addSoundLabel}</Text>
+                </View>
+                {activeSelection === 'audio' && music ? <View style={styles.selectedMusicBorder} /> : null}
               </Pressable>
               {voiceoverDuration > 0 && voiceoverStart < total ? <View style={[styles.extraAudio, {
                 marginLeft: voiceoverStart * pixelsPerSecond, width: Math.max(1, Math.min(total - voiceoverStart, voiceoverDuration) * pixelsPerSecond),
@@ -576,7 +691,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                     <Ionicons name="reorder-two" size={14} color="#20203B" />
                   </View>
                 </GestureDetector>
-                <Pressable accessibilityRole="button" accessibilityLabel="Edit recorded voiceover" onPress={() => onTool('voiceover')} style={{ flex: 1 }}>
+                <Pressable accessibilityRole="button" accessibilityLabel="Edit recorded voiceover" onPress={() => { collapseToolbar(); onTool('voiceover'); }} style={{ flex: 1 }}>
                   <Text style={styles.audioText} numberOfLines={1}>Voiceover</Text>
                 </Pressable>
                 <GestureDetector gesture={voiceGesture('end').enabled(Platform.OS !== 'web')}>
@@ -591,14 +706,14 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                 <GestureDetector gesture={videoLayerGesture(item.id, 'start')}><View accessibilityLabel="Trim video overlay start" style={styles.voiceEdge} /></GestureDetector>
                 <GestureDetector gesture={videoLayerGesture(item.id, 'move')}><View accessibilityLabel="Move video overlay" style={styles.voiceMove}><Ionicons name="reorder-two" size={14} color="#20203B" /></View></GestureDetector>
                 <Pressable accessibilityRole="button" accessibilityLabel="Select video overlay" accessibilityState={{ selected: item.id === selectedVideoOverlay }}
-                  onPress={() => onSelectVideoOverlay?.(item.id)} style={{ flex: 1 }}><Text style={styles.audioText} numberOfLines={1}>Overlay</Text></Pressable>
+                  onPress={() => { collapseToolbar(); onSelectVideoOverlay?.(item.id); }} style={{ flex: 1 }}><Text style={styles.audioText} numberOfLines={1}>Overlay</Text></Pressable>
                 <GestureDetector gesture={videoLayerGesture(item.id, 'end')}><View accessibilityLabel="Trim video overlay end" style={styles.voiceEdge} /></GestureDetector>
               </View>)}
               {soundCues.length ? <View style={[styles.effectLane, { width: timelineWidth }]}>
                 {soundCues.filter((cue) => cue.startMs / 1000 < total).map((cue) => {
                   const effect = TIMELINE_SOUND_EFFECTS[cue.soundId];
                   return <Pressable key={cue.id} accessibilityRole="button" accessibilityLabel={`Edit sound effect ${effect.title}`}
-                    accessibilityState={{ selected: cue.id === selectedSfx }} onPress={() => onSfxClip(cue.id)}
+                    accessibilityState={{ selected: cue.id === selectedSfx }} onPress={() => { collapseToolbar(); onSfxClip(cue.id); }}
                     style={[styles.extraAudio, styles.effectCue, cue.id === selectedSfx && styles.sfxSelected, {
                       left: cue.startMs / 1000 * pixelsPerSecond,
                       width: Math.max(18, Math.min((cue.durationMs ?? effect.durationMs) / 1000, total - cue.startMs / 1000) * pixelsPerSecond),
@@ -611,7 +726,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                   const width = Math.max(24, (Math.min(total, item.end) - Math.max(0, item.start)) * pixelsPerSecond);
                   const selected = item.id === selectedCaptionId;
                   return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`Caption clip ${item.text}`}
-                    accessibilityState={{ selected }} onPress={() => (onSelectCaptionClip ? onSelectCaptionClip(item.id) : onTool('captions'))}
+                    accessibilityState={{ selected }} onPress={() => { collapseToolbar(); if (onSelectCaptionClip) onSelectCaptionClip(item.id); else onTool('captions'); }}
                     style={[styles.captionClip, selected && styles.captionClipSelected, { left, width }]}>
                     <Text numberOfLines={1} style={styles.captionClipText}>{item.text || 'Caption'}</Text>
                   </Pressable>;
@@ -621,13 +736,13 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
           </ScrollView>
         </GestureDetector>
         <View pointerEvents="none" style={[styles.playhead, { left: playheadX - 1 }]} />
-        {activeClip?.type === 'video' ? <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+        {activeClip?.type === 'video' && !isFreezeFrameClip(activeClip) ? <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
           <View accessibilityRole="adjustable" accessibilityLabel="Trim clip start" accessibilityHint="Drag left or right to shorten or lengthen the start of the clip" {...leftTrimPan.panHandlers}
-            style={[styles.trimHandle, { left: trimLeftX, top: 29 }]}>
+            style={[styles.trimHandle, trimHandle === 'left' && styles.trimHandleActive, { left: trimLeftX, top: 29 }]}>
             <View style={styles.trimGrip} />
           </View>
           <View accessibilityRole="adjustable" accessibilityLabel="Trim clip end" accessibilityHint="Drag left or right to shorten or lengthen the end of the clip" {...rightTrimPan.panHandlers}
-            style={[styles.trimHandle, { left: trimRightX, top: 29 }]}>
+            style={[styles.trimHandle, trimHandle === 'right' && styles.trimHandleActive, { left: trimRightX, top: 29 }]}>
             <View style={styles.trimGrip} />
           </View>
         </View> : null}
@@ -641,9 +756,9 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
       onClose={() => setVoiceClipId(null)} onRecord={(sourceSeconds) => { setVoiceClipId(null); onSeek(timelineAtSource(clips, currentClip, sourceSeconds, speed)); onTool('voiceover'); }} /> : null}
     {renderMagic?.(frames[clips[currentClip]?.id]?.[0])}
     {captionSheet ? <View style={[styles.captionSheetOverlay, { height: sheetHeight, bottom: keyboardPad }]}>{captionSheet}</View> : null}
-    {editNotice && editMode ? <Text accessibilityLiveRegion="polite" style={styles.editNotice}>{editNotice}</Text> : null}
-    {motionBlurSession && activeClip?.id === motionBlurSession.clipId ? <MotionBlurSheet session={motionBlurSession} /> : speedClipId && activeClip?.id === speedClipId ? (curveSession?.clipId === speedClipId ? <CurveSpeedSheet clip={activeClip} session={curveSession} value={activeClip.editSpeed ?? 1} baseRate={speed * (activeClip.initialSpeed ?? 1) * (activeClip.editSpeed ?? 1)} onChangeSpeed={(value) => onChangeSpeed(speedClipId, value)} onCustomChange={setCurveCustomOpen} onDone={() => { finishCurveSession(true); setCurveCustomOpen(false); setSpeedClipId(null); onTrimInteraction(false); }} /> : <SpeedSheet value={activeClip.editSpeed ?? 1} onChange={(value) => onChangeSpeed(speedClipId, value)} onDone={() => { setSpeedClipId(null); onTrimInteraction(false); }} />) : captionSheet ? null : editMode ? <ScrollView horizontal showsHorizontalScrollIndicator={false} style={[styles.dock, hideTimelineChrome && styles.hiddenSheetContent]} contentContainerStyle={styles.editDock}>
-      <Pressable accessibilityRole="button" accessibilityLabel={editNames[5]} onPress={() => { setEditNotice(''); setEditMode(false); }} style={[styles.editTool, { width: toolWidth }]}>
+    {editNotice && activeSelection === 'clip' ? <Text accessibilityLiveRegion="polite" style={styles.editNotice}>{editNotice}</Text> : null}
+    {motionBlurSession && activeClip?.id === motionBlurSession.clipId ? <MotionBlurSheet session={motionBlurSession} /> : speedClipId && activeClip?.id === speedClipId ? (curveSession?.clipId === speedClipId ? <CurveSpeedSheet clip={activeClip} session={curveSession} value={activeClip.editSpeed ?? 1} baseRate={speed * (activeClip.initialSpeed ?? 1) * (activeClip.editSpeed ?? 1)} onChangeSpeed={(value) => onChangeSpeed(speedClipId, value)} onCustomChange={setCurveCustomOpen} onDone={() => { finishCurveSession(true); setCurveCustomOpen(false); setSpeedClipId(null); onTrimInteraction(false); }} /> : <SpeedSheet value={activeClip.editSpeed ?? 1} onChange={(value) => onChangeSpeed(speedClipId, value)} onDone={() => { setSpeedClipId(null); onTrimInteraction(false); }} />) : captionSheet ? null : activeSelection === 'clip' ? <ScrollView horizontal showsHorizontalScrollIndicator={false} style={[styles.dock, hideTimelineChrome && styles.hiddenSheetContent]} contentContainerStyle={styles.editDock}>
+      <Pressable accessibilityRole="button" accessibilityLabel={editNames[5]} onPress={collapseToolbar} style={[styles.editTool, { width: toolWidth }]}>
         <Ionicons name="chevron-down" color={chrome.text} size={24} />
       </Pressable>
       {([
@@ -653,21 +768,12 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
         { id: 'voice', icon: 'stats-chart-outline', name: editNames[3] },
         { id: 'motion', icon: 'walk-outline', name: editNames[4] },
       ] as const).map((item) => {
-        const disabled = splitting || (item.id === 'delete' ? clips.length <= 1 && !musicSelected : item.id === 'motion' ? activeClip?.type !== 'video' || !onOpenMotionBlur : (item.id === 'speed' || item.id === 'voice') ? activeClip?.type !== 'video' : item.id !== 'split');
+        const disabled = splitting || (item.id === 'delete' ? clips.length <= 1 : item.id === 'motion' ? activeClip?.type !== 'video' || !onOpenMotionBlur : (item.id === 'speed' || item.id === 'voice') ? activeClip?.type !== 'video' : item.id !== 'split');
         return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={item.name} accessibilityState={{ disabled }} disabled={disabled}
           onPress={() => {
             if (splitPending.current) return;
             if (item.id === 'delete') {
-              if (activeClip) {
-                if (clips.length <= 1 && !musicSelected) {
-                  // Single clip delete: exit editor instead of removing (preserves discardClip guard)
-                  setEditNotice('');
-                  onBack();
-                  return;
-                }
-                if (onDelete(activeClip.id)) setEditNotice('');
-                return;
-              }
+              if (activeClip && onDelete(activeClip.id)) setEditNotice('');
               return;
             }
             if (item.id === 'voice') {
@@ -702,19 +808,34 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
           <Text numberOfLines={1} style={[styles.toolText, styles.editToolText, disabled && styles.editToolLabelDisabled]}>{item.name}</Text>
         </Pressable>;
       })}
-    </ScrollView> : <FlatList horizontal data={canAddVideoOverlay ? tools : tools.filter((item) => item.id !== 'overlay')} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={[styles.dock, hideTimelineChrome && styles.hiddenSheetContent]}
-      contentContainerStyle={styles.dockContent}       renderItem={({ item, index }) =>
-        <Pressable accessibilityRole="button" accessibilityLabel={names[index]} accessibilityState={{ selected: item.id === 'edit' && editMode }} hitSlop={hitSlop} onPress={() => {
+    </ScrollView> : activeSelection === 'audio' && music ? <ScrollView horizontal showsHorizontalScrollIndicator={false}
+      style={[styles.dock, hideTimelineChrome && styles.hiddenSheetContent]} contentContainerStyle={styles.musicActionsContent}>
+      <Pressable accessibilityRole="button" accessibilityLabel={editNames[5]} onPress={collapseToolbar} style={[styles.editTool, { width: toolWidth }]}>
+        <Ionicons name="chevron-down" color={chrome.text} size={24} />
+      </Pressable>
+      {musicActions.map((action, index) => (
+        <Pressable key={action.id} accessibilityRole="button" accessibilityLabel={musicActionNames[index]}
+          onPress={() => onMusicControl(action.id)} style={styles.musicAction}>
+          <Ionicons name={action.icon} size={20} color={action.id === 'delete' ? '#FF6B75' : chrome.text} />
+          <Text numberOfLines={1} style={[styles.musicActionText, action.id === 'delete' && styles.musicActionDelete]}>{musicActionNames[index]}</Text>
+        </Pressable>
+      ))}
+    </ScrollView> : <FlatList horizontal data={tools} keyExtractor={(item) => item.id} showsHorizontalScrollIndicator={false} style={[styles.dock, hideTimelineChrome && styles.hiddenSheetContent]}
+      contentContainerStyle={styles.dockContent} renderItem={({ item, index }) => {
+        const disabled = item.id === 'overlay' && !canAddVideoOverlay;
+        return <Pressable accessibilityRole="button" accessibilityLabel={names[index]} accessibilityState={{ disabled }} disabled={disabled} hitSlop={hitSlop} onPress={() => {
           if (item.id === 'edit') {
-            if (!editMode) setScrollX(scrollXRef.current);
-            setEditMode(!editMode);
+            setEditNotice('');
+            setActiveSelection('clip');
             return;
           }
-          setEditMode(false); onTool(item.id);
-        }} style={[styles.tool, { width: toolWidth }, compact && styles.compactTool, item.id === 'edit' && editMode && styles.toolActive]}>
-          <Ionicons name={item.icon} color="#FFFFFF" size={23} />
-          <Text numberOfLines={1} adjustsFontSizeToFit style={styles.toolText}>{names[index]}</Text>
-        </Pressable>} />}
+          collapseToolbar();
+          onTool(item.id);
+        }} style={[styles.tool, { width: toolWidth }, compact && styles.compactTool, disabled && { opacity: 0.45 }]}>
+          <Ionicons name={item.icon} color={disabled ? chrome.subtle : '#FFFFFF'} size={23} />
+          <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.toolText, disabled && styles.editToolLabelDisabled]}>{names[index]}</Text>
+        </Pressable>;
+      }} />}
   </View>;
 }
 
@@ -750,7 +871,18 @@ const styles = StyleSheet.create({
   clipDropTarget: { borderWidth: 2, borderColor: chrome.primary },
   add: { width: 44, height: 44, marginLeft: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: '#232326', borderRadius: 8 },
   audio: { height: 34, flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, paddingHorizontal: 9, borderRadius: 8, backgroundColor: '#2DD4BF' },
+  audioSelected: { position: 'relative', overflow: 'hidden', backgroundColor: '#2867E8' },
+  audioEmpty: { backgroundColor: '#202124', borderWidth: 1, borderColor: '#55565A', borderStyle: 'dashed' },
   audioText: { color: '#0B1F1C', flex: 1, fontSize: 12, fontWeight: '600' },
+  audioSelectedText: { color: '#FFFFFF', textShadowColor: 'rgba(0,0,0,0.65)', textShadowRadius: 3, textShadowOffset: { width: 0, height: 1 } },
+  audioEmptyText: { color: '#D1D5DB' },
+  audioWaveform: { ...StyleSheet.absoluteFillObject, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', opacity: 0.68 },
+  audioWaveformBar: { flex: 1, marginHorizontal: 0.5, borderRadius: 2, backgroundColor: '#D9E5FF' },
+  audioContent: { zIndex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 },
+  musicActionsContent: { minWidth: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingHorizontal: 4 },
+  musicAction: { width: 58, height: 54, alignItems: 'center', justifyContent: 'center', gap: 3 },
+  musicActionText: { color: chrome.text, fontSize: 10, fontWeight: '600' },
+  musicActionDelete: { color: '#FF6B75' },
   selectedMusicBorder: { position: 'absolute', top: -3, right: -3, bottom: -3, left: -3, borderWidth: 2, borderColor: '#0B1F1C', borderRadius: 12 },
   voiceMove: { width: 14, justifyContent: 'center' },
   voiceEdge: { width: 9, backgroundColor: 'rgba(255,255,255,0.45)', alignSelf: 'stretch' },
@@ -764,6 +896,7 @@ const styles = StyleSheet.create({
   captionClipText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
   playhead: { position: 'absolute', top: 20, bottom: 16, width: 2, backgroundColor: '#FFFFFF', borderRadius: 1 },
   trimHandle: { position: 'absolute', width: TRIM_HANDLE_W, height: 58, borderRadius: 9, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', zIndex: 6, elevation: 6, borderWidth: 1, borderColor: 'rgba(0,0,0,0.28)' },
+  trimHandleActive: { borderColor: chrome.primary, borderWidth: 2 },
   trimGrip: { width: 4, height: 26, borderRadius: 2, backgroundColor: chrome.primary },
   trimGhost: { position: 'absolute', top: 29, bottom: 29, backgroundColor: 'rgba(0,0,0,0.15)', zIndex: 5, pointerEvents: 'none' },
   trimDuration: { position: 'absolute', top: 32, alignSelf: 'center', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: 'rgba(18,18,18,0.85)', zIndex: 7, elevation: 7 },
@@ -776,7 +909,6 @@ const styles = StyleSheet.create({
   editToolLabelDisabled: { color: chrome.subtle },
   editNotice: { color: chrome.muted, fontSize: 12, textAlign: 'center', paddingHorizontal: 12 },
   tool: { height: 58, borderRadius: 10, backgroundColor: chrome.control, justifyContent: 'center', alignItems: 'center', gap: 4, paddingHorizontal: 4 },
-  toolActive: { backgroundColor: chrome.primary },
   compactTool: { height: 50 },
   audioTool: { width: 72, height: 72, borderRadius: 16, backgroundColor: '#242424' },
   audioToolText: { fontSize: 14 },
