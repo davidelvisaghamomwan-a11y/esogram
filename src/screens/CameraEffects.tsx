@@ -29,7 +29,7 @@ const QUICK_FACE_GAP = 14;
 const QUICK_NAME_HEIGHT = 24;
 const QUICK_STAGE_HEIGHT = 92;
 /** Default buzz when an effect settles in the shutter ring. */
-const CENTER_VIBRATION_MS = 100;
+const CENTER_VIBRATION_MS = 20;
 /** Minimum gap between two buzzes, so a fast swipe cannot stack them. */
 const CENTER_VIBRATION_COOLDOWN_MS = 1200;
 
