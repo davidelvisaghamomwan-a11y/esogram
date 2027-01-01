@@ -4,7 +4,7 @@ import * as Linking from "expo-linking";
 import { router, Stack, usePathname, type Href } from "expo-router";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Animated, AppState, Image, InteractionManager, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Animated, AppState, BackHandler, Image, InteractionManager, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import * as NativeSplash from "expo-splash-screen";
@@ -70,6 +70,12 @@ void initReelVideoCache();
 if (Platform.OS !== 'web') NativeSplash.preventAutoHideAsync().catch(() => {});
 // Drop legacy route snapshots and clear transient draft state after an app update.
 void ensureLaunchCleanup().catch(() => {});
+
+// A deep link or restored route always sits over the tab group (Home), so the
+// stack never opens on a screen with nothing behind it.
+export const unstable_settings = {
+  initialRouteName: '(tabs)',
+};
 
 /*
  * Deep link routing
@@ -678,6 +684,28 @@ function RootNavigator() {
   const pathname = usePathname();
   const backgroundResumePathRef = useRef(pathname);
   useEffect(() => { backgroundResumePathRef.current = pathname; }, [pathname]);
+
+  // Android hardware back: pop the stack first. From a secondary tab go back
+  // to Home. From a cold-linked or orphaned screen with no route behind it go
+  // to Home. The app exits only when Home is already the root screen.
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (router.canGoBack()) {
+        router.back();
+        return true;
+      }
+      const path = backgroundResumePathRef.current.split('?')[0];
+      if (path === '/home' || path === '/feed' || path === '/') return false;
+      if (path === '/explore' || path === '/reels' || path === '/profile') {
+        router.navigate('/home' as never);
+        return true;
+      }
+      router.replace('/home' as never);
+      return true;
+    });
+    return () => subscription.remove();
+  }, []);
 
   // Persist only the last ordinary route; the uid is checked again on cold start.
   useEffect(() => {
