@@ -57,12 +57,18 @@ import CameraSoundSheet from './CameraSoundSheet';
 import CameraSoundTrimSheet from './CameraSoundTrimSheet';
 import CameraSoundSearchPage from './CameraSoundSearchPage';
 import PhotoBackgroundReview from './PhotoBackgroundReview';
-import { CameraEffectCarousel } from './CameraEffects';
+import {
+  CameraEffectCarousel,
+  GILDED_MOTH_EFFECT,
+  GILDED_MOTH_ENGINE_SOURCE,
+  GILDED_MOTH_ID,
+  GILDED_MOTH_MANIFEST,
+} from './CameraEffects';
 import { CameraEffectSheet } from './CameraEffectSheet';
 import { ArEffectThumbnail } from '@/components/effects/ArEffectThumbnail';
 import { EffectArtwork } from '@/components/effects/EffectArtwork';
 import { AREffectCamera, type AREffectCameraHandle, type ArCameraCapture } from '../components/camera/AREffectCamera';
-import { downloadArEffect, loadArEffectPackage, type ArEffect, type ArEffectPackage } from '@/lib/arEffects';
+import { downloadArEffect, listDownloadedArEffects, loadArEffectPackage, type ArEffect, type ArEffectPackage } from '@/lib/arEffects';
 import { cameraZoom, recordedVideoDuration, remainingCameraSeconds } from './cameraRecording';
 import { startWebCameraRecording, type WebCameraRecording } from './webCameraRecording';
 import { cameraModeName, cameraModes, type CameraMode } from './cameraCaptureModes';
@@ -257,6 +263,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const activeEffect = effectId === 'normal' ? null : findReelEffect(effectId);
   const activeEffectKey = arPackage?.effect.id ?? activeEffect?.id ?? null;
   const activeEffectLabel = arPackage?.effect.name ?? (activeEffect ? activeEffect.name : null);
+  const isGildedMoth = arPackage?.effect.id === GILDED_MOTH_ID;
   const activeSaved = Boolean(activeEffectKey && effectId !== 'normal' && savedEffectIds.includes(activeEffectKey));
   const capturing = recording || countdown !== null || preparingPhoto;
   const textMode = mode === 'text';
@@ -1238,12 +1245,40 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     setOnlineFilter(null);
   };
 
+  const loadGildedMothPackage = async (): Promise<ArEffectPackage> => {
+    const downloaded = await listDownloadedArEffects();
+    for (const cachedEffect of downloaded) {
+      const cached = await loadArEffectPackage(cachedEffect.id);
+      if (!cached) continue;
+      return {
+        effect: GILDED_MOTH_EFFECT,
+        manifest: GILDED_MOTH_MANIFEST,
+        engineScript: cached.engineScript,
+        engineNetwork: cached.engineNetwork,
+        cached: true,
+      };
+    }
+    if (!GILDED_MOTH_ENGINE_SOURCE) {
+      throw new Error('Connect once to download the face tracker, then open Gilded Moth.');
+    }
+    const enginePackage = await downloadArEffect(GILDED_MOTH_ENGINE_SOURCE);
+    return {
+      effect: GILDED_MOTH_EFFECT,
+      manifest: GILDED_MOTH_MANIFEST,
+      engineScript: enginePackage.engineScript,
+      engineNetwork: enginePackage.engineNetwork,
+      cached: false,
+    };
+  };
+
   const chooseQuickArEffect = async (effect: ArEffect) => {
     if (!canChangeSettings() || clipsRef.current.length) return;
     if (quickArBusyId) return;
     setQuickArBusyId(effect.id);
     try {
-      const pkg = (await loadArEffectPackage(effect.id)) ?? (await downloadArEffect(effect));
+      const pkg = effect.id === GILDED_MOTH_ID
+        ? await loadGildedMothPackage()
+        : (await loadArEffectPackage(effect.id)) ?? (await downloadArEffect(effect));
       if (!mountedRef.current) return;
       await activateArEffect(pkg);
     } catch (reason) {
@@ -1330,7 +1365,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
                 <Text style={styles.goldCoastStickerText}>Gold Coast</Text>
               </View>
             ) : null}
-            {arPackage && appActive && !capturing ? (
+            {arPackage && appActive && !capturing && !isGildedMoth ? (
               <View pointerEvents="none" style={styles.arBadge}>
                 <Ionicons name={arTracking ? 'sparkles' : 'hourglass-outline'} size={14} color={colors.text} />
                 <Text style={styles.arBadgeText} numberOfLines={1}>{arPackage.effect.name}</Text>
@@ -1413,7 +1448,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
             : <View style={styles.tool} />}
         </View>
 
-        {activeEffectLabel && !textMode && !capturing ? (
+        {activeEffectLabel && !textMode && !capturing && !isGildedMoth ? (
           <View pointerEvents="none" style={styles.effectInfo}>
             <View style={styles.effectInfoThumb}>
               {arPackage ? (

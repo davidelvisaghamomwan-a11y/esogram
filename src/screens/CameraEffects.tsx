@@ -6,13 +6,56 @@ import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { ArEffectThumbnail } from '@/components/effects/ArEffectThumbnail';
 import { EffectArtwork } from '@/components/effects/EffectArtwork';
 import { AR_EFFECTS as AR_CATALOG } from '@/lib/arEffectCatalog.js';
-import type { ArEffect } from '@/lib/arEffects';
+import type { ArEffect, ArEffectManifest } from '@/lib/arEffects';
 import { REEL_EFFECTS, type ReelEffectItem } from '@/lib/reelEffects';
 import { ReelEffectThumbnail } from '@/src/components/reel/ReelEffectThumbnail';
 import { useEffectFavorites } from '@/lib/hooks/useEffectFavorites';
 import { cameraEffectSwatches, editorChromeColors, useTheme } from '@/lib/theme';
 
 const QUICK_AR: ArEffect[] = AR_CATALOG as unknown as ArEffect[];
+export const GILDED_MOTH_ID = 'gilded-moth';
+export const GILDED_MOTH_EFFECT: ArEffect = {
+  id: GILDED_MOTH_ID,
+  name: 'Gilded Moth',
+  description: 'A sculpted 3D gilded moth masquerade mask that follows your head pose.',
+  category: 'Face Masks',
+  kind: 'mask3d',
+  style: 'gilded-moth',
+  palette: ['#F5A623', '#5B2A86', '#23A6A6'],
+  tags: ['mask', '3d', 'moth', 'gilded', 'glb'],
+  isNew: true,
+  trendingRank: 0,
+  sortOrder: 0,
+  version: 1,
+  engine: 'jeeliz-facefilter',
+  engineVersion: '3.4.3',
+  interactive: true,
+  thumbnailUrl: null,
+  downloadUrl: '',
+  favourited: false,
+  licence: {
+    name: 'Esogram original procedural effect',
+    redistribution: 'Bundled prototype GLB generated for this test mask.',
+    commercialUse: 'Allowed inside Esogram; generated geometry, no third-party model or texture.',
+    attribution: 'Esogram',
+    attributionRequired: false,
+  },
+};
+export const GILDED_MOTH_MANIFEST: ArEffectManifest = {
+  id: GILDED_MOTH_EFFECT.id,
+  name: GILDED_MOTH_EFFECT.name,
+  category: GILDED_MOTH_EFFECT.category,
+  kind: GILDED_MOTH_EFFECT.kind,
+  style: GILDED_MOTH_EFFECT.style,
+  palette: GILDED_MOTH_EFFECT.palette,
+  interactive: true,
+  version: 1,
+  engine: { name: 'jeeliz-facefilter', version: '3.4.3', network: 'NN_4EXPR_1' },
+  render: { kind: 'gltf', style: GILDED_MOTH_EFFECT.style, palette: GILDED_MOTH_EFFECT.palette, maxFaces: 1, targetFps: 30 },
+  performance: { resolution: '720x1280', maxFaces: 1, preferFrontCamera: true },
+  licence: GILDED_MOTH_EFFECT.licence,
+};
+export const GILDED_MOTH_ENGINE_SOURCE: ArEffect = QUICK_AR.find((item) => item.id === 'mask-cat') ?? QUICK_AR[0];
 const QUICK_FACE_IDS = [
   'trending-neon-shades', 'mask-cat', 'animal-puppy', 'beauty-rose',
   'trending-pulse-hearts', 'new-aurora-butterflies', 'new-golden-halo',
@@ -39,9 +82,17 @@ for (const id of QUICK_BUILTIN_ORDER) {
   if (effect) QUICK_ITEMS.push({ key: id, kind: 'builtin', effect });
 }
 QUICK_ITEMS.push({ key: GOLD_COAST_ID, kind: 'special', id: GOLD_COAST_ID, name: 'Gold Coast' });
+let gildedMothInserted = false;
 for (const id of QUICK_FACE_IDS) {
   const effect = QUICK_AR.find((item) => item.id === id);
   if (effect) QUICK_ITEMS.push({ key: `ar-${id}`, kind: 'ar', effect });
+  if (!gildedMothInserted && id === 'mask-cat') {
+    QUICK_ITEMS.push({ key: `ar-${GILDED_MOTH_ID}`, kind: 'ar', effect: GILDED_MOTH_EFFECT });
+    gildedMothInserted = true;
+  }
+}
+if (!gildedMothInserted) {
+  QUICK_ITEMS.push({ key: `ar-${GILDED_MOTH_ID}`, kind: 'ar', effect: GILDED_MOTH_EFFECT });
 }
 
 function quickItemLabel(item: QuickFace): string {
@@ -73,6 +124,21 @@ function findQuickIndex(
   }
   const normal = items.findIndex((item) => item.kind === 'builtin' && item.effect.id === 'normal');
   return normal >= 0 ? normal : 0;
+}
+
+function GildedMothTrayIcon() {
+  const theme = useTheme();
+  return (
+    <View pointerEvents="none" style={styles.mothIcon}>
+      <LinearGradient colors={[theme.ai, editorChromeColors.surface]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+      <View style={[styles.mothWing, styles.mothWingLeft, { backgroundColor: editorChromeColors.effectGold }]} />
+      <View style={[styles.mothWing, styles.mothWingRight, { backgroundColor: editorChromeColors.effectGold }]} />
+      <View style={[styles.mothWingInner, styles.mothWingInnerLeft, { backgroundColor: editorChromeColors.filterBlue }]} />
+      <View style={[styles.mothWingInner, styles.mothWingInnerRight, { backgroundColor: editorChromeColors.filterBlue }]} />
+      <View style={[styles.mothBridge, { backgroundColor: theme.accent }]} />
+      <View style={[styles.mothJewel, { backgroundColor: editorChromeColors.text }]} />
+    </View>
+  );
 }
 
 /** TikTok-style one-row filter circles. One swipe moves one circle to the centre. */
@@ -239,7 +305,9 @@ export function CameraEffectCarousel({ selected, selectedArId, selectedSpecialId
                   onPress={() => { if (!active) snapToRef.current(index, true); }}
                   style={styles.quickCell}>
                   <View style={[styles.quickFace, active && styles.quickFaceSelected]}>
-                    <ArEffectThumbnail effect={item.effect} fallbackUri={item.effect.thumbnailUrl} style={StyleSheet.absoluteFill} />
+                    {item.effect.id === GILDED_MOTH_ID
+                      ? <GildedMothTrayIcon />
+                      : <ArEffectThumbnail effect={item.effect} fallbackUri={item.effect.thumbnailUrl} style={StyleSheet.absoluteFill} />}
                     {busy ? <View style={styles.quickBusy}><ActivityIndicator size="small" color="#FFFFFF" /></View> : null}
                   </View>
                 </Pressable>
@@ -384,6 +452,15 @@ const styles = StyleSheet.create({
     borderWidth: 2, borderColor: 'rgba(255,255,255,0.22)', backgroundColor: '#1C1C1E',
   },
   quickFaceSelected: { borderWidth: 3, borderColor: '#FFFFFF', transform: [{ scale: 1.5 }], zIndex: 2 },
+  mothIcon: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  mothWing: { position: 'absolute', top: '27%', width: '34%', height: '24%', borderRadius: 999 },
+  mothWingLeft: { left: '10%', transform: [{ rotate: '-24deg' }] },
+  mothWingRight: { right: '10%', transform: [{ rotate: '24deg' }] },
+  mothWingInner: { position: 'absolute', top: '33%', width: '17%', height: '11%', borderRadius: 999, opacity: 0.92 },
+  mothWingInnerLeft: { left: '20%', transform: [{ rotate: '-18deg' }] },
+  mothWingInnerRight: { right: '20%', transform: [{ rotate: '18deg' }] },
+  mothBridge: { position: 'absolute', top: '30%', width: '8%', height: '34%', borderRadius: 999 },
+  mothJewel: { position: 'absolute', top: '41%', width: '10%', height: '10%', borderRadius: 999 },
   quickNormal: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: '#2C2C2E' },
   quickBusy: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.45)' },
   shutterOverlay: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
