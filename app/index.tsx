@@ -218,7 +218,14 @@ export default function App() {
             }
             const destination = profile ? await coldStartDestination() : '/home';
             if (!active) return;
-            router.replace(destination as never);
+            // A restored detail screen sits above Home, so Back never traps the user.
+            const tabPaths = ['/home', '/explore', '/reels', '/profile'];
+            if (tabPaths.includes(destination.split('?')[0])) {
+              router.replace(destination as never);
+            } else {
+              router.replace('/home');
+              router.push(destination as never);
+            }
             return;
           }
         }
@@ -227,7 +234,15 @@ export default function App() {
           : fetchSessionUser());
         if (active && profile) {
           const destination = await coldStartDestination();
-          if (active) router.replace(destination as never);
+          if (!active) return;
+          // A restored detail screen sits above Home, so Back never traps the user.
+          const tabPaths = ['/home', '/explore', '/reels', '/profile'];
+          if (tabPaths.includes(destination.split('?')[0])) {
+            router.replace(destination as never);
+          } else {
+            router.replace('/home');
+            router.push(destination as never);
+          }
         }
       } catch (err) {
         // A temporary network/server failure must not erase the saved Firebase session.
