@@ -13,7 +13,8 @@ function validMs(value: unknown): number | null {
 
 /**
  * How long a slide holds the screen.
- * - Photo and text: 15 seconds, or an explicit valid per-story duration.
+ * - Photo and text: always 15 seconds. A stale saved duration (for example
+ *   5s from an older build) must not shorten it.
  * - Video: the actual clip length, capped at 60 seconds. Until the player
  *   reports the real length, use the saved length, also capped at 60 seconds.
  * - Boomerang: a short 3 second loop.
@@ -30,6 +31,5 @@ export function storyPlaybackDuration(
     const saved = validMs(story.durationMs);
     return saved !== null ? Math.min(VIDEO_STORY_MAX_MS, saved) : VIDEO_STORY_MAX_MS;
   }
-  const saved = validMs(story.durationMs);
-  return saved !== null ? Math.min(VIDEO_STORY_MAX_MS, saved) : PHOTO_STORY_MS;
+  return PHOTO_STORY_MS;
 }

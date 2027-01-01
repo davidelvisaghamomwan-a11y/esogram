@@ -76,6 +76,9 @@ assert.ok(storyApi.includes('export type StoryReactionResult'));
 
 // Username/time opens profile; ... menu has Mute, Report, View profile only for other people's stories.
 assert.ok(viewer.includes("go(`/profile/${owner}`)"));
+assert.ok(viewer.includes('normalizeId(activeStory?.username) === normalizeId(me)'), 'own story is recognized by username when the id is missing');
+assert.ok(viewer.includes('label="Delete story"'), 'own story options include Delete story');
+assert.ok(viewer.includes('const user = isMine ? users[me] : users[storyOwner];'), 'story page uses the ownership passed by the viewer');
 assert.ok(viewer.includes('label="Mute"'));
 assert.ok(viewer.includes('label="Report"'));
 assert.ok(viewer.includes('label="View profile"'));

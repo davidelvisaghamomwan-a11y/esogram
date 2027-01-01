@@ -21,7 +21,9 @@ assert.equal(storyPlaybackDuration({ kind: 'photo' }), 15000, 'photos hold for 1
 assert.equal(storyPlaybackDuration({ kind: 'photo', durationMs: 15000 }), 15000, 'a 15 second photo holds for 15 seconds');
 assert.equal(storyPlaybackDuration({ kind: 'photo', durationMs: 15000, music: { duration: 7 } }), 15000);
 assert.equal(storyPlaybackDuration({ kind: 'text' }), 15000, 'text stories hold for 15 seconds');
-assert.equal(storyPlaybackDuration({ kind: 'photo', durationMs: 8000 }), 8000, 'an explicit valid per-story duration is kept');
+assert.equal(storyPlaybackDuration({ kind: 'photo', durationMs: 8000 }), 15000, 'a stale saved duration does not shorten a photo');
+assert.equal(storyPlaybackDuration({ kind: 'photo', durationMs: 5000 }), 15000, 'old 5s photos hold for 15 seconds');
+assert.equal(storyPlaybackDuration({ kind: 'text', durationMs: 3000 }), 15000, 'old 3s text stories hold for 15 seconds');
 assert.equal(storyPlaybackDuration({ kind: 'photo', durationMs: 0 }), 15000, 'an invalid duration falls back to 15 seconds');
 assert.equal(storyPlaybackDuration({ kind: 'video', durationMs: 60000 }), 60000);
 assert.equal(storyPlaybackDuration({ kind: 'video', durationMs: 12000 }), 12000);
@@ -41,4 +43,4 @@ assert.equal(validateMedia(video), 'tooLong');
 assert.equal(validateMedia(video, { allowLongVideo: true }), null);
 assert.equal(validateMedia({ ...video, fileSize: 61 * 1024 * 1024 }, { allowLongVideo: true }), 'tooLarge');
 assert.equal(validateMedia({ ...video, mimeType: 'video/bad' }, { allowLongVideo: true }), 'unsupportedType');
-console.log('Story playback: photos 15s, videos actual length capped at 60s, explicit valid durations kept');
+console.log('Story playback: photos and text always 15s, videos actual length capped at 60s');
