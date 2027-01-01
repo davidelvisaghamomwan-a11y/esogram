@@ -142,6 +142,8 @@ export type Story = {
   /** The server enforced the viewer's access to this story. */
   visibilityVerified?: boolean;
   username: string;
+  /** The Worker account id of the story owner, when known. */
+  userId?: string;
   isVerified?: boolean;
   /** The owner's real profile photo from the feed or profile row. */
   avatarUrl?: string;

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Image, Platform, StyleSheet, View, type ImageStyle, type StyleProp } from 'react-native';
+import { AppState, Image, Platform, StyleSheet, Text, View, type ImageStyle, type StyleProp } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import type { Story } from '@/lib/storyData';
@@ -31,16 +32,56 @@ type Props = {
 
 type MediaCallbacks = Pick<Props, 'onReady' | 'onError' | 'onProgress' | 'onEnded'>;
 
+/** Dark skeleton shown while the first frame loads. It is never a white circle. */
+function StorySkeleton() {
+  return (
+    <View style={[styles.fill, styles.skeletonCover]} pointerEvents="none">
+      <LinearGradient
+        colors={['#161616', '#0C0C0C', '#181818']}
+        locations={[0, 0.55, 1]}
+        style={StyleSheet.absoluteFill}
+      />
+      <View style={styles.skeletonRing} />
+      <View style={styles.skeletonBarWide} />
+      <View style={styles.skeletonBarShort} />
+    </View>
+  );
+}
+
+/** Dark fallback shown when a story photo or video cannot be loaded. */
+function StoryFallback() {
+  return (
+    <View style={[styles.fill, styles.fallback]} pointerEvents="none">
+      <LinearGradient colors={['#1B1B1B', '#090909']} style={StyleSheet.absoluteFill} />
+      <Text style={styles.fallbackText}>Story unavailable</Text>
+    </View>
+  );
+}
+
 /**
  * Photo, video, boomerang or a coloured text card, full-bleed under the UI.
  * The viewer owns the timer and sound setting; the player follows `paused`.
+ * Every surface is black or dark so a loading or failed slide never flashes white.
  */
 export function StoryMedia({ story, paused, muted = true, volume = 1, loop = false, surfaceType, onReady, onError, onProgress, onEnded }: Props) {
   const source = useStorySource(story.kind === 'video' || story.kind === 'boomerang' ? story.video : story.image);
   const [frame, setFrame] = useState({ width: 0, height: 0 });
   const [photoLoaded, setPhotoLoaded] = useState(false);
+  const [photoFailed, setPhotoFailed] = useState(false);
   const mediaKey = JSON.stringify(source ?? null);
-  useEffect(() => setPhotoLoaded(false), [mediaKey]);
+  const isPhoto = story.kind !== 'video' && story.kind !== 'boomerang' && story.kind !== 'text';
+  useEffect(() => {
+    setPhotoLoaded(false);
+    setPhotoFailed(false);
+  }, [mediaKey]);
+
+  // A missing photo URL is an error, not a black slide that still counts down.
+  useEffect(() => {
+    if (!isPhoto || source) return;
+    setPhotoFailed(true);
+    onError?.();
+  }, [isPhoto, source, onError]);
+
   if (story.kind === 'video' || story.kind === 'boomerang') {
     return <StoryVideo story={story} paused={paused} muted={muted} volume={volume} loop={loop} surfaceType={surfaceType} source={source}
       onReady={onReady} onError={onError} onProgress={onProgress} onEnded={onEnded} />;
@@ -55,13 +96,39 @@ export function StoryMedia({ story, paused, muted = true, volume = 1, loop = fal
   }
 
   return (
-    <View style={styles.fill} onLayout={(event) => setFrame({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
-      {source && !photoLoaded ? (
-        <View style={[styles.spinner, { backgroundColor: 'rgba(0,0,0,0.001)' }]} pointerEvents="none">
-          <ActivityIndicator color="#FFFFFF" size="large" />
-        </View>
-      ) : null}
-      {source ? <Image onLoad={() => { setPhotoLoaded(true); onReady?.(); }} onError={() => onError?.()} source={typeof source === 'string' || typeof source === 'number' ? toImageSource(source) : source} style={[styles.fill, { transform: [{ translateX: (story.photoX ?? 0) * frame.width }, { translateY: (story.photoY ?? 0) * frame.height }, { scale: story.photoScale ?? 1 }] }]} resizeMode="cover" /> : null}
+    <View style={[styles.fill, { backgroundColor: '#000000' }]} onLayout={(event) => setFrame({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
+      {photoFailed ? (
+        <StoryFallback />
+      ) : (
+        <>
+          {!photoLoaded ? <StorySkeleton /> : null}
+          {source ? (
+            <Image
+              onLoad={() => {
+                setPhotoLoaded(true);
+                onReady?.();
+              }}
+              onError={() => {
+                setPhotoFailed(true);
+                onError?.();
+              }}
+              source={typeof source === 'string' || typeof source === 'number' ? toImageSource(source) : source}
+              style={[
+                styles.fill,
+                { opacity: photoLoaded ? 1 : 0 },
+                {
+                  transform: [
+                    { translateX: (story.photoX ?? 0) * frame.width },
+                    { translateY: (story.photoY ?? 0) * frame.height },
+                    { scale: story.photoScale ?? 1 },
+                  ],
+                },
+              ]}
+              resizeMode="cover"
+            />
+          ) : null}
+        </>
+      )}
     </View>
   );
 }
@@ -112,6 +179,11 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
   }, [playerSource]);
 
   useEffect(() => {
+    if (!playerSource || status !== 'error') return;
+    callbacks.current.onError?.();
+  }, [playerSource, status]);
+
+  useEffect(() => {
     try {
       player.muted = muted;
       player.volume = Math.max(0, Math.min(1, volume));
@@ -158,7 +230,7 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
       player.addListener('playToEnd', () => callbacks.current.onEnded?.()),
     ];
     // The native player can be ready before the listeners attach. Read its
-    // current status once so a fast local load never stays on the spinner.
+    // current status once so a fast local load never stays on the skeleton.
     try {
       if (player.status === 'readyToPlay') markReady(true);
       else if (player.status === 'error') markError();
@@ -168,7 +240,7 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
     return () => subscriptions.forEach((subscription) => subscription.remove());
   }, [player]);
 
-  // A clip that never becomes ready must not hold the viewer on a spinner.
+  // A clip that never becomes ready must not hold the viewer on a skeleton.
   useEffect(() => {
     if (status !== 'loading') return;
     const timer = setTimeout(() => {
@@ -203,7 +275,7 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
   const playingEvent = useEvent(player, 'playingChange', { isPlaying: player.playing });
 
   return (
-    <View style={styles.fill}>
+    <View style={[styles.fill, { backgroundColor: '#000000' }]}>
       {poster ? <StoryThumbnail uri={poster} style={styles.fill} /> : null}
       {status !== 'error' ? (
         <VideoView
@@ -218,13 +290,9 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
           pointerEvents="none"
         />
       ) : null}
-      {/* Keeps the poster visible until the first frame. */}
-      {status === 'loading' && !playingEvent.isPlaying ? <View style={styles.black} /> : null}
-      {status === 'loading' && !playingEvent.isPlaying ? (
-        <View style={styles.spinner} pointerEvents="none">
-          <ActivityIndicator color="#FFFFFF" size="large" />
-        </View>
-      ) : null}
+      {/* Dark poster/skeleton until the first frame, never a white flash. */}
+      {status === 'loading' && !playingEvent.isPlaying ? <StorySkeleton /> : null}
+      {status === 'error' ? <StoryFallback /> : null}
     </View>
   );
 }
@@ -306,13 +374,41 @@ const styles = StyleSheet.create({
     width: '100%',
     alignItems: 'center',
   },
-  spinner: {
-    ...StyleSheet.absoluteFillObject,
+  skeletonCover: {
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: '#0A0A0A',
   },
-  black: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: STORY.background,
+  skeletonRing: {
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    backgroundColor: '#1E1E1E',
+    borderWidth: 2,
+    borderColor: '#262626',
+  },
+  skeletonBarWide: {
+    marginTop: 22,
+    width: 168,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#1F1F1F',
+  },
+  skeletonBarShort: {
+    marginTop: 10,
+    width: 108,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#191919',
+  },
+  fallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#090909',
+  },
+  fallbackText: {
+    color: STORY.muted,
+    fontSize: 14,
+    fontWeight: '600',
   },
 });

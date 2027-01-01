@@ -6,6 +6,7 @@ import {
   FlatList,
   Modal,
   PanResponder,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,6 +17,8 @@ import {
   type GestureResponderEvent,
   type PanResponderGestureState,
 } from 'react-native';
+import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
+import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 
 export type PickerTab = {
   key: string;
@@ -84,8 +87,14 @@ export function TikTokPickerSheet({
   testID,
 }: Props) {
   const { width, height } = useWindowDimensions();
+  const keyboardHeight = useKeyboardHeight();
+  const keyboardPad = useKeyboardPadding();
+  // Android edge-to-edge does not shrink the window, so move the sheet up
+  // by the keyboard height. A resized window already makes room by itself.
+  const keyboardOffset = Platform.OS === 'ios' ? keyboardHeight : keyboardPad;
   const collapsed = Math.round(height * COLLAPSED_RATIO);
   const expanded = Math.round(height * EXPANDED_RATIO);
+  const maxSheetHeight = Math.max(180, height - keyboardOffset - 8);
   const sheetHeight = useRef(new Animated.Value(collapsed)).current;
   const expandedRef = useRef(false);
   const currentHeightRef = useRef(collapsed);
@@ -189,11 +198,11 @@ export function TikTokPickerSheet({
         accessibilityLabel="Close picker"
       />
       {topOverlay ? (
-        <Animated.View pointerEvents="box-none" style={[styles.topOverlay, { bottom: sheetHeight }]}>
+        <Animated.View pointerEvents="box-none" style={[styles.topOverlay, { bottom: Animated.add(sheetHeight, keyboardOffset) }]}>
           {topOverlay}
         </Animated.View>
       ) : null}
-      <Animated.View style={[styles.sheet, { height: sheetHeight }]}>
+      <Animated.View style={[styles.sheet, { height: sheetHeight, maxHeight: maxSheetHeight, bottom: keyboardOffset }]}>
         <View {...pan.panHandlers}>
           <View style={styles.handleArea} accessibilityLabel="Drag to resize">
             <View style={styles.handle} />
@@ -257,6 +266,7 @@ export function TikTokPickerSheet({
           contentContainerStyle={[styles.gridContent, { paddingBottom: floatingAction ? 118 : 40 }]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           initialNumToRender={12}
           maxToRenderPerBatch={12}
           windowSize={5}

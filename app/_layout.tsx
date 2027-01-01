@@ -862,10 +862,11 @@ function RootNavigator() {
     };
   }, [splashReady, skipBrandedSplash, opacity]);
 
+  const storyRoute = pathname === '/story' || pathname.startsWith('/story/');
   return (
-    <View style={[styles.root, { backgroundColor: theme.background }]}>
+    <View style={[styles.root, { backgroundColor: storyRoute ? '#000000' : theme.background }]}>
       {/* Dark backgrounds get light icons, light backgrounds get dark icons. */}
-      <StatusBar style={theme.isDark ? "light" : "dark"} animated />
+      <StatusBar style={storyRoute || theme.isDark ? "light" : "dark"} animated />
       <Stack
         screenOptions={{
           headerShown: false,
@@ -888,8 +889,31 @@ function RootNavigator() {
               />
             </Pressable>
           ),
-        }}
-      />
+        }}>
+        {/* Story viewer: black from the first frame to the last, on the route
+            background and the screen under it, so no white edge can flash. */}
+        <Stack.Screen
+          name="story/[username]"
+          options={{
+            contentStyle: { backgroundColor: '#000000' },
+            animation: 'fade',
+            gestureEnabled: true,
+            fullScreenGestureEnabled: true,
+          }}
+        />
+        <Stack.Screen
+          name="story/viewer"
+          options={{
+            contentStyle: { backgroundColor: '#000000' },
+            animation: 'fade',
+            gestureEnabled: true,
+          }}
+        />
+        <Stack.Screen
+          name="story/index"
+          options={{ contentStyle: { backgroundColor: '#000000' } }}
+        />
+      </Stack>
       {/* One sheet for every blue tick in the app. */}
       <VerifiedInfoSheet />
       <RestrictedToast />

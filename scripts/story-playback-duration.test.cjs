@@ -14,17 +14,23 @@ function load(path, mocks) {
   return mod.exports;
 }
 
-const { storyPlaybackDuration } = load('lib/storyPlayback.ts', {});
+const { storyPlaybackDuration, PHOTO_STORY_MS, VIDEO_STORY_MAX_MS } = load('lib/storyPlayback.ts', {});
+assert.equal(PHOTO_STORY_MS, 15000);
+assert.equal(VIDEO_STORY_MAX_MS, 60000);
+assert.equal(storyPlaybackDuration({ kind: 'photo' }), 15000, 'photos hold for 15 seconds by default');
+assert.equal(storyPlaybackDuration({ kind: 'photo', durationMs: 15000 }), 15000, 'a 15 second photo holds for 15 seconds');
+assert.equal(storyPlaybackDuration({ kind: 'photo', durationMs: 15000, music: { duration: 7 } }), 15000);
+assert.equal(storyPlaybackDuration({ kind: 'text' }), 15000, 'text stories hold for 15 seconds');
+assert.equal(storyPlaybackDuration({ kind: 'photo', durationMs: 8000 }), 8000, 'an explicit valid per-story duration is kept');
+assert.equal(storyPlaybackDuration({ kind: 'photo', durationMs: 0 }), 15000, 'an invalid duration falls back to 15 seconds');
 assert.equal(storyPlaybackDuration({ kind: 'video', durationMs: 60000 }), 60000);
-assert.equal(storyPlaybackDuration({ kind: 'photo', durationMs: 15000 }), 5000, 'photos hold for 5 seconds');
-assert.equal(storyPlaybackDuration({ kind: 'photo', durationMs: 15000, music: { duration: 7 } }), 5000);
-assert.equal(storyPlaybackDuration({ kind: 'photo', durationMs: 5000 }), 5000);
 assert.equal(storyPlaybackDuration({ kind: 'video', durationMs: 12000 }), 12000);
+assert.equal(storyPlaybackDuration({ kind: 'video', durationMs: 90000 }), 60000, 'a long video is capped at 60 seconds');
+assert.equal(storyPlaybackDuration({ kind: 'video', durationMs: 90000 }, 45000), 45000, 'the actual video length is used when known');
+assert.equal(storyPlaybackDuration({ kind: 'video', durationMs: 90000 }, 120000), 60000, 'an actual video over 60 seconds is capped');
+assert.equal(storyPlaybackDuration({ kind: 'video', durationMs: NaN }), 60000);
 assert.equal(storyPlaybackDuration({ kind: 'boomerang', durationMs: 3000 }), 3000);
 assert.equal(storyPlaybackDuration({ kind: 'boomerang', durationMs: 15000 }), 3000);
-assert.equal(storyPlaybackDuration({ kind: 'photo', music: { duration: 7 } }), 5000);
-assert.equal(storyPlaybackDuration({ kind: 'video', durationMs: 90000 }), 60000);
-assert.equal(storyPlaybackDuration({ kind: 'video', durationMs: NaN }), 60000);
 const { validateMedia } = load('lib/uploads.ts', {
   'react-native': { Platform: { OS: 'web' } },
   'expo-image-picker': {}, 'expo-video-thumbnails': {},
@@ -35,4 +41,4 @@ assert.equal(validateMedia(video), 'tooLong');
 assert.equal(validateMedia(video, { allowLongVideo: true }), null);
 assert.equal(validateMedia({ ...video, fileSize: 61 * 1024 * 1024 }, { allowLongVideo: true }), 'tooLarge');
 assert.equal(validateMedia({ ...video, mimeType: 'video/bad' }, { allowLongVideo: true }), 'unsupportedType');
-console.log('Story playback respects saved duration and Post keeps video duration and upload limits');
+console.log('Story playback: photos 15s, videos actual length capped at 60s, explicit valid durations kept');

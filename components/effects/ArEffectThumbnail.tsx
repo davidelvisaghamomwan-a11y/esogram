@@ -18,12 +18,12 @@ export const ArEffectThumbnail = memo(function ArEffectThumbnail({
   fallbackUri,
   style,
 }: {
-  effect: Pick<ArEffect, 'id' | 'palette'>;
+  effect: Pick<ArEffect, 'id' | 'palette'> & { name?: string };
   fallbackUri?: string | null;
   style?: StyleProp<ViewStyle>;
 }) {
   if (effectArtworkSource(effect.id)) {
-    return <EffectArtwork effect={effect.id} style={style} />;
+    return <EffectArtwork effect={{ id: effect.id, name: effect.name }} style={style} />;
   }
   if (fallbackUri) {
     return (

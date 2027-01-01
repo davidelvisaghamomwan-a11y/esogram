@@ -194,10 +194,11 @@ export function storyFromRow(row: StoryFeedRow): Story {
     row.music && typeof row.music === 'object'
       ? (row.music as { trackId?: string; title?: string; artist?: string; startTime?: number; startAt?: number; duration?: number })
       : null;
-  const durationSeconds = Math.max(1, Number(row.duration ?? 5) || 5);
+  const durationSeconds = Math.max(1, Number(row.duration ?? 60) || 60);
   return {
     id: row.id,
     remoteId: row.id,
+    userId: row.user_id ?? undefined,
     visibilityVerified: row.visibility_verified === true,
     canReshare: row.can_reshare === true,
     originalUsername: row.original_username ?? undefined,
@@ -211,7 +212,10 @@ export function storyFromRow(row: StoryFeedRow): Story {
     video: isVideo ? row.media_url ?? undefined : undefined,
     text: kind === 'text' ? row.caption ?? undefined : undefined,
     background: row.background_color,
-    durationMs: Math.max(1000, durationSeconds * 1000),
+    // Photos and text hold for 15s. A video keeps its saved length, capped at 60s.
+    durationMs: isVideo
+      ? Math.min(60000, Math.max(1000, durationSeconds * 1000))
+      : 15000,
     createdAt: row.created_at,
     audience: row.audience === 'CLOSE_FRIENDS' ? 'close_friends' : 'everyone',
     caption: row.caption ?? undefined,
@@ -458,6 +462,14 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
   return created?.id ? created : null;
 }
 
+/** Deterministic ascending order: story time first, then id. */
+function sortStoriesChronologically<T extends { id: string; createdAt: string }>(stories: readonly T[]): T[] {
+  return stories.slice().sort((a, b) => {
+    const timeOrder = Date.parse(a.createdAt) - Date.parse(b.createdAt);
+    return Number.isFinite(timeOrder) && timeOrder !== 0 ? timeOrder : String(a.id).localeCompare(String(b.id));
+  });
+}
+
 function mergeStories(
   created: Story[],
   deletedIds: string[],
@@ -468,8 +480,17 @@ function mergeStories(
     if (deletedIds.includes(story.id)) continue;
     merged[story.username] = [story, ...(merged[story.username] ?? [])];
   }
+  const profiles = useProfileStore.getState().users;
   for (const key of Object.keys(merged)) {
-    merged[key] = merged[key].filter((story) => !deletedIds.includes(story.id));
+    merged[key] = sortStoriesChronologically(
+      merged[key]
+        .filter((story) => !deletedIds.includes(story.id))
+        .map((story) =>
+          story.userId || !profiles?.[story.username]?.id
+            ? story
+            : { ...story, userId: profiles[story.username].id }
+        )
+    );
   }
   return merged;
 }
@@ -609,7 +630,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
             thumbnail_url: row.thumbnail_url ? cacheMediaUri(background, row.thumbnail_url) : null,
           });
           backgroundStoryIds.add(item.id);
-          stories[row.username] = [...(stories[row.username] ?? []), item];
+          stories[row.username] = sortStoriesChronologically([...(stories[row.username] ?? []), item]);
         }
         return { stories };
       });
@@ -656,6 +677,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
                     visibilityVerified: remote.visibilityVerified,
                     likes: remote.likes,
                     replies: remote.replies,
+                    userId: remote.userId ?? item.userId,
                     avatarUrl: remote.avatarUrl ?? item.avatarUrl,
                     replyPrivacy: remote.replyPrivacy,
                     canReply: remote.canReply,
@@ -663,8 +685,11 @@ export const useStoryStore = create<StoryState>((set, get) => ({
               : item
           );
         } else {
-          stories[remote.username] = [remote, ...list];
+          stories[remote.username] = sortStoriesChronologically([...(stories[remote.username] ?? []), remote]);
         }
+      }
+      for (const username of Object.keys(stories)) {
+        stories[username] = sortStoriesChronologically(stories[username]);
       }
       backgroundStoryIds.clear();
       return { stories, seen, serverSynced: true, archived: collectArchived(stories) };
@@ -677,12 +702,14 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     // The story belongs to the signed-in account, so it becomes its own ring
     // and opens at /story/:me. The fallback covers a store used before the
     // session resolves.
-    const username = input.username || useProfileStore.getState().me;
+    const profile = useProfileStore.getState();
+    const username = input.username || profile.me;
     if (!username) return { status: 'failed', message: 'Sign in to share a story.' };
     const id = `story-user-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const story: Story = {
       id,
       username,
+      userId: profile.users?.[username]?.id,
       kind: input.kind,
       image: input.image,
       video: input.video,
@@ -1001,10 +1028,10 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     set((state) => ({
       stories: {
         ...state.stories,
-        [story.username]: [
+        [story.username]: sortStoriesChronologically([
           story,
           ...(state.stories[story.username] ?? []).filter((item) => item.id !== story.id),
-        ],
+        ]),
       },
     }));
     persist(get());

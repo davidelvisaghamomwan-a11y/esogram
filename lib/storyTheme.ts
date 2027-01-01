@@ -23,8 +23,8 @@ export const STORY = {
 
 /** Photo, text and boomerang timings, in milliseconds. */
 export const STORY_DURATION = {
-  photo: 5000,
-  text: 5000,
+  photo: 15000,
+  text: 15000,
   boomerang: 3000,
-  videoFallback: 15000,
+  videoFallback: 60000,
 } as const;
