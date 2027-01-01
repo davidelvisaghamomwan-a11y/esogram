@@ -920,6 +920,21 @@ export default function StoryViewerScreen() {
             </Pressable>
           </View>
         </View>
+        {/* Instagram style: the track sits under the username, on the left. */}
+        {story.music ? (
+          <Pressable
+            onPress={() => go(`/reels/audio/${story.music?.id}`)}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            style={styles.musicLine}
+            accessibilityRole="link"
+            accessibilityLabel={`Open audio ${story.music.title}`}
+          >
+            <Ionicons name="musical-notes" size={13} color={STORY.text} />
+            <Text style={styles.musicLineText} numberOfLines={1}>
+              {story.music.title} · {story.music.artist}
+            </Text>
+          </Pressable>
+        ) : null}
       </View>
 
       {story.originalUsername ? <Pressable onPress={() => go(`/profile/${encodeURIComponent(story.originalUsername!)}`)} style={{ position: 'absolute', top: insets.top + 82, left: 16, padding: 8, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.55)' }}><Text style={{ color: '#fff' }}>Shared from @{story.originalUsername}</Text></Pressable> : null}
@@ -940,22 +955,7 @@ export default function StoryViewerScreen() {
         ))}
       </View>
 
-      {/* Music chosen in the editor: tap for the audio page. */}
-      {story.music ? (
-        <Pressable
-          onPress={() => go(`/reels/audio/${story.music?.id}`)}
-          style={[styles.musicPill, { bottom: Math.max(insets.bottom, 14) + 74 }]}
-          accessibilityRole="link"
-          accessibilityLabel={`Open audio ${story.music.title}`}
-        >
-          <Ionicons name="musical-notes" size={14} color="#FFFFFF" />
-          <Text style={styles.musicPillText} numberOfLines={1}>
-            {story.music.title} · {story.music.artist}
-          </Text>
-        </Pressable>
-      ) : null}
-
-      {locationSticker?.type === 'location' ? <Pressable onPress={() => go(storyLocationPath(locationSticker))} accessibilityRole="link" accessibilityLabel={`View place ${locationSticker.name}`} style={{ position: 'absolute', alignSelf: 'center', bottom: Math.max(insets.bottom, 14) + (story.music ? 112 : 74), backgroundColor: theme.overlaySurface, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8 }}><Text style={{ color: theme.accent, fontWeight: '700', fontSize: 16 }}>View Place</Text></Pressable> : null}
+      {locationSticker?.type === 'location' ? <Pressable onPress={() => go(storyLocationPath(locationSticker))} accessibilityRole="link" accessibilityLabel={`View place ${locationSticker.name}`} style={{ position: 'absolute', alignSelf: 'center', bottom: Math.max(insets.bottom, 14) + 74, backgroundColor: theme.overlaySurface, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8 }}><Text style={{ color: theme.accent, fontWeight: '700', fontSize: 16 }}>View Place</Text></Pressable> : null}
 
       {/* Bottom: reply, heart, share (other people) or viewers + counts (you). */}
       {/* Android draws edge to edge: the window does not shrink for the
@@ -1468,19 +1468,25 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
-  musicPill: {
-    position: 'absolute',
-    left: 16,
+  // Under the username, aligned with it (avatar 36 + gap 8).
+  musicLine: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    borderRadius: 14,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    maxWidth: '70%',
+    alignSelf: 'flex-start',
+    gap: 4,
+    marginLeft: 44,
+    marginTop: 3,
+    maxWidth: '75%',
+    paddingVertical: 2,
   },
-  musicPillText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
+  musicLineText: {
+    color: STORY.text,
+    fontSize: 12,
+    fontWeight: '600',
+    textShadowColor: 'rgba(0,0,0,0.45)',
+    textShadowRadius: 4,
+    textShadowOffset: { width: 0, height: 1 },
+  },
   caption: {
     color: STORY.text,
     fontSize: 13,
