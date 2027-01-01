@@ -61,7 +61,7 @@ import { showDeleteError } from '@/utils/deleteError';
 import { ModerationDeleteDialog } from '@/components/posts/ModerationDeleteDialog';
 import { useStaffStore } from '@/store/staffStore';
 import { isApiConfigured } from '@/lib/config';
-import { isStorySeen, liveStories, orderStoryQueue, type StoryQueueEntry } from '@/lib/storyNavigation';
+import { isStorySeen, liveStories, normalizeId, orderStoryQueue, sortStoriesChronologically, type StoryQueueEntry } from '@/lib/storyNavigation';
 import { ownerEnd, ownerStart, swipeNextUser, swipePreviousUser, tapNext, tapPrevious, type ViewerMove } from '@/lib/storyViewerNav';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { FilterOverlay } from '@/components/filters/FilteredLayer';
@@ -81,6 +81,7 @@ import { useNotificationStore } from '@/store/notificationStore';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { go, goBack } from '@/utils/navigation';
 import { storyShareMessage, storyShareUrl, storyViewerParam } from '@/utils/storyDeepLink';
+import { buildStoryInsightsLink } from '@/utils/storyViewersDeepLink';
 
 function flash(text: string) {
   useNotificationStore.getState().flash(text);
@@ -104,7 +105,9 @@ function queueStartIndex(
     : -1;
   if (directIndex >= 0) return directIndex;
   const ownerName = direct?.username ?? raw;
-  const ownerEntries = ownerName ? queue.filter((entry) => entry.owner === ownerName) : [];
+  const ownerEntries = ownerName
+    ? queue.filter((entry) => normalizeId(entry.owner) === normalizeId(ownerName))
+    : [];
   const first = ownerEntries.find((entry) => !entry.seen) ?? ownerEntries[0];
   return first ? queue.indexOf(first) : -1;
 }
@@ -196,16 +199,21 @@ export default function StoryViewerScreen() {
   const [queueIndex, setQueueIndex] = useState(() => queueStartIndex(queue, direct, raw));
   const startedRouteRef = useRef(queueStartIndex(queue, direct, raw) >= 0 ? routeKey : null);
   const currentEntry = queueIndex >= 0 && startedRouteRef.current === routeKey ? queue[queueIndex] : undefined;
-  const owner = currentEntry?.owner ?? direct?.username ?? raw;
-  const ownerStories = useMemo(() => liveStories(storiesByUser[owner] ?? []), [storiesByUser, owner]);
+  const queueOwner = currentEntry?.owner ?? direct?.username ?? raw;
+  const ownerStories = useMemo(() => liveStories(storiesByUser[queueOwner] ?? []), [storiesByUser, queueOwner]);
   const ownerQueueStories = useMemo(
-    () => queue.filter((entry) => entry.owner === owner).map((entry) => entry.story),
-    [queue, owner]
+    () => queue.filter((entry) => normalizeId(entry.owner) === normalizeId(queueOwner)).map((entry) => entry.story),
+    [queue, queueOwner]
   );
-  const stories = ownerQueueStories.length ? ownerQueueStories : ownerStories;
-  const isMine = owner === me;
-  const canModerate = staffAccess === true && !isMine;
-  const user = owner === me ? users[me] : users[owner];
+  const stories = sortStoriesChronologically(ownerQueueStories.length ? ownerQueueStories : ownerStories);
+  const currentUser = { id: users[me]?.id ?? '', username: me };
+  const activeStory: Story | undefined = currentEntry?.story ?? (queueIndex < 0 ? (direct ?? (normalizeId(queueOwner) === normalizeId(me) ? ownerStories[0] : undefined)) : undefined);
+  // Ownership is recomputed from the active story on every change.
+  const isOwner = Boolean(activeStory && currentUser.id) && normalizeId(activeStory?.userId) === normalizeId(currentUser.id);
+  const isMine = isOwner;
+  const owner = activeStory?.username ?? queueOwner;
+  const canModerate = staffAccess === true && !isOwner;
+  const user = isOwner ? users[me] : users[owner];
   // Poppins Bold for the handle; the system bold is the fallback.
   const brandFontReady = useBrandFont();
   const [progress, setProgress] = useState(0);
@@ -224,6 +232,7 @@ export default function StoryViewerScreen() {
   const [slideRound, setSlideRound] = useState(0);
   const [readyToken, setReadyToken] = useState('');
   const [errorToken, setErrorToken] = useState('');
+  const [mediaDurationMs, setMediaDurationMs] = useState(0);
   const [reply, setReply] = useState('');
   const [viewerToast, setViewerToast] = useState<{ id: number; type: 'sent' | 'error'; text: string } | null>(null);
   const viewerToastOpacity = useRef(new Animated.Value(0)).current;
@@ -237,10 +246,10 @@ export default function StoryViewerScreen() {
   const [shareOpen, setShareOpen] = useState(false);
   const [resharing, setResharing] = useState(false);
 
-  const story: Story | undefined = currentEntry?.story ?? (queueIndex < 0 ? (direct ?? (owner === me ? ownerStories[0] : undefined)) : undefined);
+  const story: Story | undefined = activeStory;
   const index = Math.max(0, stories.findIndex((item) => item.id === story?.id));
   // The owner's server-enforced setting decides whether the reply box exists.
-  const canReply = Boolean(story) && !isMine && story?.replyPrivacy !== 'off' && story?.canReply !== false;
+  const canReply = Boolean(story) && !isOwner && story?.replyPrivacy !== 'off' && story?.canReply !== false;
   const typingReply = reply.trim().length > 0;
   const locationSticker = story?.stickers.find((item) => item.type === 'location');
   const canViewStory = Boolean(story) && owner !== me && !following.includes(owner) ? false : Boolean(story) && (isMine || (
@@ -354,10 +363,10 @@ export default function StoryViewerScreen() {
   // visit must not mark the slide as failed when the viewer returns to it.
   const slideToken = `${queueIndex}:${story?.id ?? ''}:${slideRound}`;
   const mediaUri = story ? (story.kind === 'video' || story.kind === 'boomerang' ? story.video : story.image) : undefined;
-  const awaitsMedia = Boolean(story) && story?.kind !== 'text' && Boolean(mediaUri);
-  const mediaReady = !awaitsMedia || readyToken === slideToken;
+  const awaitsMedia = Boolean(story) && story?.kind !== 'text';
+  // A missing media URL is an error, and the timer waits until the media is drawn.
+  const mediaReady = !awaitsMedia || (Boolean(mediaUri) && readyToken === slideToken);
   const mediaError = errorToken === slideToken;
-  const timedSlide = story?.kind !== 'video';
 
   // A person change slides both pages side by side: the current page moves
   // out while the other person's page moves in. `turn` runs from 0 to 1 for
@@ -516,12 +525,28 @@ export default function StoryViewerScreen() {
   const nextUser = (drag?: DragTurn) => applyMove(swipeNextUser(queue, queueIndex), 'skip', drag);
   const previousUser = (drag?: DragTurn) => applyMove(swipePreviousUser(queue, queueIndex), 'previous', drag);
 
-  // Reset the bar when the slide changes. Layout effect: the bar is cleared
-  // before the new slide is painted, so the old person's bar never shows.
+  // Reset the bar and the loaded-media state when the slide or person changes.
+  // Layout effect: the bar is cleared before the new slide is painted, so the
+  // old person's bar and header never show.
   useLayoutEffect(() => {
     elapsed.current = 0;
     setProgress(0);
+    setMediaDurationMs(0);
   }, [slideToken]);
+
+  // A user-to-user turn is a fresh page: clear counters, reply text, hold and
+  // pause state so nothing from the previous person carries over.
+  useEffect(() => {
+    elapsed.current = 0;
+    setProgress(0);
+    setMediaDurationMs(0);
+    setReply('');
+    setHolding(false);
+    setPaused(false);
+    setMoreOpen(false);
+    setViewersOpen(false);
+    setShareOpen(false);
+  }, [owner, queueIndex]);
 
   // A person turn changed the slide: now that it is drawn, snap the pages back to rest.
   useLayoutEffect(() => {
@@ -532,27 +557,48 @@ export default function StoryViewerScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queueIndex]);
 
-  // Keep playback and the progress bar in step with the saved Story duration.
-  const barMs = storyPlaybackDuration(story);
+  // Playback duration: 15s for photos/text (or their explicit valid duration),
+  // and for videos the actual clip length capped at 60s.
+  const isVideoStory = story?.kind === 'video' || story?.kind === 'boomerang';
+  const barMs = storyPlaybackDuration(story, isVideoStory ? mediaDurationMs : null);
 
   useEffect(() => {
-    if (!focused || !story || !canViewStory || isPaused || flipping || moreOpen || viewersOpen || shareOpen || !mediaReady || !timedSlide) return;
+    if (!focused || !story || !canViewStory || isPaused || flipping || moreOpen || viewersOpen || shareOpen || !mediaReady) return;
+    // A short video is advanced by its player end event (playToEnd). The timer
+    // covers photos/text, and caps a video at 60 seconds when it runs longer.
+    if (isVideoStory && mediaDurationMs > 0 && mediaDurationMs <= 60000) return;
+    const limitMs = isVideoStory ? 60000 : barMs;
     const startedAt = Date.now() - elapsed.current;
     const timer = setInterval(() => {
       elapsed.current = Date.now() - startedAt;
-      const value = Math.min(1, elapsed.current / Math.max(1000, barMs));
-      setProgress(value);
+      const value = Math.min(1, elapsed.current / Math.max(1000, limitMs));
+      if (!isVideoStory) setProgress(value);
       if (value >= 1) {
         clearInterval(timer);
+        if (isVideoStory) setProgress(1);
         next();
       }
     }, 50);
     return () => clearInterval(timer);
     // `next` closes over the current index; index is in the deps.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slideToken, barMs, isPaused, flipping, index, canViewStory, moreOpen, viewersOpen, shareOpen, focused, mediaReady, timedSlide]);
+  }, [slideToken, barMs, isPaused, flipping, index, canViewStory, moreOpen, viewersOpen, shareOpen, focused, mediaReady, isVideoStory, mediaDurationMs]);
 
   const linkSticker = story?.stickers.find((sticker) => sticker.type === 'link');
+
+  // Media to warm up before the user advances: the next slide and the next
+  // person's first slide (plus the previous slide as a cushion).
+  const preloadEntries = useMemo(() => {
+    if (queueIndex < 0) return [] as StoryQueueEntry<Story>[];
+    const end = ownerEnd(queue, queueIndex);
+    const nextUserFirst = end + 1 < queue.length ? end + 1 : -1;
+    const indexes = [queueIndex + 1, nextUserFirst, queueIndex - 1].filter(
+      (at, position, list) => at >= 0 && at < queue.length && list.indexOf(at) === position
+    );
+    return indexes
+      .map((at) => queue[at])
+      .filter((entry) => entry.story.id !== story?.id && entry.story.id !== (neighbor ? queue[neighbor.index]?.story.id : undefined));
+  }, [queue, queueIndex, story?.id, neighbor]);
 
   // The gesture handlers are created once; the refs keep the current queue moves.
   const canReplyRef = useRef(false);
@@ -581,7 +627,8 @@ export default function StoryViewerScreen() {
 
   // Preload the next slide, the previous one, the next person's first slide
   // and the previous person's last slide, so a tap, an automatic advance or
-  // a cube turn shows the picture at once.
+  // a cube turn shows the picture at once. Videos also mount a hidden paused
+  // player below, so their first frame is ready before the switch.
   useEffect(() => {
     if (queueIndex < 0) return;
     const after = queueIndex + 1 < queue.length ? queueIndex + 1 : -1;
@@ -591,8 +638,11 @@ export default function StoryViewerScreen() {
     const start = ownerStart(queue, queueIndex);
     const previousPerson = start > 0 ? start - 1 : -1;
     for (const at of [after, before, nextPerson, previousPerson]) {
-      const uri = at >= 0 ? queue[at].story.image : undefined;
+      const entry = at >= 0 ? queue[at] : undefined;
+      const uri = entry?.story.image;
       if (uri) void Image.prefetch(uri).catch(() => {});
+      const videoUri = entry?.story.kind === 'video' || entry?.story.kind === 'boomerang' ? entry.story.video : undefined;
+      if (typeof videoUri === 'string' && /^https?:/.test(videoUri)) void Image.prefetch(videoUri).catch(() => {});
     }
   }, [queueIndex, queue]);
 
@@ -964,6 +1014,18 @@ export default function StoryViewerScreen() {
   return (
     <View style={styles.screen} {...swipe.panHandlers}>
       <StatusBar style="light" />
+      {/* Hidden paused players for the next slide and the next person's first
+          slide. They warm the media without showing or taking input. */}
+      <View style={styles.preloadLayer} pointerEvents="none">
+        {preloadEntries.map((entry) => (
+          <StoryMedia
+            key={`preload:${entry.story.id}`}
+            story={entry.story}
+            paused
+            muted
+          />
+        ))}
+      </View>
       <Animated.View
         style={[
           styles.page,
@@ -999,7 +1061,7 @@ export default function StoryViewerScreen() {
           replyInputRef={replyInputRef}
           onMediaReady={() => setReadyToken(slideToken)}
           onMediaError={() => setErrorToken(slideToken)}
-          onMediaProgress={(positionMs, durationMs) => { if (durationMs > 0) setProgress(Math.min(1, positionMs / durationMs)); }}
+          onMediaProgress={(positionMs, durationMs) => { if (durationMs > 0) setProgress(Math.min(1, positionMs / Math.min(60000, durationMs))); if (durationMs > 0) setMediaDurationMs(durationMs); }}
           onMediaEnded={() => nextRef.current()}
           toggleMute={toggleMute}
           setPaused={setPaused}
@@ -1331,7 +1393,6 @@ function StoryPage(props: StoryPageProps) {
     overlaysPaused,
     muted,
     holding,
-    isMine,
     canReply,
     viewCount,
     reply,
@@ -1348,7 +1409,13 @@ function StoryPage(props: StoryPageProps) {
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
   const liked = useStoryStore((state) => state.liked);
-  const user = owner === me ? users[me] : users[owner];
+  // Bind the page to the active story itself, not to the previous person's
+  // render state. Ownership is recomputed on every story change.
+  const storyOwner = story.username || owner;
+  const currentUserId = users[me]?.id ?? '';
+  const isOwner = Boolean(currentUserId) && normalizeId(story.userId) === normalizeId(currentUserId);
+  const isMine = isOwner;
+  const user = isOwner ? users[me] : users[storyOwner];
   const isPaused = paused || holding;
   const typingReply = reply.trim().length > 0;
   const locationSticker = story.stickers.find((item) => item.type === 'location');
@@ -1518,17 +1585,17 @@ function StoryPage(props: StoryPageProps) {
         <StoryProgress count={stories.length} index={index} progress={progress} paused={isPaused} />
         <View style={styles.header}>
           <Pressable
-            onPress={() => go(`/profile/${owner}`)}
+            onPress={() => go(`/profile/${encodeURIComponent(storyOwner)}`)}
             style={styles.headerLeft}
             accessibilityRole="button"
-            accessibilityLabel={`Open ${owner}'s profile`}
+            accessibilityLabel={`Open ${storyOwner}'s profile`}
           >
-            <Avatar source={story.avatarUrl ?? user?.avatar} name={owner} size={36} />
+            <Avatar source={story.avatarUrl ?? user?.avatar} name={storyOwner} size={36} />
             <View style={styles.ownerLine}>
               <Text style={[styles.username, brandFontReady ? { fontFamily: BRAND_FONT } : null]} numberOfLines={1}>
-                @{owner}
+                @{storyOwner}
               </Text>
-              <VerifiedInline username={owner} isVerified={Boolean(user?.isVerified || story.isVerified)} size={13} />
+              <VerifiedInline username={storyOwner} isVerified={Boolean(user?.isVerified || story.isVerified)} size={13} />
             </View>
             <Text style={styles.time}>{storyTimeAgo(story.createdAt)}</Text>
           </Pressable>
@@ -1608,7 +1675,7 @@ function StoryPage(props: StoryPageProps) {
         ]}
       >
         {isMine ? (
-          // Your own story: viewers and likes lists, never a reply box.
+          // Your own story: viewers, likes and insights only, never a reply box.
           <View style={styles.ownRow}>
             <Pressable
               onPress={() => {
@@ -1638,6 +1705,18 @@ function StoryPage(props: StoryPageProps) {
                 story.likes === 1 ? 'Like' : 'Likes'
               }`}</Text>
             </Pressable>
+            <Pressable
+              onPress={() => {
+                setMoreOpen(false);
+                go(buildStoryInsightsLink(story.remoteId ?? story.id));
+              }}
+              style={styles.viewPill}
+              accessibilityRole="button"
+              accessibilityLabel="Open story insights"
+            >
+              <Ionicons name="stats-chart" size={18} color={STORY.text} />
+              <Text style={styles.viewPillText}>Insights</Text>
+            </Pressable>
           </View>
         ) : canReply ? (
           <View style={styles.replyRow}>
@@ -1650,12 +1729,12 @@ function StoryPage(props: StoryPageProps) {
                 onFocus={() => setPaused(true)}
                 onBlur={() => setPaused(false)}
                 onSubmitEditing={() => void submitReply()}
-                placeholder={`Reply to ${owner}...`}
+                placeholder={`Reply to ${storyOwner}...`}
                 placeholderTextColor="rgba(255,255,255,0.75)"
                 style={styles.replyInput}
                 returnKeyType="send"
                 autoCapitalize="sentences"
-                accessibilityLabel={`Reply to ${owner}`}
+                accessibilityLabel={`Reply to ${storyOwner}`}
               />
             </View>
             <Pressable
@@ -1735,14 +1814,22 @@ function SheetRow({
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: STORY.background,
+    backgroundColor: '#000000',
+  },
+  preloadLayer: {
+    position: 'absolute',
+    width: 1,
+    height: 1,
+    opacity: 0,
+    overflow: 'hidden',
   },
   page: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: STORY.background,
+    backgroundColor: '#000000',
   },
   pageContent: {
     flex: 1,
+    backgroundColor: '#000000',
   },
   cubeShade: {
     backgroundColor: '#000000',

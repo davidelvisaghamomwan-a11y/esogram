@@ -1,5 +1,10 @@
 import type { Story } from './storyData';
 
+/** Compare ids and handles without case or stray spaces. */
+export function normalizeId(value: unknown): string {
+  return String(value ?? '').trim().toLowerCase();
+}
+
 type TrayStoryLike = {
   id: string;
   author: { username: string };
@@ -88,15 +93,22 @@ export function orderStoryTray<T extends TrayStoryLike>(
   return own ? [own, ...others] : others;
 }
 
-/** Live stories play in the order they were posted. */
+/** Deterministic ascending order: story time first, then id. */
+export function sortStoriesChronologically<T extends { id: string; createdAt: string }>(stories: readonly T[]): T[] {
+  return stories.slice().sort((a, b) => {
+    const timeOrder = Date.parse(a.createdAt) - Date.parse(b.createdAt);
+    return Number.isFinite(timeOrder) && timeOrder !== 0 ? timeOrder : String(a.id).localeCompare(String(b.id));
+  });
+}
+
+/** Live stories play in the order they were posted, oldest first. */
 export function liveStories<T extends { id: string; createdAt: string }>(stories: readonly T[], now = Date.now()): T[] {
-  return stories
-    .filter((story) => {
+  return sortStoriesChronologically(
+    stories.filter((story) => {
       const created = Date.parse(story.createdAt);
       return Number.isFinite(created) && now - created < 86_400_000;
     })
-    .slice()
-    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  );
 }
 
 /** One story is seen when its local id or its Worker id is saved as seen. */

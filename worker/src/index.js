@@ -6606,6 +6606,8 @@ function mapStoryRow(request, row, viewerId, extras = {}) {
 async function storyFeedRows(request, env) {
   const viewer = await currentUser(request, env);
   const viewerId = viewer?.id ?? '';
+  const nowMs = now();
+  const activeSince = new Date(Date.parse(nowMs) - 86_400_000).toISOString();
   const rows = await all(
     env,
     `SELECT s.*, u.username, u.avatar_key, u.is_verified, ${STORY_REPLY_PRIVACY_SQL} AS reply_privacy,
@@ -6618,14 +6620,16 @@ async function storyFeedRows(request, env) {
             (SELECT COUNT(*) FROM story_views v2 WHERE v2.story_id = s.id) AS viewer_count
        FROM stories s JOIN users u ON u.id = s.user_id
       WHERE s.expires_at > ?
+        AND s.created_at > ?
         AND COALESCE(s.moderation_status, 'approved') = 'approved'
         AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
         AND ${STORY_VISIBILITY}
-      ORDER BY s.created_at DESC LIMIT 60`,
+      ORDER BY lower(u.username) ASC, s.created_at ASC, s.id ASC LIMIT 200`,
     viewerId,
     viewerId,
     viewerId,
-    now(),
+    nowMs,
+    activeSince,
     ...storyVisibilityParams(viewer)
   );
   if (!rows.length) return { viewerId, stories: [] };
@@ -6657,16 +6661,22 @@ async function storyFeedRows(request, env) {
     const follows = await all(env, 'SELECT follower_id FROM follows WHERE following_id = ?', viewerId);
     for (const follow of follows) ownerFollowsViewer.add(follow.follower_id);
   }
-  return {
-    viewerId,
-    stories: rows.map((row) =>
+  const stories = rows
+    .map((row) =>
       mapStoryRow(request, row, viewerId, {
         pollVotes: votesBy[row.id] ?? [],
         myVote: myVote[row.id],
         ownerFollowsViewer: ownerFollowsViewer.has(row.user_id),
       })
-    ),
-  };
+    )
+    .sort((a, b) => {
+      const userOrder = String(a.username).toLowerCase().localeCompare(String(b.username).toLowerCase());
+      if (userOrder !== 0) return userOrder;
+      const timeOrder = Date.parse(a.created_at) - Date.parse(b.created_at);
+      if (Number.isFinite(timeOrder) && timeOrder !== 0) return timeOrder;
+      return String(a.id).localeCompare(String(b.id));
+    });
+  return { viewerId, stories };
 }
 
 async function listStories(request, env) {

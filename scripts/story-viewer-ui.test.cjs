@@ -46,7 +46,7 @@ assert.ok(viewer.includes('onMoveShouldSetPanResponder'));
 assert.ok(viewer.includes('Animated.timing(fade, { toValue: 0, duration: 150, useNativeDriver: true }).start(close);'));
 
 // Bottom bar: reply placeholder, heart, send icon; typing swaps the icon to Send.
-assert.ok(viewer.includes('placeholder={`Reply to ${owner}...`}'));
+assert.ok(viewer.includes('placeholder={`Reply to ${storyOwner}...`}'));
 assert.ok(viewer.includes('const typingReply = reply.trim().length > 0;'));
 assert.ok(viewer.includes('{typingReply ? (') && viewer.includes('Send</Text>'));
 assert.ok(viewer.includes('name="paper-plane-outline"'));
@@ -85,7 +85,7 @@ assert.ok(!viewer.includes("label={following.includes(owner) ? 'Unfollow' : 'Fol
 assert.ok(!viewer.includes('setBlockOpen'));
 
 // Own story: no reply box, viewers and likes pills open the sheet on the matching tab.
-assert.ok(viewer.includes('Your own story: viewers and likes lists, never a reply box.'));
+assert.ok(viewer.includes('Your own story: viewers, likes and insights only, never a reply box.'));
 assert.ok(viewer.includes('setViewersTab(\'viewers\')') && viewer.includes('setViewersTab(\'likes\')'));
 assert.ok(viewer.includes('initialTab={viewersTab}'));
 assert.ok(viewerSheet.includes('if (visible) setTab(initialTab);'));

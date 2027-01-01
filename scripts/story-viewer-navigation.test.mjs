@@ -90,7 +90,7 @@ test('hold pauses the slide and hides the header and footer until release', () =
   assert.match(viewer, /onLongPress=\{\(\) => \{\s*held\.current = true;\s*setHolding\(true\);/);
   assert.match(viewer, /onPressOut=\{\(\) => \{\s*if \(held\.current\) setHolding\(false\);/);
   assert.ok(viewer.includes('holding ? styles.chromeHidden : null'), 'the header and footer hide while holding');
-  assert.match(viewer, /!mediaReady \|\| !timedSlide\) return;/);
+  assert.match(viewer, /!mediaReady\) return;/, 'the timer waits until media is loaded');
 });
 
 test('reply typing and the menu or share sheet pause the timer and playback', () => {
@@ -99,7 +99,7 @@ test('reply typing and the menu or share sheet pause the timer and playback', ()
   assert.match(viewer, /moreOpen \|\| viewersOpen \|\| shareOpen/);
 });
 
-test('a slide is marked seen only when it finishes or is skipped past, and the ring needs every slide seen', () => {
+test('a slide is marked seen when it displays or is skipped past, and the ring needs every slide seen', () => {
   assert.match(viewer, /const markStorySeen = \(entry[\s\S]*?markSeen\(entry\.story\.id\);/);
   assert.match(viewer, /const markOwnerPastSeen = \(\) => \{[\s\S]*?ownerEnd\(queue, queueIndex\)[\s\S]*?markStorySeen\(queue\[at\], true\);/);
   assert.ok(!viewer.includes('markSeen(story.id)'), 'no timer marks the story seen before it finishes');
