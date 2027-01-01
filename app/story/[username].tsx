@@ -12,7 +12,7 @@
  *
  * Controls follow Instagram: tap right = next slide or next person, tap left =
  * previous slide or the previous person's last slide, hold = pause and hide
- * the UI, swipe left/right = next/previous person with a 3D cube turn, swipe
+ * the UI, swipe left/right = next/previous person with a smooth slide, swipe
  * down or X = close, swipe up = open a link or focus the reply box. Progress
  * is data, not an animation, so a video and a photo share the same bar.
  */
@@ -252,6 +252,7 @@ export default function StoryViewerScreen() {
   const viewCount = Math.max(story?.viewers.length ?? 0, story?.viewCount ?? 0);
   const fade = useRef(new Animated.Value(1)).current;
   // 0 = page in place; 1 or -1 = page one screen width away while the person changes.
+  // Positive turn moves toward the next person (the page exits to the left).
   const turn = useRef(new Animated.Value(0)).current;
   const turning = useRef(false);
   const [flipping, setFlipping] = useState(false);
@@ -349,13 +350,14 @@ export default function StoryViewerScreen() {
   const mediaError = errorToken === slideToken;
   const timedSlide = story?.kind !== 'video';
 
-  // 3D cube turn when the viewer moves to another person, like Instagram.
-  // Only a person change turns the page; a slide change inside one person is
-  // an instant cut. The outgoing page turns edge-on, the new slide mounts at
-  // edge-on on the far side and turns in, so no black frame shows. A tap,
-  // auto-advance or swipe-close move takes 650 ms with a soft ease in and out.
-  const TURN_MS = 650;
-  const turnInOut = { duration: TURN_MS / 2, easing: Easing.inOut(Easing.cubic), useNativeDriver: true };
+  // A smooth horizontal slide when the viewer moves to another person.
+  // Only a person change slides the page; a slide change inside one person is
+  // an instant cut. The outgoing page slides off screen, then the new person's
+  // slide enters from the far side, so no black frame shows. The ease speeds
+  // up out, then slows down in, like a normal flow between pages.
+  const TURN_MS = 360;
+  const turnOut = { duration: TURN_MS / 2, easing: Easing.in(Easing.cubic), useNativeDriver: true };
+  const turnIn = { duration: TURN_MS / 2, easing: Easing.out(Easing.cubic), useNativeDriver: true };
   // A released swipe settles with a heavy, damped spring: smooth, no bounce,
   // and never whips past a person.
   const springTurn = { damping: 28, stiffness: 110, mass: 1.2, overshootClamping: true, useNativeDriver: true };
@@ -368,7 +370,7 @@ export default function StoryViewerScreen() {
     turning.current = true;
     setFlipping(true);
     const out = direction === 'previous' ? -1 : 1;
-    Animated.timing(turn, { toValue: out, ...turnInOut }).start(({ finished }) => {
+    Animated.timing(turn, { toValue: out, ...turnOut }).start(({ finished }) => {
       if (!finished) {
         turning.current = false;
         setFlipping(false);
@@ -376,7 +378,7 @@ export default function StoryViewerScreen() {
       }
       run();
       turn.setValue(-out);
-      Animated.timing(turn, { toValue: 0, ...turnInOut }).start(() => {
+      Animated.timing(turn, { toValue: 0, ...turnIn }).start(() => {
         turning.current = false;
         setFlipping(false);
       });
@@ -871,15 +873,13 @@ export default function StoryViewerScreen() {
     0.9
   );
 
-  // The whole page rides the front face of a cube. Only a person change moves
-  // `turn`; a slide change inside one person leaves it at 0, so those stay
-  // instant cuts. Dragging left (positive turn) turns the page toward the next
-  // person and the new slide arrives from the right.
+  // The whole page slides sideways. Only a person change moves `turn`; a slide
+  // change inside one person leaves it at 0, so those stay instant cuts.
+  // Dragging left (positive turn) moves the page toward the next person and
+  // the new slide arrives from the right.
   const turnTransform = {
     transform: [
-      { perspective: 1100 },
-      { translateX: turn.interpolate({ inputRange: [-1, 0, 1], outputRange: [width * 0.35, 0, -width * 0.35] }) },
-      { rotateY: turn.interpolate({ inputRange: [-1, 0, 1], outputRange: ['90deg', '0deg', '-90deg'] }) },
+      { translateX: turn.interpolate({ inputRange: [-1, 0, 1], outputRange: [width, 0, -width] }) },
     ],
   };
 
