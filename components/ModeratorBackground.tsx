@@ -38,8 +38,11 @@ function withAlpha(color: string, alpha: number): string {
  */
 export function ModeratorBackground({
   variant = MODERATOR_BACKGROUND,
+  fullHeight = false,
 }: {
   variant?: ModeratorBackgroundVariant;
+  /** Cover the whole screen instead of the top 55%. Moderator screens keep the default. */
+  fullHeight?: boolean;
 }) {
   const theme: ThemeColors = useTheme();
   const { glow, glowTwo } = VARIANTS[variant];
@@ -63,7 +66,7 @@ export function ModeratorBackground({
         locations={[0, 0.55, 1]}
         start={{ x: 1, y: 0 }}
         end={{ x: 0, y: 1 }}
-        style={styles.veil}
+        style={fullHeight ? styles.veilFull : styles.veil}
       />
     </View>
   );
@@ -71,4 +74,5 @@ export function ModeratorBackground({
 
 const styles = StyleSheet.create({
   veil: { position: 'absolute', left: 0, right: 0, top: 0, height: '55%' },
+  veilFull: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 },
 });

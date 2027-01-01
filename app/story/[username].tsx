@@ -10,9 +10,11 @@
  * The segment is resolved as a story id first, then as a username, so both
  * link shapes land here. `utils/deepLink.ts` maps every one to this screen.
  *
- * Controls: tap right = next, tap left = previous, hold = pause, swipe down =
- * close, swipe up on a link story = open the link. Progress is data, not an
- * animation, so a video and a photo share the same bar.
+ * Controls follow Instagram: tap right = next slide or next person, tap left =
+ * previous slide or the previous person's last slide, hold = pause and hide
+ * the UI, swipe left/right = next/previous person with a 3D cube turn, swipe
+ * down or X = close, swipe up = open a link or focus the reply box. Progress
+ * is data, not an animation, so a video and a photo share the same bar.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
@@ -26,6 +28,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import {
   Animated,
+  Easing,
   Image,
   Keyboard,
   KeyboardAvoidingView,
@@ -57,7 +60,7 @@ import { ModerationDeleteDialog } from '@/components/posts/ModerationDeleteDialo
 import { useStaffStore } from '@/store/staffStore';
 import { isApiConfigured } from '@/lib/config';
 import { isStorySeen, liveStories, orderStoryQueue, type StoryQueueEntry } from '@/lib/storyNavigation';
-import { ownerEnd, swipeNextUser, swipePreviousUser, tapNext, tapPrevious, type ViewerMove } from '@/lib/storyViewerNav';
+import { ownerEnd, ownerStart, swipeNextUser, swipePreviousUser, tapNext, tapPrevious, type ViewerMove } from '@/lib/storyViewerNav';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { FilterOverlay } from '@/components/filters/FilteredLayer';
 import { findBuiltIn } from '@/config/filters';
@@ -180,12 +183,10 @@ export default function StoryViewerScreen() {
       seen: seenNow,
       isEligible: storyAllowed,
     });
-    const fullQueue = [...own, ...followed];
-    // A story opened from one account's ring (or your own) plays only that
-    // account's slides, then closes. It never jumps to another AI character or
-    // friend when the last slide ends.
-    const openedOwner = raw && (raw === me || following.includes(raw)) ? raw : null;
-    return openedOwner ? fullQueue.filter((entry) => entry.owner === openedOwner) : fullQueue;
+    // The viewer walks the same order as the story tray: your story first,
+    // then unseen people, then seen people. Finishing a person's last slide
+    // moves on to the next person in this list.
+    return [...own, ...followed];
     // Seen changes alone must not reorder the open queue. It rebuilds next open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storiesByUser, me, following, storyAllowed, routeKey]);
@@ -250,6 +251,11 @@ export default function StoryViewerScreen() {
   // The rows load when the sheet opens; the count is already in the feed.
   const viewCount = Math.max(story?.viewers.length ?? 0, story?.viewCount ?? 0);
   const fade = useRef(new Animated.Value(1)).current;
+  // 0 = page in place; 1 or -1 = page one screen width away while the person changes.
+  const turn = useRef(new Animated.Value(0)).current;
+  const turning = useRef(false);
+  const [flipping, setFlipping] = useState(false);
+  const replyInputRef = useRef<TextInput>(null);
   const elapsed = useRef(0);
   const held = useRef(false);
   const closed = useRef(false);
@@ -343,12 +349,42 @@ export default function StoryViewerScreen() {
   const mediaError = errorToken === slideToken;
   const timedSlide = story?.kind !== 'video';
 
-  // Seen is recorded when the viewer leaves a slide, so a quick tap still counts.
-  // A slide that could not load was never seen, so leaving it does not count.
-  const markCurrentSeen = () => {
-    if (!story || !canViewStory || mediaError) return;
-    markSeen(story.id);
-    if (story.username !== me) useStoryViewersStore.getState().markSeen(story.id);
+  // Smooth slide when the viewer moves to another person, like Instagram.
+  // The outgoing page slides out, the new slide mounts just off the opposite
+  // edge and slides in, so the change looks like one smooth move with no flip
+  // and no black frame.
+  const turnTo = (direction: 'next' | 'previous' | 'skip', run: () => void) => {
+    if (turning.current) return;
+    turning.current = true;
+    setFlipping(true);
+    const out = direction === 'previous' ? -1 : 1;
+    Animated.timing(turn, { toValue: out, duration: 140, easing: Easing.in(Easing.quad), useNativeDriver: true }).start(() => {
+      run();
+      turn.setValue(-out);
+      Animated.timing(turn, { toValue: 0, duration: 230, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(() => {
+        turning.current = false;
+        setFlipping(false);
+      });
+    });
+  };
+
+  // A story counts as seen when it finishes or the viewer moves past it.
+  // Leaving in the middle or going back leaves it unseen, so the next tap on
+  // the ring resumes at that story. A slide that failed to load is not seen.
+  const markStorySeen = (entry: StoryQueueEntry<Story> | undefined, past = false) => {
+    if (!entry || !canViewStory) return;
+    if (!past && entry.story.id === story?.id && mediaError) return;
+    openedCountRef.current += 1;
+    markSeen(entry.story.id);
+    if (entry.story.username !== me) useStoryViewersStore.getState().markSeen(entry.story.id);
+  };
+
+  // Swipe left skips past the rest of this person's stories: the whole run
+  // counts as seen, so the ring turns grey and the next open starts fresh.
+  const markOwnerPastSeen = () => {
+    if (queueIndex < 0 || queueIndex >= queue.length) return;
+    const end = ownerEnd(queue, queueIndex);
+    for (let at = queueIndex; at <= end; at += 1) markStorySeen(queue[at], true);
   };
 
   const restartSlide = () => {
@@ -357,9 +393,11 @@ export default function StoryViewerScreen() {
     setSlideRound((round) => round + 1);
   };
 
-  const applyMove = (move: ViewerMove) => {
+  const applyMove = (move: ViewerMove, direction: 'next' | 'previous' | 'skip' = 'next') => {
+    if (turning.current) return;
+    if (direction === 'skip') markOwnerPastSeen();
+    else if (direction === 'next') markStorySeen(queue[queueIndex]);
     if (move.kind === 'close') {
-      markCurrentSeen();
       close();
       return;
     }
@@ -367,16 +405,22 @@ export default function StoryViewerScreen() {
       restartSlide();
       return;
     }
-    markCurrentSeen();
+    const fromOwner = queue[queueIndex]?.owner;
+    const toOwner = queue[move.index]?.owner;
+    if (fromOwner && toOwner && fromOwner !== toOwner) {
+      turnTo(direction, () => setQueueIndex(move.index));
+      return;
+    }
     setQueueIndex(move.index);
   };
 
-  // Tap right: next slide. Tap left: previous slide. The end of the last
-  // person's slides closes the viewer.
-  const next = () => applyMove(tapNext(queue, queueIndex));
-  const previous = () => applyMove(tapPrevious(queue, queueIndex));
-  const nextUser = () => applyMove(swipeNextUser(queue, queueIndex));
-  const previousUser = () => applyMove(swipePreviousUser(queue, queueIndex));
+  // Tap right: next slide (or the next person's first slide). Tap left:
+  // previous slide (or the previous person's last slide). The end of the last
+  // person closes the viewer. Swipe left/right jumps a whole person at a time.
+  const next = () => applyMove(tapNext(queue, queueIndex), 'next');
+  const previous = () => applyMove(tapPrevious(queue, queueIndex), 'previous');
+  const nextUser = () => applyMove(swipeNextUser(queue, queueIndex), 'skip');
+  const previousUser = () => applyMove(swipePreviousUser(queue, queueIndex), 'previous');
 
   // Reset the bar when the slide changes. Runs before the timer effect below.
   useEffect(() => {
@@ -388,7 +432,7 @@ export default function StoryViewerScreen() {
   const barMs = storyPlaybackDuration(story);
 
   useEffect(() => {
-    if (!focused || !story || !canViewStory || isPaused || moreOpen || viewersOpen || shareOpen || !mediaReady || !timedSlide) return;
+    if (!focused || !story || !canViewStory || isPaused || flipping || moreOpen || viewersOpen || shareOpen || !mediaReady || !timedSlide) return;
     const startedAt = Date.now() - elapsed.current;
     const timer = setInterval(() => {
       elapsed.current = Date.now() - startedAt;
@@ -402,26 +446,13 @@ export default function StoryViewerScreen() {
     return () => clearInterval(timer);
     // `next` closes over the current index; index is in the deps.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slideToken, barMs, isPaused, index, canViewStory, moreOpen, viewersOpen, shareOpen, focused, mediaReady, timedSlide]);
-
-  // Seen only after this story has actually played in the open viewer. No
-  // other story from the same account becomes seen here. A slide counts as
-  // seen only when its photo or video is on screen: a video that is still
-  // loading or failed is not seen, so the next open starts at that slide.
-  useEffect(() => {
-    if (!focused || !story || !canViewStory || isPaused || moreOpen || viewersOpen || shareOpen || !mediaReady || mediaError) return;
-    const timer = setTimeout(() => {
-      openedCountRef.current += 1;
-      markSeen(story.id);
-      if (story.username !== me) useStoryViewersStore.getState().markSeen(story.id);
-    }, 1000);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [story?.id, slideToken, mediaReady, mediaError, markSeen, me, canViewStory, focused, isPaused, moreOpen, viewersOpen, shareOpen]);
+  }, [slideToken, barMs, isPaused, flipping, index, canViewStory, moreOpen, viewersOpen, shareOpen, focused, mediaReady, timedSlide]);
 
   const linkSticker = story?.stickers.find((sticker) => sticker.type === 'link');
 
   // The gesture handlers are created once; the refs keep the current queue moves.
+  const canReplyRef = useRef(false);
+  canReplyRef.current = canReply;
   const nextRef = useRef(next);
   nextRef.current = next;
   const nextUserRef = useRef(nextUser);
@@ -436,15 +467,18 @@ export default function StoryViewerScreen() {
     return () => clearTimeout(timer);
   }, [mediaError, slideToken]);
 
-  // Preload the next slide and the next person's first slide, so a tap or an
-  // automatic advance shows its picture at once.
+  // Preload the next slide, the previous one, the next person's first slide
+  // and the previous person's last slide, so a tap, an automatic advance or
+  // a cube turn shows the picture at once.
   useEffect(() => {
     if (queueIndex < 0) return;
     const after = queueIndex + 1 < queue.length ? queueIndex + 1 : -1;
     const before = queueIndex > 0 ? queueIndex - 1 : -1;
     const end = ownerEnd(queue, queueIndex);
     const nextPerson = end + 1 < queue.length ? end + 1 : -1;
-    for (const at of [after, before, nextPerson]) {
+    const start = ownerStart(queue, queueIndex);
+    const previousPerson = start > 0 ? start - 1 : -1;
+    for (const at of [after, before, nextPerson, previousPerson]) {
       const uri = at >= 0 ? queue[at].story.image : undefined;
       if (uri) void Image.prefetch(uri).catch(() => {});
     }
@@ -453,8 +487,9 @@ export default function StoryViewerScreen() {
   const swipe = useMemo(
     () =>
       PanResponder.create({
+        // A tap with a small finger move stays a tap; a real swipe starts here.
         onMoveShouldSetPanResponder: (_event, gesture) =>
-          Math.abs(gesture.dy) > 12 || Math.abs(gesture.dx) > 14,
+          Math.abs(gesture.dy) > 18 || Math.abs(gesture.dx) > 24,
         onPanResponderMove: (_event, gesture) => {
           if (gesture.dy > 0) {
             fade.setValue(Math.max(0.35, 1 - gesture.dy / 320));
@@ -466,17 +501,20 @@ export default function StoryViewerScreen() {
             Animated.timing(fade, { toValue: 0, duration: 150, useNativeDriver: true }).start(close);
             return;
           }
-          if (gesture.dy < -90 && linkSticker?.type === 'link') {
-            Linking.openURL(linkSticker.url).catch(() => flash('Could not open the link'));
+          // Swipe up: open a link sticker, or focus the reply box to react.
+          if (gesture.dy < -70 && Math.abs(gesture.dy) > Math.abs(gesture.dx)) {
+            if (linkSticker?.type === 'link') {
+              Linking.openURL(linkSticker.url).catch(() => flash('Could not open the link'));
+            } else if (canReplyRef.current) {
+              replyInputRef.current?.focus();
+            }
           }
-          // Swipe left: the next person. Swipe right: the one before.
+          // Swipe left: the next person, even with stories left. Swipe right:
+          // the person before. applyMove runs the cube turn and the marks.
           if (Math.abs(gesture.dx) > 70 && Math.abs(gesture.dx) > Math.abs(gesture.dy)) {
-            const step = gesture.dx < 0 ? 1 : -1;
-            Animated.timing(fade, { toValue: 0, duration: 110, useNativeDriver: true }).start(() => {
-              if (step === 1) nextUserRef.current();
-              else previousUserRef.current();
-              Animated.timing(fade, { toValue: 1, duration: 170, useNativeDriver: true }).start();
-            });
+            fade.setValue(1);
+            if (gesture.dx < 0) nextUserRef.current();
+            else previousUserRef.current();
             return;
           }
           Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
@@ -762,9 +800,16 @@ export default function StoryViewerScreen() {
     0.9
   );
 
+  // The whole page slides sideways when the viewer moves to another person.
+  const turnTransform = {
+    transform: [
+      { translateX: turn.interpolate({ inputRange: [-1, 0, 1], outputRange: [-width, 0, width] }) },
+    ],
+  };
+
   return (
     <Animated.View
-      style={[styles.screen, { opacity: fade }]}
+      style={[styles.screen, { opacity: fade }, turnTransform]}
       {...swipe.panHandlers}>
       <StatusBar style="light" />
       <View style={[StyleSheet.absoluteFill, filterStyle(storyParams)]}>
@@ -775,7 +820,7 @@ export default function StoryViewerScreen() {
           duration={story.kind === 'video' || story.kind === 'boomerang' ? undefined : barMs / 1000}
           playing={focused && !muted && !isPaused && !moreOpen && !viewersOpen && !shareOpen} /> : null}
         <StoryMedia key={slideToken} story={story} muted={muted} volume={story.videoVolume ?? 1}
-          paused={!focused || isPaused || moreOpen || viewersOpen || shareOpen}
+          paused={!focused || isPaused || flipping || moreOpen || viewersOpen || shareOpen}
           onReady={() => setReadyToken(slideToken)}
           onError={() => setErrorToken(slideToken)}
           onProgress={(positionMs, durationMs) => { if (durationMs > 0) setProgress(Math.min(1, positionMs / durationMs)); }}
@@ -1013,6 +1058,7 @@ export default function StoryViewerScreen() {
           <View style={styles.replyRow}>
             <View style={[styles.replyBox, { height: width < 380 ? 40 : width > 430 ? 48 : 44 }]}>
               <TextInput
+                ref={replyInputRef}
                 value={reply}
                 onChangeText={setReply}
                 onFocus={() => setPaused(true)}
