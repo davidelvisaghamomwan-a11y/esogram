@@ -25,7 +25,7 @@ import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import {
   Animated,
   Easing,
@@ -268,6 +268,8 @@ export default function StoryViewerScreen() {
   const sendingReply = useRef(false);
   const aiTimers = useRef<ReturnType<typeof setInterval>[]>([]);
   const alive = useRef(true);
+  // True from the moment a person turn changes the slide until the new slide is drawn.
+  const pendingSettle = useRef(false);
 
   // Ask the Worker once for staff rights when the options sheet opens.
   useEffect(() => {
@@ -386,12 +388,22 @@ export default function StoryViewerScreen() {
 
   // The incoming page is now in place: swap the current index and remove the
   // second page in the same render, so nothing moves on screen at that point.
-  const finishTurn = (run: (() => void) | null, finished: boolean) => {
-    if (finished && run) run();
+  // The snap back to rest waits until React has drawn the new slide (see the
+  // layout effect below). Resetting `turn` on the UI thread first showed the
+  // old slide for a frame, which looked like a jump.
+  const settleRest = () => {
     clearNeighbor();
     turn.setValue(0);
     turning.current = false;
     setFlipping(false);
+  };
+  const finishTurn = (run: (() => void) | null, finished: boolean) => {
+    if (finished && run) {
+      pendingSettle.current = true;
+      run();
+      return;
+    }
+    settleRest();
   };
 
   // Tap, auto-advance or a swipe commit: show the other person's page first,
@@ -493,11 +505,21 @@ export default function StoryViewerScreen() {
   const nextUser = (drag?: DragTurn) => applyMove(swipeNextUser(queue, queueIndex), 'skip', drag);
   const previousUser = (drag?: DragTurn) => applyMove(swipePreviousUser(queue, queueIndex), 'previous', drag);
 
-  // Reset the bar when the slide changes. Runs before the timer effect below.
-  useEffect(() => {
+  // Reset the bar when the slide changes. Layout effect: the bar is cleared
+  // before the new slide is painted, so the old person's bar never shows.
+  useLayoutEffect(() => {
     elapsed.current = 0;
     setProgress(0);
   }, [slideToken]);
+
+  // A person turn changed the slide: now that it is drawn, snap the pages back to rest.
+  useLayoutEffect(() => {
+    if (!pendingSettle.current) return;
+    pendingSettle.current = false;
+    settleRest();
+    // settleRest only uses refs and stable setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queueIndex]);
 
   // Keep playback and the progress bar in step with the saved Story duration.
   const barMs = storyPlaybackDuration(story);
@@ -615,9 +637,8 @@ export default function StoryViewerScreen() {
               else previousUserRef.current({ target, velocity });
               return;
             }
-            Animated.spring(turn, { toValue: 0, velocity: clampVelocity(velocity), ...springTurn }).start(({ finished }) =>
-              finishTurn(null, finished)
-            );
+            // Use settleTurn so the spring back also blocks taps until it ends.
+            settleTurn(0, velocity);
             Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
             return;
           }
@@ -625,7 +646,7 @@ export default function StoryViewerScreen() {
           Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
         },
         onPanResponderTerminate: () => {
-          Animated.spring(turn, { toValue: 0, ...springTurn }).start(({ finished }) => finishTurn(null, finished));
+          settleTurn(0, 0);
           Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
         },
       }),
