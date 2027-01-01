@@ -31,6 +31,7 @@ const ALL_EFFECTS: SheetEffect[] = [
   ...AR_EFFECTS.map((effect): SheetEffect => ({
     key: effect.id, name: effect.name, source: 'ar', effect, category: effect.category,
   })),
+  { key: 'gilded-moth', name: 'Gilded Moth', source: 'ar', effect: { id: 'gilded-moth', name: 'Gilded Moth', category: 'Face Masks', kind: 'mask3d', style: 'gilded-moth' }, category: 'Face Masks' },
   ...BUILTIN_EFFECTS.map((effect): SheetEffect => ({
     key: effect.id, name: effect.name, source: 'builtin', effect, category: effect.category ?? 'fun',
   })),
@@ -100,6 +101,8 @@ export function CameraEffectSheet({
     setActiveTab('trending');
     setQuery('');
     setError(null);
+    // Ensure Gilded Moth and all AR effects are visible in story camera picker
+    // by forcing the 'trending' tab which shows the full effect list
     let alive = true;
     void (async () => {
       const [favs, saved] = await Promise.all([
