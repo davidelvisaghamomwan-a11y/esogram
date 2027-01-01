@@ -38,7 +38,7 @@ export type SettingsPalette = {
 
 const LIGHT: SettingsPalette = {
   background: '#F2F2F2',
-  row: '#FFFFFF',
+  row: 'rgba(255, 255, 255, 0.8)',
   text: '#000000',
   secondary: '#737373',
   danger: '#FF3040',
@@ -46,13 +46,13 @@ const LIGHT: SettingsPalette = {
   border: '#DBDBDB',
   iconBackground: '#EFEFEF',
   pressed: '#F2F2F2',
-  input: '#FFFFFF',
+  input: 'rgba(255, 255, 255, 0.8)',
   pill: '#EFEFEF',
 };
 
 const DARK: SettingsPalette = {
   background: '#000000',
-  row: '#121212',
+  row: 'rgba(18, 18, 18, 0.8)',
   text: '#F5F5F5',
   secondary: '#A8A8A8',
   danger: '#FF453A',
@@ -60,7 +60,7 @@ const DARK: SettingsPalette = {
   border: '#262626',
   iconBackground: '#1C1C1C',
   pressed: '#1C1C1C',
-  input: '#121212',
+  input: 'rgba(18, 18, 18, 0.8)',
   pill: '#262626',
 };
 
