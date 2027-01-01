@@ -185,11 +185,11 @@ export function CameraEffectSheet({
     setBusyKey(entry.key);
     try {
       const pkg = entry.key === GILDED_MOTH_ID
-        ? (() => downloadArEffect(GILDED_MOTH_ENGINE_SOURCE).then((enginePackage) => ({
+        ? await downloadArEffect(GILDED_MOTH_ENGINE_SOURCE).then((enginePackage) => ({
             ...enginePackage,
             effect: GILDED_MOTH_EFFECT,
             manifest: GILDED_MOTH_MANIFEST,
-          })))()
+          }))
         : await downloadArEffect(entry.effect);
       if (!aliveRef.current) return;
       if (entry.key !== GILDED_MOTH_ID) {
