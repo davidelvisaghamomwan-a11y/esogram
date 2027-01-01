@@ -333,8 +333,10 @@ export default function StoryViewerScreen() {
     goBack('/home');
   };
 
-  // One slide token per slide showing: a new slide or a replay gets a new token.
-  const slideToken = `${story?.id ?? ''}:${slideRound}`;
+  // One slide token per slide showing: a new slide, a tap back to a slide
+  // seen before, or a replay gets a new token. A failed load on an earlier
+  // visit must not mark the slide as failed when the viewer returns to it.
+  const slideToken = `${queueIndex}:${story?.id ?? ''}:${slideRound}`;
   const mediaUri = story ? (story.kind === 'video' || story.kind === 'boomerang' ? story.video : story.image) : undefined;
   const awaitsMedia = Boolean(story) && story?.kind !== 'text' && Boolean(mediaUri);
   const mediaReady = !awaitsMedia || readyToken === slideToken;
@@ -342,8 +344,9 @@ export default function StoryViewerScreen() {
   const timedSlide = story?.kind !== 'video';
 
   // Seen is recorded when the viewer leaves a slide, so a quick tap still counts.
+  // A slide that could not load was never seen, so leaving it does not count.
   const markCurrentSeen = () => {
-    if (!story || !canViewStory) return;
+    if (!story || !canViewStory || mediaError) return;
     markSeen(story.id);
     if (story.username !== me) useStoryViewersStore.getState().markSeen(story.id);
   };
@@ -402,9 +405,11 @@ export default function StoryViewerScreen() {
   }, [slideToken, barMs, isPaused, index, canViewStory, moreOpen, viewersOpen, shareOpen, focused, mediaReady, timedSlide]);
 
   // Seen only after this story has actually played in the open viewer. No
-  // other story from the same account becomes seen here.
+  // other story from the same account becomes seen here. A slide counts as
+  // seen only when its photo or video is on screen: a video that is still
+  // loading or failed is not seen, so the next open starts at that slide.
   useEffect(() => {
-    if (!focused || !story || !canViewStory || isPaused || moreOpen || viewersOpen || shareOpen) return;
+    if (!focused || !story || !canViewStory || isPaused || moreOpen || viewersOpen || shareOpen || !mediaReady || mediaError) return;
     const timer = setTimeout(() => {
       openedCountRef.current += 1;
       markSeen(story.id);
@@ -412,7 +417,7 @@ export default function StoryViewerScreen() {
     }, 1000);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [story?.id, markSeen, me, canViewStory, focused, isPaused, moreOpen, viewersOpen, shareOpen]);
+  }, [story?.id, slideToken, mediaReady, mediaError, markSeen, me, canViewStory, focused, isPaused, moreOpen, viewersOpen, shareOpen]);
 
   const linkSticker = story?.stickers.find((sticker) => sticker.type === 'link');
 
@@ -436,9 +441,10 @@ export default function StoryViewerScreen() {
   useEffect(() => {
     if (queueIndex < 0) return;
     const after = queueIndex + 1 < queue.length ? queueIndex + 1 : -1;
+    const before = queueIndex > 0 ? queueIndex - 1 : -1;
     const end = ownerEnd(queue, queueIndex);
     const nextPerson = end + 1 < queue.length ? end + 1 : -1;
-    for (const at of [after, nextPerson]) {
+    for (const at of [after, before, nextPerson]) {
       const uri = at >= 0 ? queue[at].story.image : undefined;
       if (uri) void Image.prefetch(uri).catch(() => {});
     }
