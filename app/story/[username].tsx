@@ -251,7 +251,7 @@ export default function StoryViewerScreen() {
   // The rows load when the sheet opens; the count is already in the feed.
   const viewCount = Math.max(story?.viewers.length ?? 0, story?.viewCount ?? 0);
   const fade = useRef(new Animated.Value(1)).current;
-  // 0 = flat page; 1 or -1 = edge-on while the cube turn swaps the person.
+  // 0 = page in place; 1 or -1 = page one screen width away while the person changes.
   const turn = useRef(new Animated.Value(0)).current;
   const turning = useRef(false);
   const [flipping, setFlipping] = useState(false);
@@ -349,18 +349,19 @@ export default function StoryViewerScreen() {
   const mediaError = errorToken === slideToken;
   const timedSlide = story?.kind !== 'video';
 
-  // 3D cube turn when the viewer moves to another person, like Instagram.
-  // The outgoing page turns edge-on, the new slide mounts at edge-on and
-  // turns in, so no black frame shows between people.
+  // Smooth slide when the viewer moves to another person, like Instagram.
+  // The outgoing page slides out, the new slide mounts just off the opposite
+  // edge and slides in, so the change looks like one smooth move with no flip
+  // and no black frame.
   const turnTo = (direction: 'next' | 'previous' | 'skip', run: () => void) => {
     if (turning.current) return;
     turning.current = true;
     setFlipping(true);
     const out = direction === 'previous' ? -1 : 1;
-    Animated.timing(turn, { toValue: out, duration: 150, easing: Easing.out(Easing.quad), useNativeDriver: true }).start(() => {
+    Animated.timing(turn, { toValue: out, duration: 140, easing: Easing.in(Easing.quad), useNativeDriver: true }).start(() => {
       run();
       turn.setValue(-out);
-      Animated.timing(turn, { toValue: 0, duration: 190, easing: Easing.out(Easing.quad), useNativeDriver: true }).start(() => {
+      Animated.timing(turn, { toValue: 0, duration: 230, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(() => {
         turning.current = false;
         setFlipping(false);
       });
@@ -799,12 +800,10 @@ export default function StoryViewerScreen() {
     0.9
   );
 
-  // The whole page sits on a cube face: a horizontal move turns it in 3D.
+  // The whole page slides sideways when the viewer moves to another person.
   const turnTransform = {
     transform: [
-      { perspective: 1100 },
-      { translateX: turn.interpolate({ inputRange: [-1, 0, 1], outputRange: [-width * 0.35, 0, width * 0.35] }) },
-      { rotateY: turn.interpolate({ inputRange: [-1, 0, 1], outputRange: ['90deg', '0deg', '-90deg'] }) },
+      { translateX: turn.interpolate({ inputRange: [-1, 0, 1], outputRange: [-width, 0, width] }) },
     ],
   };
 

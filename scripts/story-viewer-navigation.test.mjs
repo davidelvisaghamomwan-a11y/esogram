@@ -89,11 +89,12 @@ test('a slide is marked seen only when it finishes or is skipped past, and the r
   assert.match(home, /seen: visible\.every\(\(story\) => Boolean\(seenStories\[story\.id\]/);
 });
 
-test('the viewer walks the full tray queue and turns in 3D between people', () => {
+test('the viewer walks the full tray queue and slides smoothly between people', () => {
   assert.ok(viewer.includes('return [...own, ...followed];'), 'the viewer queue is the full tray queue');
   assert.ok(!viewer.includes('entry.owner === openedOwner'), 'the viewer does not stop at one person');
-  assert.ok(viewer.includes('turnTo(direction, () => setQueueIndex(move.index))'), 'another person turns the page');
-  assert.ok(viewer.includes('rotateY: turn.interpolate'), 'the turn is a 3D cube rotation');
+  assert.ok(viewer.includes('turnTo(direction, () => setQueueIndex(move.index))'), 'another person slides the page');
+  assert.ok(viewer.includes('translateX: turn.interpolate'), 'the move is a horizontal slide');
+  assert.ok(!viewer.includes('rotateY'), 'the move is not a flip');
   assert.ok(viewer.includes('ownerStart(queue, queueIndex)'), 'the previous person slide is preloaded');
 });
 
