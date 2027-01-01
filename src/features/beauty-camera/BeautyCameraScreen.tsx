@@ -58,6 +58,33 @@ const LIPSTICK_PRESETS = [
 
 const BLUSH_COLOR = "#F08080";
 const MAX_TRACKED_FACES = 4;
+const MAX_SINGLE_FACE_ZOOM = 1.2;
+const PAN_DEAD_ZONE_X = 0.12;
+const PAN_DEAD_ZONE_Y = 0.10;
+const MAX_PAN_X_FRACTION = 0.08;
+const MAX_PAN_Y_FRACTION = 0.06;
+
+function clamp(value: number, min: number, max: number): number {
+  "worklet";
+  return Math.max(min, Math.min(max, value));
+}
+
+function criticallyDampedStep(
+  current: number,
+  velocity: number,
+  target: number,
+  deltaSeconds: number,
+  angularFrequency: number,
+): { position: number; velocity: number } {
+  "worklet";
+  const displacement = current - target;
+  const decay = Math.exp(-angularFrequency * deltaSeconds);
+  const step = (velocity + angularFrequency * displacement) * deltaSeconds;
+  return {
+    position: target + (displacement + step) * decay,
+    velocity: (velocity - angularFrequency * step) * decay,
+  };
+}
 
 interface FaceLandmarkDetectionNative {
   createDetector: (
@@ -171,6 +198,15 @@ export function BeautyCameraScreen({
   const landmarksVal = useSharedValue<NormalizedLandmark[][]>(landmarks ? [landmarks] : []);
   const detectorHandleVal = useSharedValue<number | null>(null);
   const lastDetectionAtVal = useSharedValue(0);
+  const zoomVal = useSharedValue(1);
+  const zoomVelocityVal = useSharedValue(0);
+  const panXVal = useSharedValue(0);
+  const panXVelocityVal = useSharedValue(0);
+  const panYVal = useSharedValue(0);
+  const panYVelocityVal = useSharedValue(0);
+  const lastFrameAtVal = useSharedValue(0);
+  const fpsWindowStartVal = useSharedValue(0);
+  const fpsFrameCountVal = useSharedValue(0);
 
   smoothingVal.value = smoothing;
   lipstickOpacityVal.value = lipstickOpacity;
@@ -427,9 +463,118 @@ export function BeautyCameraScreen({
       const width = isLandscape ? frame.height : frame.width;
       const height = isLandscape ? frame.width : frame.height;
 
+      const now = Date.now();
+      const elapsedMs = lastFrameAtVal.value > 0 ? now - lastFrameAtVal.value : 33;
+      const deltaSeconds = clamp(elapsedMs / 1000, 1 / 120, 1 / 15);
+      lastFrameAtVal.value = now;
+
+      // A single face drives a restrained crop zoom. Larger face bounds mean
+      // the person is closer, so the requested zoom decreases toward 1x.
+      let targetZoom = 1;
+      let targetPanX = 0;
+      let targetPanY = 0;
+      const faces = landmarksVal.value;
+      if (faces.length === 1) {
+        const bounds = getRegionBounds(faces[0], FACE_OVAL_INDICES, {
+          width,
+          height,
+          mirror: false,
+          rotationDegrees: 0,
+        });
+        if (bounds) {
+          const faceHeight = (bounds.radiusY / 0.65) / height;
+          targetZoom = clamp(
+            MAX_SINGLE_FACE_ZOOM - Math.max(0, faceHeight - 0.18) * 0.606,
+            1,
+            MAX_SINGLE_FACE_ZOOM,
+          );
+
+          const offsetX = bounds.center.x / width - 0.5;
+          const offsetY = bounds.center.y / height - 0.5;
+          if (Math.abs(offsetX) > PAN_DEAD_ZONE_X) {
+            const excess = offsetX - Math.sign(offsetX) * PAN_DEAD_ZONE_X;
+            targetPanX = clamp(
+              -excess * width * 0.5,
+              -width * MAX_PAN_X_FRACTION,
+              width * MAX_PAN_X_FRACTION,
+            );
+          } else {
+            targetPanX = panXVal.value;
+          }
+          if (Math.abs(offsetY) > PAN_DEAD_ZONE_Y) {
+            const excess = offsetY - Math.sign(offsetY) * PAN_DEAD_ZONE_Y;
+            targetPanY = clamp(
+              -excess * height * 0.5,
+              -height * MAX_PAN_Y_FRACTION,
+              height * MAX_PAN_Y_FRACTION,
+            );
+          } else {
+            targetPanY = panYVal.value;
+          }
+        }
+      }
+      // With two to four faces, target the untouched camera framing. No
+      // multi-face zoom or auto-centering is calculated.
+      const zoomStep = criticallyDampedStep(
+        zoomVal.value,
+        zoomVelocityVal.value,
+        targetZoom,
+        deltaSeconds,
+        12,
+      );
+      zoomVal.value = zoomStep.position;
+      zoomVelocityVal.value = zoomStep.velocity;
+      const panXStep = criticallyDampedStep(
+        panXVal.value,
+        panXVelocityVal.value,
+        targetPanX,
+        deltaSeconds,
+        9,
+      );
+      panXVal.value = panXStep.position;
+      panXVelocityVal.value = panXStep.velocity;
+      const panYStep = criticallyDampedStep(
+        panYVal.value,
+        panYVelocityVal.value,
+        targetPanY,
+        deltaSeconds,
+        9,
+      );
+      panYVal.value = panYStep.position;
+      panYVelocityVal.value = panYStep.velocity;
+
+      // One-second rolling processing-rate measurement. This is the camera
+      // frame-processing FPS, not the display refresh rate.
+      if (fpsWindowStartVal.value === 0) {
+        fpsWindowStartVal.value = now;
+        fpsFrameCountVal.value = 0;
+      }
+      fpsFrameCountVal.value += 1;
+      if (now - fpsWindowStartVal.value >= 1000) {
+        const measuredFps =
+          (fpsFrameCountVal.value * 1000) / (now - fpsWindowStartVal.value);
+        console.log(
+          "[NaturalBeauty] processing FPS:",
+          measuredFps.toFixed(1),
+          "faces:",
+          faces.length,
+        );
+        fpsWindowStartVal.value = now;
+        fpsFrameCountVal.value = 0;
+      }
+
+      const zoom = zoomVal.value;
+      frame.save();
+      frame.translate(
+        (1 - zoom) * width * 0.5 + panXVal.value,
+        (1 - zoom) * height * 0.5 + panYVal.value,
+      );
+      frame.scale(zoom, zoom);
+      frame.render();
       renderBeautyEffects(frame, width, height, (paint) => {
         frame.render(paint);
       });
+      frame.restore();
     },
     [skinEffect],
   );
