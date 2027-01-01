@@ -287,117 +287,117 @@ export function BeautyCameraScreen({
       const faceLandmarks = detectedFaces[faceIndex];
       if (!faceLandmarks || faceLandmarks.length < 468) continue;
 
-    const faceOvalPts = getPolygonPoints(faceLandmarks, FACE_OVAL_INDICES, opts);
-    const faceOvalPath = buildClosedPath(faceOvalPts);
+      const faceOvalPts = getPolygonPoints(faceLandmarks, FACE_OVAL_INDICES, opts);
+      const faceOvalPath = buildClosedPath(faceOvalPts);
 
-    const outerLipsPts = getPolygonPoints(
-      faceLandmarks,
-      OUTER_LIPS_INDICES,
-      opts,
-    );
-    const innerLipsPts = getPolygonPoints(
-      faceLandmarks,
-      INNER_LIPS_INDICES,
-      opts,
-    );
-    const outerLipsPath = buildClosedPath(outerLipsPts);
-    const innerLipsPath = buildClosedPath(innerLipsPts);
-
-    // 1. Skin smoothing inside face oval, keeping eyes, brows, and lips sharp
-    if (skinEffect && faceOvalPath && smoothingVal.value > 0.01) {
-      const leftEyePath = buildClosedPath(
-        getPolygonPoints(faceLandmarks, LEFT_EYE_INDICES, opts),
+      const outerLipsPts = getPolygonPoints(
+        faceLandmarks,
+        OUTER_LIPS_INDICES,
+        opts,
       );
-      const rightEyePath = buildClosedPath(
-        getPolygonPoints(faceLandmarks, RIGHT_EYE_INDICES, opts),
+      const innerLipsPts = getPolygonPoints(
+        faceLandmarks,
+        INNER_LIPS_INDICES,
+        opts,
       );
-      const leftBrowPath = buildClosedPath(
-        getPolygonPoints(faceLandmarks, LEFT_EYEBROW_INDICES, opts),
-      );
-      const rightBrowPath = buildClosedPath(
-        getPolygonPoints(faceLandmarks, RIGHT_EYEBROW_INDICES, opts),
-      );
+      const outerLipsPath = buildClosedPath(outerLipsPts);
+      const innerLipsPath = buildClosedPath(innerLipsPts);
 
-      const builder = Skia.RuntimeShaderBuilder(skinEffect);
-      builder.setUniform("resolution", [width, height]);
-      builder.setUniform("intensity", [smoothingVal.value]);
-
-      const paint = Skia.Paint();
-      const imageFilter = Skia.ImageFilter.MakeRuntimeShader(
-        builder,
-        "image",
-        null,
-      );
-      paint.setImageFilter(imageFilter);
-
-      canvas.save();
-      canvas.clipPath(faceOvalPath, ClipOp.Intersect, true);
-      if (leftEyePath) canvas.clipPath(leftEyePath, ClipOp.Difference, true);
-      if (rightEyePath) canvas.clipPath(rightEyePath, ClipOp.Difference, true);
-      if (leftBrowPath) canvas.clipPath(leftBrowPath, ClipOp.Difference, true);
-      if (rightBrowPath)
-        canvas.clipPath(rightBrowPath, ClipOp.Difference, true);
-      if (outerLipsPath)
-        canvas.clipPath(outerLipsPath, ClipOp.Difference, true);
-
-      renderSource(paint);
-      canvas.restore();
-      paint.dispose();
-      imageFilter.dispose();
-      builder.dispose();
-      leftEyePath?.dispose();
-      rightEyePath?.dispose();
-      leftBrowPath?.dispose();
-      rightBrowPath?.dispose();
-    }
-
-    // 2. Soft radial-gradient blush on left & right cheeks
-    if (blushOpacityVal.value > 0.01) {
-      const cheeks = [
-        getRegionBounds(faceLandmarks, LEFT_CHEEK_INDICES, opts),
-        getRegionBounds(faceLandmarks, RIGHT_CHEEK_INDICES, opts),
-      ];
-
-      for (let i = 0; i < cheeks.length; i++) {
-        const cheek = cheeks[i];
-        if (!cheek) continue;
-        const radius = Math.max(cheek.radiusX, cheek.radiusY);
-        const blushPaint = Skia.Paint();
-        blushPaint.setAlphaf(blushOpacityVal.value * 0.55);
-        const blushShader = Skia.Shader.MakeRadialGradient(
-          cheek.center,
-          radius,
-          [Skia.Color(BLUSH_COLOR), Skia.Color("rgba(240,128,128,0)")],
-          [0, 1],
-          TileMode.Clamp,
+      // 1. Skin smoothing inside face oval, keeping eyes, brows, and lips sharp
+      if (skinEffect && faceOvalPath && smoothingVal.value > 0.01) {
+        const leftEyePath = buildClosedPath(
+          getPolygonPoints(faceLandmarks, LEFT_EYE_INDICES, opts),
         );
-        blushPaint.setShader(blushShader);
-        canvas.drawCircle(cheek.center.x, cheek.center.y, radius, blushPaint);
-        blushPaint.dispose();
-        blushShader.dispose();
+        const rightEyePath = buildClosedPath(
+          getPolygonPoints(faceLandmarks, RIGHT_EYE_INDICES, opts),
+        );
+        const leftBrowPath = buildClosedPath(
+          getPolygonPoints(faceLandmarks, LEFT_EYEBROW_INDICES, opts),
+        );
+        const rightBrowPath = buildClosedPath(
+          getPolygonPoints(faceLandmarks, RIGHT_EYEBROW_INDICES, opts),
+        );
+
+        const builder = Skia.RuntimeShaderBuilder(skinEffect);
+        builder.setUniform("resolution", [width, height]);
+        builder.setUniform("intensity", [smoothingVal.value]);
+
+        const paint = Skia.Paint();
+        const imageFilter = Skia.ImageFilter.MakeRuntimeShader(
+          builder,
+          "image",
+          null,
+        );
+        paint.setImageFilter(imageFilter);
+
+        canvas.save();
+        canvas.clipPath(faceOvalPath, ClipOp.Intersect, true);
+        if (leftEyePath) canvas.clipPath(leftEyePath, ClipOp.Difference, true);
+        if (rightEyePath) canvas.clipPath(rightEyePath, ClipOp.Difference, true);
+        if (leftBrowPath) canvas.clipPath(leftBrowPath, ClipOp.Difference, true);
+        if (rightBrowPath)
+          canvas.clipPath(rightBrowPath, ClipOp.Difference, true);
+        if (outerLipsPath)
+          canvas.clipPath(outerLipsPath, ClipOp.Difference, true);
+
+        renderSource(paint);
+        canvas.restore();
+        paint.dispose();
+        imageFilter.dispose();
+        builder.dispose();
+        leftEyePath?.dispose();
+        rightEyePath?.dispose();
+        leftBrowPath?.dispose();
+        rightBrowPath?.dispose();
       }
-    }
 
-    // 3. Lipstick overlay (outer lips minus inner mouth cutout)
-    if (outerLipsPath && lipstickOpacityVal.value > 0.01) {
-      const lipPaint = Skia.Paint();
-      lipPaint.setColor(Skia.Color(lipstickColorVal.value));
-      lipPaint.setAlphaf(lipstickOpacityVal.value * 0.75);
-      lipPaint.setAntiAlias(true);
+      // 2. Soft radial-gradient blush on left & right cheeks
+      if (blushOpacityVal.value > 0.01) {
+        const cheeks = [
+          getRegionBounds(faceLandmarks, LEFT_CHEEK_INDICES, opts),
+          getRegionBounds(faceLandmarks, RIGHT_CHEEK_INDICES, opts),
+        ];
 
-      canvas.save();
-      canvas.clipPath(outerLipsPath, ClipOp.Intersect, true);
-      if (innerLipsPath) {
-        canvas.clipPath(innerLipsPath, ClipOp.Difference, true);
+        for (let i = 0; i < cheeks.length; i++) {
+          const cheek = cheeks[i];
+          if (!cheek) continue;
+          const radius = Math.max(cheek.radiusX, cheek.radiusY);
+          const blushPaint = Skia.Paint();
+          blushPaint.setAlphaf(blushOpacityVal.value * 0.55);
+          const blushShader = Skia.Shader.MakeRadialGradient(
+            cheek.center,
+            radius,
+            [Skia.Color(BLUSH_COLOR), Skia.Color("rgba(240,128,128,0)")],
+            [0, 1],
+            TileMode.Clamp,
+          );
+          blushPaint.setShader(blushShader);
+          canvas.drawCircle(cheek.center.x, cheek.center.y, radius, blushPaint);
+          blushPaint.dispose();
+          blushShader.dispose();
+        }
       }
-      canvas.drawPath(outerLipsPath, lipPaint);
-      canvas.restore();
-      lipPaint.dispose();
-    }
 
-    faceOvalPath?.dispose();
-    outerLipsPath?.dispose();
-    innerLipsPath?.dispose();
+      // 3. Lipstick overlay (outer lips minus inner mouth cutout)
+      if (outerLipsPath && lipstickOpacityVal.value > 0.01) {
+        const lipPaint = Skia.Paint();
+        lipPaint.setColor(Skia.Color(lipstickColorVal.value));
+        lipPaint.setAlphaf(lipstickOpacityVal.value * 0.75);
+        lipPaint.setAntiAlias(true);
+
+        canvas.save();
+        canvas.clipPath(outerLipsPath, ClipOp.Intersect, true);
+        if (innerLipsPath) {
+          canvas.clipPath(innerLipsPath, ClipOp.Difference, true);
+        }
+        canvas.drawPath(outerLipsPath, lipPaint);
+        canvas.restore();
+        lipPaint.dispose();
+      }
+
+      faceOvalPath?.dispose();
+      outerLipsPath?.dispose();
+      innerLipsPath?.dispose();
     }
   };
 
