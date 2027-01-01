@@ -16,6 +16,7 @@ import {
 import { AR_EFFECTS as AR_CATALOG } from '@/lib/arEffectCatalog.js';
 import { useEffectFavorites } from '@/lib/hooks/useEffectFavorites';
 import { REEL_EFFECTS, REEL_EFFECT_CATEGORIES, type ReelEffectItem } from '@/lib/reelEffects';
+import { GILDED_MOTH_EFFECT, GILDED_MOTH_ENGINE_SOURCE, GILDED_MOTH_ID, GILDED_MOTH_MANIFEST } from './CameraEffects';
 
 const SAMPLE_FACE = require('@/assets/images/filter-sample.jpg');
 const AR_EFFECTS = AR_CATALOG as unknown as ArEffect[];
@@ -31,7 +32,7 @@ const ALL_EFFECTS: SheetEffect[] = [
   ...AR_EFFECTS.map((effect): SheetEffect => ({
     key: effect.id, name: effect.name, source: 'ar', effect, category: effect.category,
   })),
-  { key: 'gilded-moth', name: 'Gilded Moth', source: 'ar', effect: { id: 'gilded-moth', name: 'Gilded Moth', category: 'Face Masks', kind: 'mask3d', style: 'gilded-moth' }, category: 'Face Masks' },
+  { key: GILDED_MOTH_ID, name: GILDED_MOTH_EFFECT.name, source: 'ar', effect: GILDED_MOTH_EFFECT, category: GILDED_MOTH_EFFECT.category },
   ...BUILTIN_EFFECTS.map((effect): SheetEffect => ({
     key: effect.id, name: effect.name, source: 'builtin', effect, category: effect.category ?? 'fun',
   })),
@@ -183,9 +184,17 @@ export function CameraEffectSheet({
     setError(null);
     setBusyKey(entry.key);
     try {
-      const pkg = await downloadArEffect(entry.effect);
+      const pkg = entry.key === GILDED_MOTH_ID
+        ? (() => downloadArEffect(GILDED_MOTH_ENGINE_SOURCE).then((enginePackage) => ({
+            ...enginePackage,
+            effect: GILDED_MOTH_EFFECT,
+            manifest: GILDED_MOTH_MANIFEST,
+          })))()
+        : await downloadArEffect(entry.effect);
       if (!aliveRef.current) return;
-      setDownloaded((current) => current.includes(entry.key) ? current : [...current, entry.key]);
+      if (entry.key !== GILDED_MOTH_ID) {
+        setDownloaded((current) => current.includes(entry.key) ? current : [...current, entry.key]);
+      }
       onActivate(pkg);
     } catch (reason) {
       if (aliveRef.current) setError(reason instanceof Error ? reason.message : 'The effect could not be opened.');
