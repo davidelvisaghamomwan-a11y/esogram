@@ -1,3 +1,4 @@
+import { useAndroidBackFallback } from '@/hooks/useAndroidBackFallback';
 /**
  * AI Studio drafts. Every result the creator kept, newest first.
  * A tap opens the draft; a long press asks before a delete.
@@ -7,6 +8,7 @@ import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { goBack } from '@/utils/navigation';
 import { useTheme, type ThemeColors } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useAiStudioStore } from '@/store/aiStudioStore';
@@ -56,6 +58,7 @@ function DraftRow({ draftId, type, snippet, date, theme }: { draftId: string; ty
 }
 
 export default function StudioDraftsScreen() {
+  useAndroidBackFallback('/studio');
   const theme = useTheme();
   const router = useRouter();
   const { gutter, contentMax, safeBottom } = useLayout();
@@ -71,7 +74,7 @@ export default function StudioDraftsScreen() {
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top', 'left', 'right']}>
       <ScrollView contentContainerStyle={{ padding: gutter, paddingBottom: safeBottom + 40, maxWidth: contentMax, width: '100%', alignSelf: 'center' }}>
         <View style={styles.header}>
-          <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Go back" style={styles.back}>
+          <Pressable onPress={() => goBack('/studio')} accessibilityRole="button" accessibilityLabel="Go back" style={styles.back}>
             <Ionicons name="chevron-back" size={26} color={theme.text} />
           </Pressable>
           <Text style={[styles.title, { color: theme.text }]}>Drafts</Text>

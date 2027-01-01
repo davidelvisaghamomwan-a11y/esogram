@@ -6,6 +6,7 @@
  * the verified token and never trusts a client-supplied user id.
  */
 import { ApiError, apiRequest } from '@/lib/api';
+import { isApiConfigured } from '@/lib/config';
 import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 import type { SettingsDevice } from '@/lib/settingsData';
@@ -14,9 +15,9 @@ export type RemoteResult =
   | { ok: true }
   | { ok: false; offline: boolean; message: string };
 
-async function send(path: string, init?: RequestInit): Promise<RemoteResult> {
+async function send(path: string, init?: RequestInit, timeoutMs?: number): Promise<RemoteResult> {
   try {
-    await apiRequest(path, init);
+    await apiRequest(path, init, timeoutMs);
     return { ok: true };
   } catch (error) {
     if (error instanceof ApiError) {
@@ -256,9 +257,58 @@ export function submitProblemReport(
   });
 }
 
-/** POST /api/settings/data-download */
-export function requestDataDownload(): Promise<RemoteResult> {
-  return send('/api/settings/data-download', { method: 'POST' });
+export type DataDownloadResult =
+  | {
+      ok: true;
+      ready: boolean;
+      url: string | null;
+      email: string | null;
+      requestedAt: string;
+      expiresAt: string | null;
+      message: string;
+    }
+  | { ok: false; offline: boolean; message: string };
+
+/** POST /api/settings/data-download — the Worker builds the archive and replies with its state. */
+export async function requestDataDownload(): Promise<DataDownloadResult> {
+  if (!isApiConfigured) {
+    return { ok: false, offline: true, message: 'Connect to the server to request your data.' };
+  }
+  try {
+    const data = await apiRequest<{
+      email?: string;
+      url?: string | null;
+      ready?: boolean;
+      requestedAt?: string;
+      expiresAt?: string | null;
+      message?: string;
+    }>('/api/settings/data-download', { method: 'POST', body: JSON.stringify({}) }, 40000);
+    return {
+      ok: true,
+      ready: data.ready === true,
+      url: data.url ?? null,
+      email: data.email ?? null,
+      requestedAt: data.requestedAt ?? new Date().toISOString(),
+      expiresAt: data.expiresAt ?? null,
+      message:
+        data.message ??
+        (data.ready
+          ? 'Your data archive is ready. We also sent the link to your email.'
+          : 'Request received. We will email the link when the archive is ready.'),
+    };
+  } catch (error) {
+    if (error instanceof ApiError) {
+      const offline = error.status === 404 || error.status === 405;
+      return {
+        ok: false,
+        offline,
+        message: offline
+          ? 'The data download service is not available right now.'
+          : error.message || 'Could not send the request. Try again.',
+      };
+    }
+    return { ok: false, offline: true, message: 'Could not reach the server. Check your connection and try again.' };
+  }
 }
 
 /** PATCH /api/settings/account-type */

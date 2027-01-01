@@ -94,12 +94,10 @@ export function StoryTray({
       contentContainerStyle={[styles.row, { borderBottomColor: theme.border }]}>
       <View style={styles.item}>
         <TouchableOpacity
-          onPress={onAddStory}
-          onLongPress={mine ? onPressOwnStory : undefined}
-          delayLongPress={400}
+          onPress={mine ? (onPressOwnStory ?? onAddStory) : onAddStory}
           accessibilityRole="button"
-          accessibilityLabel={mine ? `Add to your story. Long press to view your story` : yourStoryLabel}
-          accessibilityHint={mine ? 'Opens Story mode in the picker. Long press to view your story.' : undefined}
+          accessibilityLabel={mine ? `View your story, ${yourUsername ?? ''}` : yourStoryLabel}
+          accessibilityHint={mine ? undefined : 'Opens Story mode in the picker.'}
           style={styles.ringWrap}>
           {/* Your own ring: green for a Close Friends story, grey after you
               have seen it, otherwise the gradient, so a new story shows. */}
@@ -206,12 +204,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  // Only the badge corner opens Create. The old 48px box (plus hitSlop)
+  // covered the middle of the ring, so a tap on the avatar opened the camera.
   plusTarget: {
     position: 'absolute',
-    right: -6,
-    top: 40,
-    width: 48,
-    height: 48,
+    right: -8,
+    top: 46,
+    width: 30,
+    height: 30,
     alignItems: 'center',
     justifyContent: 'center',
   },

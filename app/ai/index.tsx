@@ -1,3 +1,4 @@
+import { useAndroidBackFallback } from '@/hooks/useAndroidBackFallback';
 /**
  * Esogram AI home — /ai
  *
@@ -20,6 +21,7 @@ import { type } from '@/lib/typography';
 import { go } from '@/utils/navigation';
 
 export default function EsogramAIHomeScreen() {
+  useAndroidBackFallback('/home');
   const theme = useTheme();
   const [prompt, setPrompt] = useState('');
   const [personas, setPersonas] = useState<AIPersona[] | null>(null);

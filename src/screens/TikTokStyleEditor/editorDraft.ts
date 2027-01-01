@@ -7,7 +7,6 @@ import type { Location } from '@/lib/mockLocations';
 import type { VideoSize, VideoTransform } from '@/lib/media/editorTimeline';
 import type { VideoAdjustments } from '@/lib/media/videoAdjustments';
 import type { TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
-import type { TransitionId } from '@/lib/effects/transitions';
 import type { AutoCutPlan } from '@/lib/media/autoCut';
 import type { PhotoBeatDraft } from '@/lib/media/photoMusic';
 import type { PhotoRetouch } from '@/lib/media/photoRetouch';
@@ -65,7 +64,7 @@ export type SharedEditorDraft = {
   photoAdjustments?: Record<string, Partial<VideoAdjustments>>;
   effectId: string;
   effectStrength?: number;
-  transition: TransitionId;
+  transition: 'none' | 'fade' | 'flash' | 'zoom';
   strokes: DrawStroke[];
   captions: CaptionItem[];
   captionLanguage?: string;

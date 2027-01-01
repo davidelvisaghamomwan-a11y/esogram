@@ -39,7 +39,7 @@ export default function DmSearchScreen() {
     if (!query) return { threadRows: [], people: [], hits: [] };
     const threadRows = sortThreads(
       threads.filter((thread) => {
-        if (thread.request || thread.blocked) return false;
+        if ((thread.request && thread.requestIncoming !== false) || thread.blocked) return false;
         const summary = summarizeThread({ messages }, thread);
         return summary.name.toLowerCase().includes(query);
       })
@@ -54,7 +54,7 @@ export default function DmSearchScreen() {
     );
 
     const hits = threads
-      .filter((thread) => !thread.request)
+      .filter((thread) => !(thread.request && thread.requestIncoming !== false))
       .flatMap((thread) =>
         (messages[thread.id] ?? [])
           .filter((message) => previewOf(message).toLowerCase().includes(query))

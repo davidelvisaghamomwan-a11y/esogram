@@ -20,16 +20,16 @@ export function FaceDetectionTest() {
   const [isDetecting, setIsDetecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isAvailable = isNativeFaceArAvailable();
-  
+
   const detect = async () => {
     if (!isAvailable) {
       setError('Native face detection not available on this platform');
       return;
     }
-    
+
     setIsDetecting(true);
     setError(null);
-    
+
     try {
       const detected = await detectNativeFaces(selectedImage);
       setFaces(detected);
@@ -41,22 +41,22 @@ export function FaceDetectionTest() {
       setIsDetecting(false);
     }
   };
-  
+
   useEffect(() => {
     detect();
   }, [selectedImage]);
-  
+
   return (
     <ScrollView style={{ flex: 1, backgroundColor: theme.background }}>
       <View style={styles.container}>
         <Text style={[styles.title, { color: theme.text }]}>
           Face Detection Test
         </Text>
-        
+
         <Text style={{ color: theme.textMuted, fontSize: 12, marginBottom: 8 }}>
           Native module: {isAvailable ? '✅ Available' : '❌ Not available'}
         </Text>
-        
+
         {/* Image selection */}
         <View style={styles.imageRow}>
           {TEST_IMAGES.map((uri, index) => (
@@ -77,7 +77,7 @@ export function FaceDetectionTest() {
             </Pressable>
           ))}
         </View>
-        
+
         {/* Preview image with face overlay */}
         <View style={styles.previewContainer}>
           <Image
@@ -100,22 +100,22 @@ export function FaceDetectionTest() {
             />
           ))}
         </View>
-        
+
         {/* Detection status */}
         <Text style={{ color: theme.text, fontSize: 14, marginVertical: 12 }}>
-          {isDetecting 
-            ? '🔍 Detecting faces...' 
-            : faces.length > 0 
-              ? `✅ Found ${faces.length} face${faces.length > 1 ? 's' : ''}` 
+          {isDetecting
+            ? '🔍 Detecting faces...'
+            : faces.length > 0
+              ? `✅ Found ${faces.length} face${faces.length > 1 ? 's' : ''}`
               : '❌ No faces detected'}
         </Text>
-        
+
         {error && (
           <Text style={{ color: '#FF6B6B', fontSize: 12, marginBottom: 8 }}>
             ⚠️ {error}
           </Text>
         )}
-        
+
         {/* Face details */}
         {faces.length > 0 && (
           <View style={[styles.details, { backgroundColor: theme.surface }]}>
@@ -154,7 +154,7 @@ export function FaceDetectionTest() {
             ))}
           </View>
         )}
-        
+
         {/* Retest button */}
         <Pressable
           onPress={detect}

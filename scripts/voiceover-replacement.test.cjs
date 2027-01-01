@@ -18,10 +18,10 @@ function makeRecorder({ granted = true, uri = 'file:///replacement.m4a', stop = 
   const context = {
     useCallback: (fn) => fn,
     Date: { now: () => now },
-    voiceRecordingRef: { current: false }, voiceStartPending: { current: false }, voiceRequest: { current: 0 },
+    voiceRecordingRef: { current: false }, voiceStartPending: { current: false }, voicePermissionGrace: { current: 0 }, voiceRequest: { current: 0 },
     voiceStartedAt: { current: 0 }, voiceRecordPosition: { current: 4 },
     mountedRef: { current: true }, appActiveRef: { current: true }, previewEpoch: { current: 0 }, voiceCap: 8,
-    AudioModule: { requestRecordingPermissionsAsync: async () => ({ granted }) },
+    AudioModule: { getRecordingPermissionsAsync: async () => ({ granted }), requestRecordingPermissionsAsync: async () => ({ granted }) },
     stopVoicePlayback: async () => {}, setAudioModeAsync: async () => {},
     voiceRecorder: { uri, prepareToRecordAsync: async () => {}, record() {}, stop },
     setVoiceUri: (value) => { state.uri = value; }, setVoiceStart: (value) => { state.start = value; },

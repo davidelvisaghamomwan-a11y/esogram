@@ -13,6 +13,7 @@ import {
 } from '@/src/navigation/createFlow';
 import TikTokStyleEditor from '@/src/screens/TikTokStyleEditor/TikTokStyleEditor';
 import { requestHomePostFocus } from '@/lib/postFocus';
+import { whenBackgroundPostsIdle } from '@/lib/media/backgroundPost';
 import { useEditorStore } from '@/src/store/editorStore';
 import type { MediaAsset } from '@/src/types/create';
 
@@ -64,7 +65,8 @@ export default function CreateFlowEditorRoute() {
     return () => { pending = false; clearTimeout(deadline); };
   }, [hasMedia]);
 
-  useEffect(() => () => releaseDraftMedia(handoff.draft), [handoff.draft]);
+  // Keep draft media alive until any background upload that uses it finishes.
+  useEffect(() => () => { void whenBackgroundPostsIdle().then(() => releaseDraftMedia(handoff.draft)); }, [handoff.draft]);
 
   // Cleared when the editor closes.
   useEffect(() => () => clearEditorHandoff(), []);

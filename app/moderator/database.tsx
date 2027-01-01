@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { ModeratorBackground } from '@/components/ModeratorBackground';
 import { ModeratorHeader } from '@/components/ModeratorHeader';
 import { ModeratorSearchBox } from '@/components/ModeratorSearchBox';
 import { loadD1Overview } from '@/lib/cloudflareDatabaseCache';
@@ -45,6 +46,7 @@ export default function AdminDatabase() {
 
   return (
     <SafeAreaView style={[s.root, { backgroundColor: t.background }]}>
+      <ModeratorBackground />
       <ScrollView
         contentContainerStyle={s.body}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={t.accent} colors={[t.accent]} />}

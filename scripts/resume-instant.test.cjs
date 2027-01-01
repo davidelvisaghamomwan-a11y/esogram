@@ -38,8 +38,10 @@ test('root layout stops background sync on resume and never restarts the splash'
     'resume cancels running background sync before any refresh');
   assert.match(layout, /requestAnimationFrame\(\(\) => \{\s*frame = requestAnimationFrame\(\(\) => \{[\s\S]*?markResumeFrame\(\);/,
     'first painted frame is measured after resume');
-  assert.match(layout, /online && wasOffline && AppState\.currentState !== 'active'/,
-    'network reconnect while active does not start media sync');
+  assert.match(layout, /if \(AppState\.currentState !== 'background'\) return;/,
+    'only a true background reconnect can start media sync');
+  assert.match(layout, /if \(AppState\.currentState !== 'background'\) return;[\s\S]*?\}, 400\);/,
+    'background media sync waits and re-checks that the app is still in the background');
   assert.ok(!/AppState[\s\S]{0,300}setSplashVisible/.test(layout), 'resume never shows the splash again');
 });
 
@@ -105,6 +107,15 @@ test('video players resume the active card only and never re-create the player',
   const reel = read('components/reels/ReelVideo.tsx');
   assert.match(reel, /if \(!canPlay\(\)\) \{[\s\S]*?player\.pause\(\);[\s\S]*?player\.play\(\);/);
   assert.match(reel, /if \(canPlay\(\)\) audioPlayer\.play\(\);\s*else audioPlayer\.pause\(\);/);
+  const delayedResume = /resumeTimer = setTimeout\(\(\) => \{[\s\S]*?AppState\.currentState === 'active'[\s\S]*?setAppActive\(true\);[\s\S]*?\}, RESUME_MEDIA_DELAY_MS\);/;
+  assert.match(reel, delayedResume, 'reel video waits for the first painted frame before playing again');
+  const reelFeed = read('components/reels/ReelFeed.tsx');
+  assert.match(reelFeed, delayedResume, 'the reel player pool resumes after the first painted frame');
+  assert.match(reelFeed, /resumeStagger\.current = true;/, 'background starts a staggered resume');
+  assert.match(reelFeed, /const current = poolEntries\.filter\(\(entry\) => entry\.key === currentReel\?\.id\);/,
+    'only the reel on screen returns before its neighbours');
+  const storyMedia = read('components/story/StoryMedia.tsx');
+  assert.match(storyMedia, delayedResume, 'story video waits for the first painted frame before reloading');
 });
 
 test('the DM socket closes in the background and reconnects after the first frame', () => {

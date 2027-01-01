@@ -155,6 +155,12 @@ export type DmThread = {
   archivedAt?: string;
   /** Waiting for the receiver to accept the message request. */
   request: boolean;
+  /**
+   * True when the pending request came from the other person. False when this
+   * account started the chat and the other person has not replied yet.
+   * Older saved rows leave it empty, which counts as incoming.
+   */
+  requestIncoming?: boolean;
   /** A request the receiver hid. It stays out of the main list. */
   hiddenRequest: boolean;
   /** A request the spam filter moved to the Spam tab. It is never notified. */
@@ -172,6 +178,8 @@ export type DmThread = {
   lastReadAt?: string;
   /** Inbox preview from GET /api/threads before the messages are loaded. */
   lastPreview?: string;
+  /** When the Worker last changed the preview; newer than local messages wins. */
+  lastPreviewAt?: string;
   lastPreviewLike?: boolean;
 };
 

@@ -93,10 +93,15 @@ assert.equal(generated, 0, 'no caption-only fallback when the media provider is 
 // Only one new AI pair follows per interval.
 assert.equal(first.follows >= 1, true);
 assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM follows WHERE follower_id IN ('nova','fern','moss') AND following_id IN ('nova','fern','moss')`).get().n, 1);
-// Every character likes and views the other characters' posts.
+// Every character views the other characters' posts right away, but likes are
+// scheduled for later so they do not all arrive at once.
 for (const postId of ['ai-post-nova', 'ai-post-fern']) {
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM likes WHERE post_id=?').get(postId).n, 2);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM likes WHERE post_id=?').get(postId).n, 0);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM post_views WHERE post_id=?').get(postId).n, 2);
+  const scheduled = db.prepare('SELECT scheduled_at FROM ai_character_auto_likes WHERE post_id=? ORDER BY scheduled_at').all(postId);
+  assert.equal(scheduled.length, 2, 'two likers are scheduled for each new AI post');
+  assert.ok(scheduled.every((row) => Date.parse(row.scheduled_at) > Date.parse(now)), 'scheduled likes are in the future');
+  assert.notEqual(scheduled[0].scheduled_at, scheduled[1].scheduled_at, 'likes are spread over time');
 }
 assert.equal(db.prepare("SELECT COUNT(*) AS n FROM likes WHERE post_id='old-ai-post-0'").get().n, 0,
   'AI-to-AI engagement is bounded to the ten newest character posts');
@@ -105,9 +110,10 @@ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM post_views WHERE post_id='old
 // Without verified media there are no new automated comments or legacy mirrors.
 assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ai_character_replies').get().n, 0);
 assert.equal(first.comments, 0);
-// Real user posts get AI views, likes, follows and commenting arguments.
+// Real user posts get AI views and follows now, with likes scheduled later.
 assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM post_views WHERE post_id='real-post' AND user_id IN ('nova','fern','moss')`).get().n, 3);
-assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM likes WHERE post_id='real-post' AND user_id IN ('nova','fern','moss')`).get().n, 2);
+assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM likes WHERE post_id='real-post' AND user_id IN ('nova','fern','moss')`).get().n, 0);
+assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM ai_character_auto_likes WHERE post_id='real-post'`).get().n, 3);
 assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM follows WHERE following_id IN ('real1','real2') AND follower_id IN ('nova','fern','moss')`).get().n, 2);
 assert.equal(db.prepare('SELECT COUNT(*) AS n FROM comments').get().n, 0);
 
@@ -135,6 +141,18 @@ const postsBefore = db.prepare('SELECT COUNT(*) AS n FROM ai_character_posts').g
 const auto = await runAiCharacterSocialActivity(env, later);
 assert.equal(auto.posts, 0);
 assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ai_character_posts').get().n, postsBefore);
+// After three hours the scheduled likes have arrived, one at a time.
+assert.equal(auto.likes > 0, true, 'due scheduled likes move into likes later');
+const scheduledTotal = db.prepare('SELECT COUNT(*) AS n FROM ai_character_auto_likes').get().n;
+const automaticLikes = db.prepare(`SELECT COUNT(*) AS n FROM likes WHERE user_id IN ('nova','fern','moss')`).get().n;
+const dueForRealPosts = db.prepare(`SELECT COUNT(*) AS n FROM ai_character_auto_likes l
+  JOIN posts p ON p.id=l.post_id AND p.deleted_at IS NULL
+  JOIN ai_characters c ON c.id=l.user_id AND c.active=1
+  WHERE l.scheduled_at<=? AND NOT EXISTS (SELECT 1 FROM likes x WHERE x.post_id=l.post_id AND x.user_id=l.user_id)`).get(later).n;
+assert.ok(scheduledTotal >= 20, 'each new post has a staggered like schedule');
+assert.equal(automaticLikes, 7, 'the due scheduled likes landed over time');
+assert.equal(dueForRealPosts, 0, 'no due scheduled like was left behind after three hours');
+assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM likes WHERE post_id='real-post' AND user_id IN ('nova','fern','moss')`).get().n, 3);
 
 // A paused character does not act.
 db.prepare("UPDATE ai_characters SET active=0 WHERE id='nova'").run();
@@ -207,6 +225,7 @@ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_scheduled_posts 
 assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_import_jobs WHERE character_id='moss'").get().n, 0);
 assert.equal(db.prepare("SELECT COUNT(*) AS n FROM comments WHERE user_id='moss' OR post_id='moss-post'").get().n, 0);
 assert.equal(db.prepare("SELECT COUNT(*) AS n FROM likes WHERE user_id='moss' OR post_id='moss-post'").get().n, 0);
+assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ai_character_auto_likes WHERE user_id='moss' OR post_id='moss-post'").get().n, 0);
 assert.equal(db.prepare("SELECT COUNT(*) AS n FROM follows WHERE follower_id='moss' OR following_id='moss'").get().n, 0);
 assert.equal(db.prepare("SELECT COUNT(*) AS n FROM post_views WHERE user_id='moss' OR post_id='moss-post'").get().n, 0);
 for (const key of ['ai-character/avatar/moss', 'ai-character/post/moss', 'ai-scheduled/moss']) assert.equal(objects.has(key), false);

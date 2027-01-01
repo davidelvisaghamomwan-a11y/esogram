@@ -10,9 +10,11 @@
  * The segment is resolved as a story id first, then as a username, so both
  * link shapes land here. `utils/deepLink.ts` maps every one to this screen.
  *
- * Controls: tap right = next, tap left = previous, hold = pause, swipe down =
- * close, swipe up on a link story = open the link. Progress is data, not an
- * animation, so a video and a photo share the same bar.
+ * Controls follow Instagram: tap right = next slide or next person, tap left =
+ * previous slide or the previous person's last slide, hold = pause and hide
+ * the UI, swipe left/right = next/previous person with a 3D cube turn, swipe
+ * down or X = close, swipe up = open a link or focus the reply box. Progress
+ * is data, not an animation, so a video and a photo share the same bar.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
@@ -26,6 +28,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import {
   Animated,
+  Easing,
   Image,
   Keyboard,
   KeyboardAvoidingView,
@@ -57,7 +60,7 @@ import { ModerationDeleteDialog } from '@/components/posts/ModerationDeleteDialo
 import { useStaffStore } from '@/store/staffStore';
 import { isApiConfigured } from '@/lib/config';
 import { isStorySeen, liveStories, orderStoryQueue, type StoryQueueEntry } from '@/lib/storyNavigation';
-import { ownerEnd, swipeNextUser, swipePreviousUser, tapNext, tapPrevious, type ViewerMove } from '@/lib/storyViewerNav';
+import { ownerEnd, ownerStart, swipeNextUser, swipePreviousUser, tapNext, tapPrevious, type ViewerMove } from '@/lib/storyViewerNav';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { FilterOverlay } from '@/components/filters/FilteredLayer';
 import { findBuiltIn } from '@/config/filters';
@@ -69,7 +72,7 @@ import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { useBlockedStore } from '@/store/blockedStore';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 import { sendStoryReply, storyFromRow, useStoryStore } from '@/store/storyStore';
-import { fetchStoryById, reshareStory } from '@/lib/storyApi';
+import { fetchStoryById, fetchUserStories, reshareStory, type StoryFeedRow } from '@/lib/storyApi';
 import { parseCaption } from '@/lib/postText';
 import { useDmStore } from '@/store/dmStore';
 import { useNotificationStore } from '@/store/notificationStore';
@@ -180,6 +183,9 @@ export default function StoryViewerScreen() {
       seen: seenNow,
       isEligible: storyAllowed,
     });
+    // The viewer walks the same order as the story tray: your story first,
+    // then unseen people, then seen people. Finishing a person's last slide
+    // moves on to the next person in this list.
     return [...own, ...followed];
     // Seen changes alone must not reorder the open queue. It rebuilds next open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -245,6 +251,11 @@ export default function StoryViewerScreen() {
   // The rows load when the sheet opens; the count is already in the feed.
   const viewCount = Math.max(story?.viewers.length ?? 0, story?.viewCount ?? 0);
   const fade = useRef(new Animated.Value(1)).current;
+  // 0 = page in place; 1 or -1 = page one screen width away while the person changes.
+  const turn = useRef(new Animated.Value(0)).current;
+  const turning = useRef(false);
+  const [flipping, setFlipping] = useState(false);
+  const replyInputRef = useRef<TextInput>(null);
   const elapsed = useRef(0);
   const held = useRef(false);
   const closed = useRef(false);
@@ -284,15 +295,31 @@ export default function StoryViewerScreen() {
     };
   }, [viewerToast, viewerToastOpacity]);
 
-  // A deep link can land before the home sync: pull the feed once when this
-  // story is not in the store yet.
+  // A deep link, or a ring drawn from the home feed before the story store
+  // answered, can open a story the store does not hold yet. Pull the feed
+  // once, then look the target up by story id or by username.
   useEffect(() => {
     if (direct || stories.length) return;
-    void useStoryStore.getState().syncFromServer().then(async () => {
-      if (!raw || useStoryStore.getState().storyById(raw)) return;
-      const row = await fetchStoryById(raw);
-      if (row) useStoryStore.getState().receiveStory(storyFromRow(row));
-    });
+    void (async () => {
+      if (!raw) return;
+      await useStoryStore.getState().syncFromServer().catch(() => false);
+      if (useStoryStore.getState().storyById(raw)) return;
+      const looksLikeId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw);
+      if (looksLikeId) {
+        const row = await fetchStoryById(raw);
+        if (row) useStoryStore.getState().receiveStory(storyFromRow(row));
+        return;
+      }
+      // The segment is a username: load that account's live stories.
+      const rows = await fetchUserStories(raw);
+      if (!Array.isArray(rows)) return;
+      for (const item of rows) {
+        const row = item as Partial<StoryFeedRow>;
+        if (row && typeof row.id === 'string' && typeof row.media_type === 'string') {
+          useStoryStore.getState().receiveStory(storyFromRow(row as StoryFeedRow));
+        }
+      }
+    })();
     // Only the first miss triggers the call.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [raw]);
@@ -312,19 +339,88 @@ export default function StoryViewerScreen() {
     goBack('/home');
   };
 
-  // One slide token per slide showing: a new slide or a replay gets a new token.
-  const slideToken = `${story?.id ?? ''}:${slideRound}`;
+  // One slide token per slide showing: a new slide, a tap back to a slide
+  // seen before, or a replay gets a new token. A failed load on an earlier
+  // visit must not mark the slide as failed when the viewer returns to it.
+  const slideToken = `${queueIndex}:${story?.id ?? ''}:${slideRound}`;
   const mediaUri = story ? (story.kind === 'video' || story.kind === 'boomerang' ? story.video : story.image) : undefined;
   const awaitsMedia = Boolean(story) && story?.kind !== 'text' && Boolean(mediaUri);
   const mediaReady = !awaitsMedia || readyToken === slideToken;
   const mediaError = errorToken === slideToken;
   const timedSlide = story?.kind !== 'video';
 
-  // Seen is recorded when the viewer leaves a slide, so a quick tap still counts.
-  const markCurrentSeen = () => {
-    if (!story || isMine || !canViewStory) return;
-    markSeen(story.id);
-    if (story.username !== me) useStoryViewersStore.getState().markSeen(story.id);
+  // 3D cube turn when the viewer moves to another person, like Instagram.
+  // Only a person change turns the page; a slide change inside one person is
+  // an instant cut. The outgoing page turns edge-on, the new slide mounts at
+  // edge-on on the far side and turns in, so no black frame shows. A tap,
+  // auto-advance or swipe-close move takes 650 ms with a soft ease in and out.
+  const TURN_MS = 650;
+  const turnInOut = { duration: TURN_MS / 2, easing: Easing.inOut(Easing.cubic), useNativeDriver: true };
+  // A released swipe settles with a heavy, damped spring: smooth, no bounce,
+  // and never whips past a person.
+  const springTurn = { damping: 28, stiffness: 110, mass: 1.2, overshootClamping: true, useNativeDriver: true };
+  // Fingers flick fast; clamp the fling so one swipe moves at most one person.
+  const clampVelocity = (velocity: number) => Math.max(-1.2, Math.min(1.2, velocity));
+  type DragTurn = { target: 1 | -1; velocity: number };
+
+  const turnTo = (direction: 'next' | 'previous' | 'skip', run: () => void) => {
+    if (turning.current) return;
+    turning.current = true;
+    setFlipping(true);
+    const out = direction === 'previous' ? -1 : 1;
+    Animated.timing(turn, { toValue: out, ...turnInOut }).start(({ finished }) => {
+      if (!finished) {
+        turning.current = false;
+        setFlipping(false);
+        return;
+      }
+      run();
+      turn.setValue(-out);
+      Animated.timing(turn, { toValue: 0, ...turnInOut }).start(() => {
+        turning.current = false;
+        setFlipping(false);
+      });
+    });
+  };
+
+  // A released swipe settles from wherever the finger stopped. With `run` the
+  // person changes at the edge-on point and the new slide springs in from the
+  // far side; without `run` the page springs back to rest.
+  const settleTurn = (target: number, velocity: number, run?: () => void) => {
+    turning.current = true;
+    setFlipping(true);
+    Animated.spring(turn, { toValue: target, velocity: clampVelocity(velocity), ...springTurn }).start(({ finished }) => {
+      if (!finished || !run) {
+        turning.current = false;
+        setFlipping(false);
+        return;
+      }
+      run();
+      turn.setValue(-target);
+      Animated.spring(turn, { toValue: 0, velocity: 0, ...springTurn }).start(() => {
+        turning.current = false;
+        setFlipping(false);
+      });
+    });
+  };
+
+  // A story counts as seen when it finishes or the viewer moves past it.
+  // Leaving in the middle or going back leaves it unseen, so the next tap on
+  // the ring resumes at that story. A slide that failed to load is not seen.
+  const markStorySeen = (entry: StoryQueueEntry<Story> | undefined, past = false) => {
+    if (!entry || !canViewStory) return;
+    if (!past && entry.story.id === story?.id && mediaError) return;
+    openedCountRef.current += 1;
+    markSeen(entry.story.id);
+    if (entry.story.username !== me) useStoryViewersStore.getState().markSeen(entry.story.id);
+  };
+
+  // Swipe left skips past the rest of this person's stories: the whole run
+  // counts as seen, so the ring turns grey and the next open starts fresh.
+  const markOwnerPastSeen = () => {
+    if (queueIndex < 0 || queueIndex >= queue.length) return;
+    const end = ownerEnd(queue, queueIndex);
+    for (let at = queueIndex; at <= end; at += 1) markStorySeen(queue[at], true);
   };
 
   const restartSlide = () => {
@@ -333,26 +429,41 @@ export default function StoryViewerScreen() {
     setSlideRound((round) => round + 1);
   };
 
-  const applyMove = (move: ViewerMove) => {
+  const applyMove = (move: ViewerMove, direction: 'next' | 'previous' | 'skip' = 'next', drag?: DragTurn) => {
+    if (turning.current) return;
+    if (direction === 'skip') markOwnerPastSeen();
+    else if (direction === 'next') markStorySeen(queue[queueIndex]);
     if (move.kind === 'close') {
-      markCurrentSeen();
       close();
       return;
     }
     if (move.kind === 'restart') {
-      restartSlide();
+      if (drag) settleTurn(0, drag.velocity);
+      else restartSlide();
       return;
     }
-    markCurrentSeen();
+    const fromOwner = queue[queueIndex]?.owner;
+    const toOwner = queue[move.index]?.owner;
+    if (fromOwner && toOwner && fromOwner !== toOwner) {
+      if (drag) settleTurn(drag.target, drag.velocity, () => setQueueIndex(move.index));
+      else turnTo(direction, () => setQueueIndex(move.index));
+      return;
+    }
+    if (drag) {
+      settleTurn(0, drag.velocity);
+      setQueueIndex(move.index);
+      return;
+    }
     setQueueIndex(move.index);
   };
 
-  // Tap right: next slide. Tap left: previous slide. The end of the last
-  // person's slides closes the viewer.
-  const next = () => applyMove(tapNext(queue, queueIndex));
-  const previous = () => applyMove(tapPrevious(queue, queueIndex));
-  const nextUser = () => applyMove(swipeNextUser(queue, queueIndex));
-  const previousUser = () => applyMove(swipePreviousUser(queue, queueIndex));
+  // Tap right: next slide (or the next person's first slide). Tap left:
+  // previous slide (or the previous person's last slide). The end of the last
+  // person closes the viewer. Swipe left/right jumps a whole person at a time.
+  const next = () => applyMove(tapNext(queue, queueIndex), 'next');
+  const previous = () => applyMove(tapPrevious(queue, queueIndex), 'previous');
+  const nextUser = (drag?: DragTurn) => applyMove(swipeNextUser(queue, queueIndex), 'skip', drag);
+  const previousUser = (drag?: DragTurn) => applyMove(swipePreviousUser(queue, queueIndex), 'previous', drag);
 
   // Reset the bar when the slide changes. Runs before the timer effect below.
   useEffect(() => {
@@ -364,7 +475,7 @@ export default function StoryViewerScreen() {
   const barMs = storyPlaybackDuration(story);
 
   useEffect(() => {
-    if (!focused || !story || !canViewStory || isPaused || moreOpen || viewersOpen || shareOpen || !mediaReady || !timedSlide) return;
+    if (!focused || !story || !canViewStory || isPaused || flipping || moreOpen || viewersOpen || shareOpen || !mediaReady || !timedSlide) return;
     const startedAt = Date.now() - elapsed.current;
     const timer = setInterval(() => {
       elapsed.current = Date.now() - startedAt;
@@ -378,24 +489,13 @@ export default function StoryViewerScreen() {
     return () => clearInterval(timer);
     // `next` closes over the current index; index is in the deps.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slideToken, barMs, isPaused, index, canViewStory, moreOpen, viewersOpen, shareOpen, focused, mediaReady, timedSlide]);
-
-  // Seen only after this story has actually played in the open viewer. No
-  // other story from the same account becomes seen here.
-  useEffect(() => {
-    if (!focused || !story || !canViewStory || isMine || isPaused || moreOpen || viewersOpen || shareOpen) return;
-    const timer = setTimeout(() => {
-      openedCountRef.current += 1;
-      markSeen(story.id);
-      if (story.username !== me) useStoryViewersStore.getState().markSeen(story.id);
-    }, 1000);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [story?.id, markSeen, me, canViewStory, isMine, focused, isPaused, moreOpen, viewersOpen, shareOpen]);
+  }, [slideToken, barMs, isPaused, flipping, index, canViewStory, moreOpen, viewersOpen, shareOpen, focused, mediaReady, timedSlide]);
 
   const linkSticker = story?.stickers.find((sticker) => sticker.type === 'link');
 
   // The gesture handlers are created once; the refs keep the current queue moves.
+  const canReplyRef = useRef(false);
+  canReplyRef.current = canReply;
   const nextRef = useRef(next);
   nextRef.current = next;
   const nextUserRef = useRef(nextUser);
@@ -410,14 +510,18 @@ export default function StoryViewerScreen() {
     return () => clearTimeout(timer);
   }, [mediaError, slideToken]);
 
-  // Preload the next slide and the next person's first slide, so a tap or an
-  // automatic advance shows its picture at once.
+  // Preload the next slide, the previous one, the next person's first slide
+  // and the previous person's last slide, so a tap, an automatic advance or
+  // a cube turn shows the picture at once.
   useEffect(() => {
     if (queueIndex < 0) return;
     const after = queueIndex + 1 < queue.length ? queueIndex + 1 : -1;
+    const before = queueIndex > 0 ? queueIndex - 1 : -1;
     const end = ownerEnd(queue, queueIndex);
     const nextPerson = end + 1 < queue.length ? end + 1 : -1;
-    for (const at of [after, nextPerson]) {
+    const start = ownerStart(queue, queueIndex);
+    const previousPerson = start > 0 ? start - 1 : -1;
+    for (const at of [after, before, nextPerson, previousPerson]) {
       const uri = at >= 0 ? queue[at].story.image : undefined;
       if (uri) void Image.prefetch(uri).catch(() => {});
     }
@@ -426,9 +530,22 @@ export default function StoryViewerScreen() {
   const swipe = useMemo(
     () =>
       PanResponder.create({
+        // A tap with a small finger move stays a tap; a real swipe starts here.
+        // Never take over while a person turn is still moving.
         onMoveShouldSetPanResponder: (_event, gesture) =>
-          Math.abs(gesture.dy) > 12 || Math.abs(gesture.dx) > 14,
+          !turning.current && (Math.abs(gesture.dy) > 18 || Math.abs(gesture.dx) > 24),
+        onPanResponderGrant: () => {
+          // Hold the bar and the video while the finger is down.
+          setFlipping(true);
+        },
         onPanResponderMove: (_event, gesture) => {
+          // The cube follows the finger on the UI thread: only the animated
+          // value changes here, so the screen does not re-render mid-swipe.
+          // Dragging left (negative dx) moves toward the next person (turn +1).
+          if (Math.abs(gesture.dx) > Math.abs(gesture.dy)) {
+            turn.setValue(Math.max(-1, Math.min(1, -gesture.dx / width)));
+            return;
+          }
           if (gesture.dy > 0) {
             fade.setValue(Math.max(0.35, 1 - gesture.dy / 320));
           }
@@ -439,19 +556,38 @@ export default function StoryViewerScreen() {
             Animated.timing(fade, { toValue: 0, duration: 150, useNativeDriver: true }).start(close);
             return;
           }
-          if (gesture.dy < -90 && linkSticker?.type === 'link') {
-            Linking.openURL(linkSticker.url).catch(() => flash('Could not open the link'));
+          // Swipe up: open a link sticker, or focus the reply box to react.
+          if (gesture.dy < -70 && Math.abs(gesture.dy) > Math.abs(gesture.dx)) {
+            if (linkSticker?.type === 'link') {
+              Linking.openURL(linkSticker.url).catch(() => flash('Could not open the link'));
+            } else if (canReplyRef.current) {
+              replyInputRef.current?.focus();
+            }
           }
-          // Swipe left: the next person. Swipe right: the one before.
-          if (Math.abs(gesture.dx) > 70 && Math.abs(gesture.dx) > Math.abs(gesture.dy)) {
-            const step = gesture.dx < 0 ? 1 : -1;
-            Animated.timing(fade, { toValue: 0, duration: 110, useNativeDriver: true }).start(() => {
-              if (step === 1) nextUserRef.current();
-              else previousUserRef.current();
-              Animated.timing(fade, { toValue: 1, duration: 170, useNativeDriver: true }).start();
-            });
+          // Swipe left: the next person, even with stories left. Swipe right:
+          // the person before. A long drag or a quick flick commits the turn;
+          // a short drag springs back. The spring speed is clamped.
+          if (Math.abs(gesture.dx) > Math.abs(gesture.dy) && Math.abs(gesture.dx) > 12) {
+            const left = gesture.dx < 0;
+            const fling = left ? gesture.vx < -0.25 : gesture.vx > 0.25;
+            const velocity = -(gesture.vx * 1000) / width;
+            if (Math.abs(gesture.dx) > width * 0.18 || fling) {
+              const target: 1 | -1 = left ? 1 : -1;
+              fade.setValue(1);
+              if (left) nextUserRef.current({ target, velocity });
+              else previousUserRef.current({ target, velocity });
+              return;
+            }
+            Animated.spring(turn, { toValue: 0, velocity: clampVelocity(velocity), ...springTurn }).start(() => setFlipping(false));
+            Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
             return;
           }
+          turn.setValue(0);
+          setFlipping(false);
+          Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
+        },
+        onPanResponderTerminate: () => {
+          Animated.spring(turn, { toValue: 0, ...springTurn }).start(() => setFlipping(false));
           Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
         },
       }),
@@ -735,9 +871,21 @@ export default function StoryViewerScreen() {
     0.9
   );
 
+  // The whole page rides the front face of a cube. Only a person change moves
+  // `turn`; a slide change inside one person leaves it at 0, so those stay
+  // instant cuts. Dragging left (positive turn) turns the page toward the next
+  // person and the new slide arrives from the right.
+  const turnTransform = {
+    transform: [
+      { perspective: 1100 },
+      { translateX: turn.interpolate({ inputRange: [-1, 0, 1], outputRange: [width * 0.35, 0, -width * 0.35] }) },
+      { rotateY: turn.interpolate({ inputRange: [-1, 0, 1], outputRange: ['90deg', '0deg', '-90deg'] }) },
+    ],
+  };
+
   return (
     <Animated.View
-      style={[styles.screen, { opacity: fade }]}
+      style={[styles.screen, { opacity: fade }, turnTransform]}
       {...swipe.panHandlers}>
       <StatusBar style="light" />
       <View style={[StyleSheet.absoluteFill, filterStyle(storyParams)]}>
@@ -748,7 +896,7 @@ export default function StoryViewerScreen() {
           duration={story.kind === 'video' || story.kind === 'boomerang' ? undefined : barMs / 1000}
           playing={focused && !muted && !isPaused && !moreOpen && !viewersOpen && !shareOpen} /> : null}
         <StoryMedia key={slideToken} story={story} muted={muted} volume={story.videoVolume ?? 1}
-          paused={!focused || isPaused || moreOpen || viewersOpen || shareOpen}
+          paused={!focused || isPaused || flipping || moreOpen || viewersOpen || shareOpen}
           onReady={() => setReadyToken(slideToken)}
           onError={() => setErrorToken(slideToken)}
           onProgress={(positionMs, durationMs) => { if (durationMs > 0) setProgress(Math.min(1, positionMs / durationMs)); }}
@@ -899,6 +1047,21 @@ export default function StoryViewerScreen() {
             </Pressable>
           </View>
         </View>
+        {/* Instagram style: the track sits under the username, on the left. */}
+        {story.music ? (
+          <Pressable
+            onPress={() => go(`/reels/audio/${story.music?.id}`)}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            style={styles.musicLine}
+            accessibilityRole="link"
+            accessibilityLabel={`Open audio ${story.music.title}`}
+          >
+            <Ionicons name="musical-notes" size={13} color={STORY.text} />
+            <Text style={styles.musicLineText} numberOfLines={1}>
+              {story.music.title} · {story.music.artist}
+            </Text>
+          </Pressable>
+        ) : null}
       </View>
 
       {story.originalUsername ? <Pressable onPress={() => go(`/profile/${encodeURIComponent(story.originalUsername!)}`)} style={{ position: 'absolute', top: insets.top + 82, left: 16, padding: 8, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.55)' }}><Text style={{ color: '#fff' }}>Shared from @{story.originalUsername}</Text></Pressable> : null}
@@ -919,22 +1082,7 @@ export default function StoryViewerScreen() {
         ))}
       </View>
 
-      {/* Music chosen in the editor: tap for the audio page. */}
-      {story.music ? (
-        <Pressable
-          onPress={() => go(`/reels/audio/${story.music?.id}`)}
-          style={[styles.musicPill, { bottom: Math.max(insets.bottom, 14) + 74 }]}
-          accessibilityRole="link"
-          accessibilityLabel={`Open audio ${story.music.title}`}
-        >
-          <Ionicons name="musical-notes" size={14} color="#FFFFFF" />
-          <Text style={styles.musicPillText} numberOfLines={1}>
-            {story.music.title} · {story.music.artist}
-          </Text>
-        </Pressable>
-      ) : null}
-
-      {locationSticker?.type === 'location' ? <Pressable onPress={() => go(storyLocationPath(locationSticker))} accessibilityRole="link" accessibilityLabel={`View place ${locationSticker.name}`} style={{ position: 'absolute', alignSelf: 'center', bottom: Math.max(insets.bottom, 14) + (story.music ? 112 : 74), backgroundColor: theme.overlaySurface, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8 }}><Text style={{ color: theme.accent, fontWeight: '700', fontSize: 16 }}>View Place</Text></Pressable> : null}
+      {locationSticker?.type === 'location' ? <Pressable onPress={() => go(storyLocationPath(locationSticker))} accessibilityRole="link" accessibilityLabel={`View place ${locationSticker.name}`} style={{ position: 'absolute', alignSelf: 'center', bottom: Math.max(insets.bottom, 14) + 74, backgroundColor: theme.overlaySurface, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8 }}><Text style={{ color: theme.accent, fontWeight: '700', fontSize: 16 }}>View Place</Text></Pressable> : null}
 
       {/* Bottom: reply, heart, share (other people) or viewers + counts (you). */}
       {/* Android draws edge to edge: the window does not shrink for the
@@ -986,6 +1134,7 @@ export default function StoryViewerScreen() {
           <View style={styles.replyRow}>
             <View style={[styles.replyBox, { height: width < 380 ? 40 : width > 430 ? 48 : 44 }]}>
               <TextInput
+                ref={replyInputRef}
                 value={reply}
                 onChangeText={setReply}
                 onFocus={() => setPaused(true)}
@@ -1447,19 +1596,25 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
-  musicPill: {
-    position: 'absolute',
-    left: 16,
+  // Under the username, aligned with it (avatar 36 + gap 8).
+  musicLine: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    borderRadius: 14,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    maxWidth: '70%',
+    alignSelf: 'flex-start',
+    gap: 4,
+    marginLeft: 44,
+    marginTop: 3,
+    maxWidth: '75%',
+    paddingVertical: 2,
   },
-  musicPillText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
+  musicLineText: {
+    color: STORY.text,
+    fontSize: 12,
+    fontWeight: '600',
+    textShadowColor: 'rgba(0,0,0,0.45)',
+    textShadowRadius: 4,
+    textShadowOffset: { width: 0, height: 1 },
+  },
   caption: {
     color: STORY.text,
     fontSize: 13,

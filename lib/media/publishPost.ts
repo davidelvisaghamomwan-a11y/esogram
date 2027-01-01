@@ -315,6 +315,48 @@ async function publishSinglePhotoPostInner(input: PublishPostInput): Promise<Pub
     });
   if (!id) throw new Error('Could not save the post.');
 
+  // Offline and mock mode saved the post to the profile only. Put the same
+  // post at the top of the feed so it appears at once.
+  if (!createdRow?.id && !settings?.hideFromFeed) {
+    const profile = useProfileStore.getState() as unknown as {
+      posts?: Array<{ id: string; username?: string; image?: string; caption?: string; hashtags?: string[]; locationId?: string; locationName?: string; createdAt?: string; audience?: import('@/lib/feed').FeedPost['audience'] }>;
+      users?: Record<string, { id?: string; avatar?: string; isVerified?: boolean }>;
+      me?: string;
+    };
+    const local = profile.posts?.find((item) => item.id === id);
+    if (local) {
+      const username = local.username ?? profile.me ?? 'me';
+      const user = profile.users?.[username];
+      useFeedStore.getState().prependPost({
+        id: local.id,
+        author: {
+          id: user?.id ?? username,
+          username,
+          avatar: user?.avatar ?? local.image ?? cover.uri,
+          isVerified: Boolean(user?.isVerified),
+        },
+        media: prepared.map((item, index) => ({
+          id: `${id}-media-${index}`,
+          type: item.kind,
+          url: item.uri,
+          width: item.width,
+          height: item.height,
+        })),
+        image: cover.uri,
+        caption: local.caption ?? caption,
+        tags: local.hashtags ?? [],
+        createdAt: local.createdAt ?? new Date().toISOString(),
+        likes: 0,
+        likedByMe: false,
+        savedByMe: false,
+        comments: [],
+        location: local.locationName || undefined,
+        locationId: local.locationId || undefined,
+        audience: local.audience ?? 'everyone',
+      });
+    }
+  }
+
   useTagStore.getState().savePostTags(id, tags);
   if (location) void attachPostLocation(id, location.id).catch(() => {});
   useMediaPickerStore.getState().clear();

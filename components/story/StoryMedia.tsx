@@ -7,6 +7,7 @@ import { toImageSource } from '@/lib/feed';
 import { STORY } from '@/lib/storyTheme';
 import { API_BASE_URL } from '@/lib/config';
 import { loadSession } from '@/lib/session';
+import { RESUME_MEDIA_DELAY_MS } from '@/lib/resumeOptimizer';
 
 type Props = {
   story: Pick<Story, 'kind' | 'image' | 'video' | 'background' | 'photoX' | 'photoY' | 'photoScale'>;
@@ -73,15 +74,31 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
   const [appActive, setAppActive] = useState(() => AppState.currentState == null || AppState.currentState === 'active');
   useEffect(() => {
     if (Platform.OS === 'web') return;
-    const subscription = AppState.addEventListener('change', (state) => setAppActive(state === 'active'));
-    return () => subscription.remove();
+    let resumeTimer: ReturnType<typeof setTimeout> | null = null;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (resumeTimer) { clearTimeout(resumeTimer); resumeTimer = null; }
+      if (state !== 'active') {
+        setAppActive(false);
+        return;
+      }
+      // Paint the first frame before the native player loads the video again.
+      resumeTimer = setTimeout(() => {
+        resumeTimer = null;
+        if (AppState.currentState === 'active') setAppActive(true);
+      }, RESUME_MEDIA_DELAY_MS);
+    });
+    return () => {
+      if (resumeTimer) clearTimeout(resumeTimer);
+      subscription.remove();
+    };
   }, []);
   const playerSource = appActive ? source : null;
   const player = useVideoPlayer(playerSource, (instance) => {
     instance.loop = story.kind === 'boomerang' || loop;
     instance.muted = muted;
     instance.volume = Math.max(0, Math.min(1, volume));
-    instance.timeUpdateEventInterval = 0.1;
+    // Time updates run only while the clip is playing in the foreground.
+    instance.timeUpdateEventInterval = 0;
   });
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(
     playerSource ? 'loading' : 'error'
@@ -103,21 +120,36 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
     }
   }, [player, muted, volume]);
 
+  // Stop the time-update event stream on pause and in the background so a
+  // resumed story does not flush queued native events.
   useEffect(() => {
+    try {
+      player.timeUpdateEventInterval = appActive && !paused ? 0.1 : 0;
+    } catch {
+      // A released player is already stopped.
+    }
+  }, [appActive, paused, player]);
+
+  useEffect(() => {
+    const markReady = (startPlayback: boolean) => {
+      setStatus('ready');
+      callbacks.current.onReady?.();
+      // Start as soon as the clip can play, without waiting for a tap.
+      if (startPlayback && !pausedRef.current) {
+        try { player.play(); } catch { /* released player */ }
+      }
+    };
+    const markError = () => {
+      setStatus('error');
+      callbacks.current.onError?.();
+    };
     const subscriptions = [
       player.addListener('statusChange', ({ status: next }) => {
-        if (next === 'readyToPlay') {
-          setStatus('ready');
-          callbacks.current.onReady?.();
-          // Start as soon as the clip can play, without waiting for a tap.
-          if (!pausedRef.current) {
-            try { player.play(); } catch { /* released player */ }
-          }
-        }
-        if (next === 'error') {
-          setStatus('error');
-          callbacks.current.onError?.();
-        }
+        if (next === 'readyToPlay') markReady(true);
+        if (next === 'error') markError();
+      }),
+      player.addListener('playingChange', ({ isPlaying }) => {
+        if (isPlaying) markReady(false);
       }),
       player.addListener('timeUpdate', ({ currentTime }) => {
         const durationMs = Number.isFinite(player.duration) ? player.duration * 1000 : 0;
@@ -125,8 +157,35 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
       }),
       player.addListener('playToEnd', () => callbacks.current.onEnded?.()),
     ];
+    // The native player can be ready before the listeners attach. Read its
+    // current status once so a fast local load never stays on the spinner.
+    try {
+      if (player.status === 'readyToPlay') markReady(true);
+      else if (player.status === 'error') markError();
+    } catch {
+      // A released player has no status left to read.
+    }
     return () => subscriptions.forEach((subscription) => subscription.remove());
   }, [player]);
+
+  // A clip that never becomes ready must not hold the viewer on a spinner.
+  useEffect(() => {
+    if (status !== 'loading') return;
+    const timer = setTimeout(() => {
+      try {
+        if (player.status === 'readyToPlay' || player.playing) {
+          setStatus('ready');
+          callbacks.current.onReady?.();
+          return;
+        }
+      } catch {
+        // Fall through to the error path.
+      }
+      setStatus('error');
+      callbacks.current.onError?.();
+    }, 12000);
+    return () => clearTimeout(timer);
+  }, [status, player]);
 
   useEffect(() => {
     try {
@@ -151,7 +210,10 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
           player={player}
           style={styles.fill}
           nativeControls={false}
-          surfaceType={surfaceType}
+          // A plain SurfaceView stays black under the viewer's filter layer on
+          // Android, while the clip itself is playing. A texture renders inside
+          // the view tree, so the filter and the story layers composite over it.
+          surfaceType={surfaceType ?? (Platform.OS === 'android' ? 'textureView' : undefined)}
           contentFit="cover"
           pointerEvents="none"
         />
@@ -175,7 +237,10 @@ export function StoryThumbnail({ uri, style }: { uri?: string | number; style?: 
 
 /** Authenticated media needs headers on native and a blob URL in browsers. */
 export function useStorySourceState(media: string | number | undefined): { source: VideoSource; failed: boolean } {
-  const protectedMedia = typeof media === 'string' && Boolean(API_BASE_URL) && media.startsWith(`${API_BASE_URL}/media/`);
+  // AI-character story media is public, like avatars. It needs no session
+  // header and must not wait for session restore before it starts loading.
+  const publicAiMedia = typeof media === 'string' && /\/media\/ai-character\//.test(media);
+  const protectedMedia = !publicAiMedia && typeof media === 'string' && Boolean(API_BASE_URL) && media.startsWith(`${API_BASE_URL}/media/`);
   const [resolved, setResolved] = useState<{ key: string | number | undefined; source: VideoSource; failed: boolean }>({
     key: media,
     source: protectedMedia ? null : (media ?? null),

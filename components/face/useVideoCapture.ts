@@ -52,10 +52,10 @@ export function useVideoCapture({
 
     try {
       const canvas = canvasRef.current;
-      
+
       // Get canvas stream
       const stream = canvas.captureStream(fps);
-      
+
       // Check MediaRecorder support
       if (!MediaRecorder.isTypeSupported('video/webm;codecs=vp9')) {
         if (!MediaRecorder.isTypeSupported('video/webm;codecs=vp8')) {

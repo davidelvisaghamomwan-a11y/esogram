@@ -21,13 +21,13 @@ export default function FaceFilterPreviewScreen() {
   const { width } = useLayout();
   const theme = useTheme();
   const params = useLocalSearchParams<{ uri?: string }>();
-  
+
   const [selectedUri, setSelectedUri] = useState(
-    typeof params.uri === 'string' && params.uri 
-      ? params.uri 
+    typeof params.uri === 'string' && params.uri
+      ? params.uri
       : SAMPLE_IMAGES[0]
   );
-  
+
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
       {/* Header */}
@@ -38,7 +38,7 @@ export default function FaceFilterPreviewScreen() {
         <Text style={[styles.title, { color: theme.text }]}>Face Filter</Text>
         <View style={styles.icon} />
       </View>
-      
+
       {/* Image picker */}
       <View style={styles.imagePicker}>
         <Text style={{ color: theme.textMuted, fontSize: 12, marginBottom: 8 }}>
@@ -64,10 +64,10 @@ export default function FaceFilterPreviewScreen() {
           ))}
         </View>
       </View>
-      
+
       {/* Face filter preview */}
       <FaceFilterPreview uri={selectedUri} />
-      
+
       {/* Info bar */}
       <View style={[styles.infoBar, { borderTopColor: theme.border }]}>
         <Text style={{ color: theme.textMuted, fontSize: 11, textAlign: 'center' }}>

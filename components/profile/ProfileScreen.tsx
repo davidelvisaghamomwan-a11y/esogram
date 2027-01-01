@@ -501,8 +501,8 @@ export function ProfileScreen() {
         setHasModeratorAccess(false);
         return () => { active = false; };
       }
-      apiRequest('/api/moderation/overview')
-        .then(() => { if (active) setHasModeratorAccess(true); })
+      apiRequest<{ has_access?: boolean }>('/api/moderation/access')
+        .then((data) => { if (active) setHasModeratorAccess(data?.has_access === true); })
         .catch(() => { if (active) setHasModeratorAccess(false); });
       return () => { active = false; };
     }, [isMe])

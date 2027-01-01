@@ -93,6 +93,10 @@ export type ScheduledAiFolder = {
   letter: string; character_count: number; post_count: number; characters: ScheduledAiFolderCharacter[];
 };
 export type InstagramImportUnavailable = { shortcode: string; kind: string; reason: string; url?: string | null };
+export type GoogleDriveFolder = { id: string; name: string; mimeType: 'application/vnd.google-apps.folder'; parents?: string[] };
+export type GoogleDriveFile = { id: string; name: string; mimeType: string; size?: string; thumbnailLink?: string; webViewLink?: string; modifiedTime?: string; parents?: string[] };
+export type GoogleDriveConnection = { connected: boolean; email: string | null; connectedAt: string | null };
+
 export type InstagramImportProfile = {
   username: string; fullName?: string | null; bio?: string | null; externalUrl?: string | null; avatar?: string | null;
   followers?: number; following?: number; isVerified?: boolean; hasReels?: boolean;
@@ -177,9 +181,27 @@ export const aiCharacters = {
     }
     return withPhoto<{ character: ManagedAiCharacter }>(adminPath, input, upload ? [upload] : []);
   },
-  startInstagramImport: (profileUrl: string, resumeExisting = false) =>
+  googleDriveConnect: () =>
+    write<{ authorizationUrl: string; redirectUri: string }>(`${adminPath}/google-drive/connect`, 'POST', {}),
+  googleDriveStatus: () =>
+    apiRequest<GoogleDriveConnection>(`${adminPath}/google-drive/status`),
+  googleDriveFolders: (parentId?: string, pageToken?: string) =>
+    apiRequest<{ folders: GoogleDriveFolder[]; nextPageToken: string | null }>(
+      `${adminPath}/google-drive/folders?${new URLSearchParams({ ...(parentId ? { parentId } : {}), ...(pageToken ? { pageToken } : {}) })}`
+    ),
+  googleDriveFiles: (parentId?: string) =>
+    apiRequest<{ files: GoogleDriveFile[]; nextPageToken: string | null }>(
+      `${adminPath}/google-drive/files?${new URLSearchParams({ ...(parentId ? { parentId } : {}) })}`
+    ),
+  googleDriveAttach: (fileId: string, characterId: string) =>
+    write<{ attached: boolean; alreadyAttached: boolean; id: string; characterId?: string; fileName?: string; size?: number; originalSize?: number; compressionSavingsPercent?: number; mediaKey?: string; mimeType?: string }>(
+      `${adminPath}/google-drive/attach`, 'POST', { fileId, characterId }, 180000
+    ),
+  googleDriveDisconnect: () =>
+    write<{ disconnected: boolean }>(`${adminPath}/google-drive/connection`, 'DELETE'),
+  startInstagramImport: (profileUrl: string, ownershipConfirmed: boolean, resumeExisting = false) =>
     write<{ job: InstagramImportJob; character: ManagedAiCharacter; profile: InstagramImportProfile; resolver: { serpApi: boolean; apify: boolean; galleryDl: boolean; instaloader: boolean } }>(
-      `${adminPath}/import-instagram`, 'POST', { profileUrl, ...(resumeExisting ? { resumeExisting } : {}) }, 300000
+      `${adminPath}/import-instagram`, 'POST', { profileUrl, ownershipConfirmed, ...(resumeExisting ? { resumeExisting } : {}) }, 300000
     ),
   instagramImportStatus: (jobId: string) =>
     apiRequest<{ job: InstagramImportJob }>(`${adminPath}/import-instagram/${encodeURIComponent(jobId)}`),

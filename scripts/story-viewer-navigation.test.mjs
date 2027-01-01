@@ -81,10 +81,27 @@ test('reply typing and the menu or share sheet pause the timer and playback', ()
   assert.match(viewer, /moreOpen \|\| viewersOpen \|\| shareOpen/);
 });
 
-test('a viewed slide is marked seen when the viewer leaves it, and the ring needs every slide seen', () => {
-  assert.match(viewer, /const markCurrentSeen = \(\) => \{[\s\S]*?markSeen\(story\.id\);/);
+test('a slide is marked seen only when it finishes or is skipped past, and the ring needs every slide seen', () => {
+  assert.match(viewer, /const markStorySeen = \(entry[\s\S]*?markSeen\(entry\.story\.id\);/);
+  assert.match(viewer, /const markOwnerPastSeen = \(\) => \{[\s\S]*?ownerEnd\(queue, queueIndex\)[\s\S]*?markStorySeen\(queue\[at\], true\);/);
+  assert.ok(!viewer.includes('markSeen(story.id)'), 'no timer marks the story seen before it finishes');
   const home = fs.readFileSync('app/(tabs)/home.jsx', 'utf8');
   assert.match(home, /seen: visible\.every\(\(story\) => Boolean\(seenStories\[story\.id\]/);
+});
+
+test('the viewer walks the full tray queue and turns like a cube between people', () => {
+  assert.ok(viewer.includes('return [...own, ...followed];'), 'the viewer queue is the full tray queue');
+  assert.ok(!viewer.includes('entry.owner === openedOwner'), 'the viewer does not stop at one person');
+  assert.ok(viewer.includes('turnTo(direction, () => setQueueIndex(move.index))'), 'another person turns the page');
+  assert.ok(viewer.includes('rotateY: turn.interpolate'), 'the turn is a 3D rotation');
+  assert.ok(viewer.includes('translateX: turn.interpolate'), 'the turn slides sideways');
+  assert.ok(viewer.includes('perspective: 1100'), 'the turn has depth');
+  assert.ok(viewer.includes('TURN_MS = 650') && viewer.includes('Easing.inOut(Easing.cubic)'), 'a tap or auto-advance turn takes 650 ms');
+  assert.ok(viewer.includes('damping: 28, stiffness: 110, mass: 1.2'), 'a swipe settles with a damped spring');
+  assert.ok(viewer.includes('clampVelocity'), 'a fling speed is clamped');
+  assert.ok(viewer.includes('useNativeDriver: true'), 'the turn runs on the UI thread');
+  assert.ok(!viewer.includes('setQueueIndex(move.index);\n      turn'), 'same-person slide changes are a cut, not a turn');
+  assert.ok(viewer.includes('ownerStart(queue, queueIndex)'), 'the previous person slide is preloaded');
 });
 
 test('video progress follows the player, and a failed slide skips after 2 seconds', () => {

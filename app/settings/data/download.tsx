@@ -69,6 +69,7 @@ export default function DataDownloadScreen() {
   const { notice, show } = useNotice();
   const [busy, setBusy] = useState(false);
   const [archiveBusy, setArchiveBusy] = useState(false);
+  const [result, setResult] = useState<{ text: string; ok: boolean } | null>(null);
   // While the account is deactivated or pending deletion, this page is also
   // reachable from the account pages and uses the same POST /data/download.
   const archiveInfo = useAccountDeleteStore((state) => state.info);
@@ -98,15 +99,14 @@ export default function DataDownloadScreen() {
       );
       return;
     }
+    if (busy) return;
     setBusy(true);
-    const result = await requestDataDownload();
-    updateSetting('downloadRequestedAt', new Date().toISOString());
+    setResult(null);
+    const outcome = await requestDataDownload();
     setBusy(false);
-    show(
-      result.ok
-        ? 'Request received. The link comes by email within 48 hours.'
-        : 'Request saved. The email sends when the server route is live.'
-    );
+    if (outcome.ok) updateSetting('downloadRequestedAt', outcome.requestedAt);
+    setResult({ text: outcome.message, ok: outcome.ok });
+    show(outcome.message);
   };
 
   const openArchive = () => {
@@ -270,6 +270,12 @@ export default function DataDownloadScreen() {
               showChevron={false}
             />
           </SettingsGroup>
+          {result ? (
+            <SettingsNote
+              text={result.text}
+              icon={result.ok ? 'checkmark-circle-outline' : 'alert-circle-outline'}
+            />
+          ) : null}
         </>
       )}
 

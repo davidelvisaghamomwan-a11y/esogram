@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
 import {
@@ -15,10 +16,10 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
-import { TOUCH_TARGET, useLayout } from '@/lib/layout';
+import { TOUCH_TARGET } from '@/lib/layout';
 import { type } from '@/lib/typography';
-import { LanguageMenu } from '@/components/LanguageMenu';
 import { EsogramLogo } from '@/components/EsogramLogo';
+import { AuthField, AuthGoogleButton, AuthHeroLayout, AuthOrDivider, AuthPrimaryButton, AuthSocialButton } from '@/components/auth/AuthHeroLayout';
 import { PostSkeleton } from '@/components/posts/PostSkeleton';
 import {
   ApiError,
@@ -62,9 +63,6 @@ WebBrowser.maybeCompleteAuthSession();
 export default function App() {
   const theme = useTheme();
   const styles = makeStyles(theme);
-  const { width, gutter } = useLayout();
-  const logoWidth = Math.round(Math.min(160, Math.max(112, width * 0.4)));
-  const logoFont = Math.round(Math.min(44, Math.max(32, width * 0.12)));
   const router = useRouter();
   const { t } = useLanguage();
   const params = useLocalSearchParams<{
@@ -690,436 +688,346 @@ export default function App() {
   }
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
-      <View style={styles.languageBar}>
-        <LanguageMenu />
-      </View>
+    <AuthHeroLayout
+      title={twoFactorPrompt ? t.login.twoFactorSubmit : linking ? t.login.linkAction : t.login.welcomeBack}
+      scriptTitle={!twoFactorPrompt && !linking}
+      compactHero={twoFactorPrompt || linking}
+      footer={
+        !twoFactorPrompt && !linking ? (
+          <View style={styles.footerRow}>
+            <Text style={styles.footerText}>{t.login.noAccount} </Text>
+            <TouchableOpacity onPress={onCreateAccountPress} style={styles.footerTap}>
+              <Text style={styles.footerLink}>{t.login.signUp}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null
+      }>
+      {error && (twoFactorPrompt || linking) ? <Text style={styles.error}>{error}</Text> : null}
 
-      <ScrollView
-        style={styles.scrollBody}
-        contentContainerStyle={[styles.body, { paddingHorizontal: gutter }]}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}>
-        <View style={styles.bodyInner}>
-        <View style={styles.logo}>
-          <EsogramLogo
-            markWidth={logoWidth}
-            fontSize={logoFont}
-            tone={theme.isDark ? 'light' : 'dark'}
-            stacked
+      {twoFactorPrompt ? (
+        <View style={styles.linkPanel}>
+          <Text style={styles.linkNotice}>{t.login.twoFactorNotice}</Text>
+          <TextInput
+            placeholder={t.login.twoFactorPlaceholder}
+            placeholderTextColor={theme.textMuted}
+            value={twoFactorCode}
+            onChangeText={setTwoFactorCode}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            onSubmitEditing={onTwoFactorPress}
+            style={styles.linkInput}
           />
+          <TouchableOpacity onPress={onTwoFactorPress} disabled={busy} style={styles.loginButton}>
+            {busy ? (
+              <ActivityIndicator color={theme.onAccent} />
+            ) : (
+              <Text style={[styles.loginLabel, type.button]}>{t.login.twoFactorSubmit}</Text>
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => {
+              setTwoFactorPrompt(false);
+              setTwoFactorCode('');
+              setBiometricUid(null);
+              void signOut().catch(() => {});
+            }}
+            disabled={busy}
+            style={styles.linkTap}>
+            <Text style={styles.linkCancel}>{t.login.twoFactorBack}</Text>
+          </TouchableOpacity>
         </View>
+      ) : null}
 
-        {!twoFactorPrompt && !linking ? (
-          <>
-            <View style={styles.field}>
-              <TextInput
-                placeholder={t.login.username}
-                placeholderTextColor={theme.textMuted}
-                value={identifier}
-                onChangeText={setIdentifier}
-                keyboardType="email-address"
-                autoCapitalize="none"
-                autoCorrect={false}
-                style={styles.fieldInput}
-              />
-            </View>
+      {linking ? (
+        <View style={styles.linkPanel}>
+          <Text style={styles.linkNotice}>{t.login.noProfile}</Text>
+          <View style={styles.linkNameRow}>
+            <TextInput
+              placeholder="Surname"
+              placeholderTextColor={theme.textMuted}
+              value={profileSurname}
+              onChangeText={setProfileSurname}
+              autoCapitalize="words"
+              textContentType="familyName"
+              autoComplete="family-name"
+              accessibilityLabel="Surname"
+              style={[styles.linkInput, styles.linkNameField]}
+            />
+            <TextInput
+              placeholder="Name"
+              placeholderTextColor={theme.textMuted}
+              value={profileFirstName}
+              onChangeText={setProfileFirstName}
+              autoCapitalize="words"
+              textContentType="givenName"
+              autoComplete="given-name"
+              accessibilityLabel="Name"
+              style={[styles.linkInput, styles.linkNameField]}
+            />
+          </View>
+          <DateOfBirthField
+            value={profileDob}
+            onChange={(next) => {
+              setProfileDob(next);
+              setError('');
+            }}
+            hint="Only you can see this. You must be 13 or older."
+          />
+          <View style={styles.genderRow}>
+            {['Male', 'Female', 'Prefer not to say'].map((option) => {
+              const active = profileGender === option;
+              return (
+                <TouchableOpacity
+                  key={option}
+                  onPress={() => setProfileGender(option)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  style={[
+                    styles.genderChip,
+                    { borderColor: active ? theme.text : theme.border, backgroundColor: active ? theme.text : theme.background },
+                  ]}>
+                  <Text style={[styles.genderChipText, { color: active ? theme.background : theme.text }]}>{option}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+          <TextInput
+            placeholder={t.createAccount.usernamePlaceholder}
+            placeholderTextColor={theme.textMuted}
+            value={oldUsername}
+            onChangeText={setOldUsername}
+            autoCapitalize="none"
+            autoCorrect={false}
+            onSubmitEditing={onCreateProfilePress}
+            style={styles.linkInput}
+          />
+          <TouchableOpacity onPress={onCreateProfilePress} disabled={busy} style={styles.loginButton}>
+            {busy ? (
+              <ActivityIndicator color={theme.onAccent} />
+            ) : (
+              <Text style={[styles.loginLabel, type.button]}>{t.createAccount.next}</Text>
+            )}
+          </TouchableOpacity>
+          {!verified ? (
+            <>
+              <Text style={styles.linkNotice}>{t.login.linkVerifyNeeded}</Text>
+              <TouchableOpacity onPress={onSendVerify} disabled={busy} style={styles.loginButton}>
+                <Text style={[styles.loginLabel, type.button]}>{t.login.linkVerifySend}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={onCheckVerified} disabled={busy} style={styles.linkTap}>
+                <Text style={styles.linkAction}>{t.login.linkVerifyDone}</Text>
+              </TouchableOpacity>
+            </>
+          ) : (
+            <TouchableOpacity onPress={onLinkPress} disabled={busy} style={styles.loginButton}>
+              <Text style={[styles.loginLabel, type.button]}>{t.login.linkAction}</Text>
+            </TouchableOpacity>
+          )}
+          {notice ? <Text style={styles.linkNotice}>{notice}</Text> : null}
+          <TouchableOpacity onPress={onCancelLink} disabled={busy} style={styles.linkTap}>
+            <Text style={styles.linkCancel}>{t.login.linkCancel}</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
 
-            <View style={styles.field}>
-              <TextInput
-                placeholder={t.login.password}
-                placeholderTextColor={theme.textMuted}
-                value={password}
-                onChangeText={setPassword}
-                secureTextEntry={!showPassword}
-                autoCapitalize="none"
-                autoCorrect={false}
-                onSubmitEditing={onLoginPress}
-                style={styles.fieldInput}
-              />
+      {!twoFactorPrompt && !linking ? (
+        <>
+          <AuthField
+            icon="mail-outline"
+            placeholder={t.login.username}
+            value={identifier}
+            onChangeText={setIdentifier}
+            keyboardType="email-address"
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="next"
+          />
+
+          <AuthField
+            icon="lock-closed-outline"
+            placeholder={t.login.password}
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry={!showPassword}
+            autoCapitalize="none"
+            autoCorrect={false}
+            onSubmitEditing={onLoginPress}
+            right={
               <TouchableOpacity
                 onPress={() => setShowPassword((shown) => !shown)}
                 style={styles.showButton}
-                accessibilityRole="button">
-                <Text style={styles.showLabel}>
-                  {showPassword ? t.login.hide : t.login.show}
-                </Text>
+                accessibilityRole="button"
+                accessibilityLabel={showPassword ? t.login.hide : t.login.show}>
+                <Ionicons
+                  name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                  size={19}
+                  color={theme.textMuted}
+                />
               </TouchableOpacity>
-            </View>
-          </>
-        ) : null}
+            }
+          />
 
-        {error ? <Text style={styles.error}>{error}</Text> : null}
+          {error ? <Text style={styles.error}>{error}</Text> : null}
 
-        {twoFactorPrompt ? (
-          <View style={styles.linkPanel}>
-            <Text style={styles.linkNotice}>{t.login.twoFactorNotice}</Text>
-            <TextInput
-              placeholder={t.login.twoFactorPlaceholder}
-              placeholderTextColor={theme.textMuted}
-              value={twoFactorCode}
-              onChangeText={setTwoFactorCode}
-              autoCapitalize="characters"
-              autoCorrect={false}
-              onSubmitEditing={onTwoFactorPress}
-              style={styles.linkInput}
-            />
-            <TouchableOpacity onPress={onTwoFactorPress} disabled={busy} style={styles.loginButton}>
-              {busy ? (
-                <ActivityIndicator color={theme.onAccent} />
-              ) : (
-                <Text style={[styles.loginLabel, type.button]}>{t.login.twoFactorSubmit}</Text>
-              )}
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => {
-                setTwoFactorPrompt(false);
-                setTwoFactorCode('');
-                setBiometricUid(null);
-                void signOut().catch(() => {});
-              }}
-              disabled={busy}
-              style={styles.linkTap}>
-              <Text style={styles.linkCancel}>{t.login.twoFactorBack}</Text>
-            </TouchableOpacity>
-          </View>
-        ) : null}
+          <TouchableOpacity onPress={onForgotPasswordPress} style={styles.forgotTap}>
+            <Text style={styles.forgotLink}>{t.login.forgot}</Text>
+          </TouchableOpacity>
 
-        {linking ? (
-          <View style={styles.linkPanel}>
-            <Text style={styles.linkNotice}>{t.login.noProfile}</Text>
-            <View style={styles.linkNameRow}>
-              <TextInput
-                placeholder="Surname"
-                placeholderTextColor={theme.textMuted}
-                value={profileSurname}
-                onChangeText={setProfileSurname}
-                autoCapitalize="words"
-                textContentType="familyName"
-                autoComplete="family-name"
-                accessibilityLabel="Surname"
-                style={[styles.linkInput, styles.linkNameField]}
-              />
-              <TextInput
-                placeholder="Name"
-                placeholderTextColor={theme.textMuted}
-                value={profileFirstName}
-                onChangeText={setProfileFirstName}
-                autoCapitalize="words"
-                textContentType="givenName"
-                autoComplete="given-name"
-                accessibilityLabel="Name"
-                style={[styles.linkInput, styles.linkNameField]}
+          <AuthPrimaryButton
+            label={t.login.submit}
+            onPress={onLoginPress}
+            busy={busy}
+            disabled={busy || googleBusy}
+          />
+
+          {canUseBiometrics && !reactivateMode && !cancelDeletionMode ? (
+            <View style={styles.bioWrap}>
+              <AuthSocialButton
+                label="Sign in with Face ID or fingerprint"
+                onPress={onBiometricPress}
+                disabled={busy || googleBusy}
+                icon={<Ionicons name="finger-print-outline" size={20} color={theme.text} />}
+                accessibilityLabel="Sign in with biometrics"
               />
             </View>
-            <DateOfBirthField
-              value={profileDob}
-              onChange={(next) => {
-                setProfileDob(next);
-                setError('');
-              }}
-              hint="Only you can see this. You must be 13 or older."
-            />
-            <View style={styles.genderRow}>
-              {['Male', 'Female', 'Prefer not to say'].map((option) => {
-                const active = profileGender === option;
-                return (
-                  <TouchableOpacity
-                    key={option}
-                    onPress={() => setProfileGender(option)}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    style={[
-                      styles.genderChip,
-                      { borderColor: active ? theme.text : theme.border, backgroundColor: active ? theme.text : theme.background },
-                    ]}>
-                    <Text style={[styles.genderChipText, { color: active ? theme.background : theme.text }]}>{option}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-            <TextInput
-              placeholder={t.createAccount.usernamePlaceholder}
-              placeholderTextColor={theme.textMuted}
-              value={oldUsername}
-              onChangeText={setOldUsername}
-              autoCapitalize="none"
-              autoCorrect={false}
-              onSubmitEditing={onCreateProfilePress}
-              style={styles.linkInput}
-            />
-            <TouchableOpacity onPress={onCreateProfilePress} disabled={busy} style={styles.loginButton}>
-              {busy ? (
-                <ActivityIndicator color={theme.onAccent} />
-              ) : (
-                <Text style={[styles.loginLabel, type.button]}>{t.createAccount.next}</Text>
-              )}
-            </TouchableOpacity>
-            {!verified ? (
-              <>
-                <Text style={styles.linkNotice}>{t.login.linkVerifyNeeded}</Text>
-                <TouchableOpacity onPress={onSendVerify} disabled={busy} style={styles.loginButton}>
-                  <Text style={[styles.loginLabel, type.button]}>{t.login.linkVerifySend}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={onCheckVerified} disabled={busy} style={styles.linkTap}>
-                  <Text style={styles.linkAction}>{t.login.linkVerifyDone}</Text>
-                </TouchableOpacity>
-              </>
-            ) : (
-              <TouchableOpacity onPress={onLinkPress} disabled={busy} style={styles.loginButton}>
-                <Text style={[styles.loginLabel, type.button]}>{t.login.linkAction}</Text>
-              </TouchableOpacity>
-            )}
-            {notice ? <Text style={styles.linkNotice}>{notice}</Text> : null}
-            <TouchableOpacity onPress={onCancelLink} disabled={busy} style={styles.linkTap}>
-              <Text style={styles.linkCancel}>{t.login.linkCancel}</Text>
-            </TouchableOpacity>
-          </View>
-        ) : null}
+          ) : null}
 
-        {!twoFactorPrompt && !linking ? (
-          <>
-            <TouchableOpacity
-              style={[styles.loginButton, (busy || googleBusy) && styles.loginButtonBusy]}
-              onPress={onLoginPress}
-              disabled={busy || googleBusy}>
-              {busy ? (
-                <ActivityIndicator color={theme.onAccent} />
-              ) : (
-                <Text style={[styles.loginLabel, type.button]}>{t.login.submit}</Text>
-              )}
-            </TouchableOpacity>
+          <AuthOrDivider label={t.login.or} />
 
-            {canUseBiometrics && !reactivateMode && !cancelDeletionMode ? (
-              <TouchableOpacity onPress={onBiometricPress} disabled={busy || googleBusy} style={styles.googleRow} accessibilityRole="button" accessibilityLabel="Sign in with biometrics">
-                <Text style={[styles.googleLabel, type.bodyStrong]}>Sign in with Face ID or fingerprint</Text>
-              </TouchableOpacity>
-            ) : null}
-            <TouchableOpacity onPress={onForgotPasswordPress} style={styles.forgot}>
-              <Text style={styles.forgotLabel}>{t.login.forgot}</Text>
-            </TouchableOpacity>
-
-            <View style={styles.orRow}>
-              <View style={styles.orLine} />
-              <Text style={styles.orText}>{t.login.or}</Text>
-              <View style={styles.orLine} />
-            </View>
-
-            <TouchableOpacity
-              style={styles.googleRow}
-              onPress={onGoogleLoginPress}
-              disabled={busy || googleBusy}>
-              {googleBusy ? (
-                <ActivityIndicator color={theme.google} />
-              ) : (
-                <Text style={[styles.googleG, { color: theme.google }]}>G</Text>
-              )}
-              <Text style={[styles.googleLabel, type.bodyStrong]}>Continue with Google</Text>
-            </TouchableOpacity>
-          </>
-        ) : null}
-        </View>
-      </ScrollView>
-
-      <View style={styles.footer}>
-        <Text style={styles.footerText}>{t.login.noAccount} </Text>
-        <TouchableOpacity onPress={onCreateAccountPress} style={styles.footerTap}>
-          <Text style={[styles.footerLink, type.bodyStrong]}>{t.login.signUp}</Text>
-        </TouchableOpacity>
-      </View>
-    </SafeAreaView>
+          <AuthGoogleButton
+            label="Continue with Google"
+            onPress={onGoogleLoginPress}
+            busy={googleBusy}
+            disabled={busy || googleBusy}
+            accessibilityLabel="Continue with Google"
+          />
+        </>
+      ) : null}
+    </AuthHeroLayout>
   );
 }
 
 const makeStyles = (theme: ReturnType<typeof useTheme>) =>
   StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: theme.background,
-  },
-  launchHeader: {
-    minHeight: 48,
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-  },
-  languageBar: {
-    alignItems: 'center',
-    paddingTop: 12,
-  },
-  scrollBody: {
-    flex: 1,
-  },
-  body: {
-    flexGrow: 1,
-    paddingVertical: 16,
-  },
-  // Centre the form only when it fits. Auto margins collapse to zero when the
-  // content is taller than the screen, so the top (the logo) is never cut off.
-  bodyInner: {
-    width: '100%',
-    marginTop: 'auto',
-    marginBottom: 'auto',
-  },
-  logo: {
-    alignSelf: 'center',
-    marginBottom: 26,
-  },
-  field: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: theme.elevated,
-    borderWidth: 1,
-    borderColor: theme.border,
-    borderRadius: 8,
-    paddingHorizontal: 14,
-    minHeight: 48,
-    marginBottom: 12,
-  },
-  fieldInput: {
-    flex: 1,
-    alignSelf: 'stretch',
-    paddingVertical: 14,
-    fontSize: 15,
-    color: theme.text,
-  },
-  error: {
-    color: theme.danger,
-    fontSize: 13,
-    marginBottom: 10,
-  },
-  loginButton: {
-    backgroundColor: theme.accent,
-    borderRadius: 8,
-    minHeight: TOUCH_TARGET,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 4,
-  },
-  loginButtonBusy: {
-    opacity: 0.6,
-  },
-  loginLabel: {
-    color: theme.onAccent,
-    fontWeight: '600',
-    fontSize: 15,
-  },
-  forgot: {
-    alignSelf: 'center',
-    marginTop: 12,
-    minHeight: TOUCH_TARGET,
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-  },
-  forgotLabel: {
-    color: theme.text,
-    fontSize: 14,
-    fontWeight: '500',
-  },
-  linkPanel: {
-    borderWidth: 1,
-    borderColor: theme.border,
-    borderRadius: 8,
-    padding: 14,
-    backgroundColor: theme.elevated,
-    marginTop: 4,
-    marginBottom: 4,
-    gap: 10,
-  },
-  genderRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
-  genderChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 18, borderWidth: 1 },
-  genderChipText: { fontSize: 14, fontWeight: '600' },
-  linkNotice: {
-    fontSize: 13,
-    color: theme.text,
-    lineHeight: 18,
-  },
-  linkNameRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  linkNameField: {
-    flex: 1,
-  },
-  linkInput: {
-    backgroundColor: theme.elevated,
-    borderWidth: 1,
-    borderColor: theme.border,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    minHeight: TOUCH_TARGET,
-    fontSize: 15,
-    color: theme.text,
-  },
-  showButton: {
-    minWidth: TOUCH_TARGET,
-    minHeight: TOUCH_TARGET,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  showLabel: {
-    color: theme.textMuted,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  orRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 18,
-    marginTop: 28,
-    marginBottom: 22,
-  },
-  orLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: theme.border,
-  },
-  orText: {
-    color: theme.textMuted,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  googleRow: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
-    minHeight: TOUCH_TARGET, marginBottom: 8, backgroundColor: theme.elevated, borderWidth: 1,
-    borderColor: theme.border, borderRadius: 8,
-  },
-  googleG: { fontSize: 20, fontWeight: '700' },
-  googleLabel: { color: theme.text, fontSize: 15, fontWeight: '600' },
-  linkTap: {
-    minHeight: TOUCH_TARGET,
-    justifyContent: 'center',
-  },
-  linkAction: {
-    color: theme.accent,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  linkCancel: {
-    color: theme.textMuted,
-    fontWeight: '600',
-    fontSize: 13,
-    textAlign: 'center',
-  },
-  footer: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingBottom: 12,
-  },
-  footerTap: {
-    minHeight: TOUCH_TARGET,
-    justifyContent: 'center',
-    paddingHorizontal: 6,
-  },
-  footerText: {
-    color: theme.textMuted,
-    fontSize: 14,
-  },
-  footerLink: {
-    color: theme.accent,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-});
+    screen: {
+      flex: 1,
+      backgroundColor: theme.background,
+    },
+    launchHeader: {
+      minHeight: 48,
+      justifyContent: 'center',
+      paddingHorizontal: 16,
+    },
+    error: {
+      color: theme.danger,
+      fontSize: 13,
+      marginTop: 2,
+      marginBottom: 6,
+      textAlign: 'center',
+    },
+    showButton: {
+      minWidth: 40,
+      minHeight: 40,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    bioWrap: {
+      marginTop: 14,
+    },
+    forgotTap: {
+      alignSelf: 'flex-end',
+      minHeight: TOUCH_TARGET,
+      justifyContent: 'center',
+      paddingHorizontal: 6,
+      marginBottom: 2,
+    },
+    forgotLink: {
+      color: theme.gradientPink,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    linkPanel: {
+      borderWidth: 1,
+      borderColor: theme.border,
+      borderRadius: 22,
+      padding: 16,
+      backgroundColor: theme.input,
+      marginTop: 4,
+      marginBottom: 4,
+      gap: 10,
+    },
+    genderRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
+    genderChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 18, borderWidth: 1 },
+    genderChipText: { fontSize: 14, fontWeight: '600' },
+    linkNotice: {
+      fontSize: 13,
+      color: theme.text,
+      lineHeight: 18,
+    },
+    linkNameRow: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    linkNameField: {
+      flex: 1,
+    },
+    linkInput: {
+      backgroundColor: theme.elevated,
+      borderWidth: 1,
+      borderColor: theme.border,
+      borderRadius: 20,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      minHeight: TOUCH_TARGET,
+      fontSize: 15,
+      color: theme.text,
+    },
+    loginButton: {
+      backgroundColor: theme.accent,
+      borderRadius: 26,
+      minHeight: 52,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginTop: 4,
+    },
+    loginLabel: {
+      color: theme.onAccent,
+      fontWeight: '700',
+      fontSize: 15,
+    },
+    linkTap: {
+      minHeight: TOUCH_TARGET,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    linkAction: {
+      color: theme.gradientPink,
+      fontWeight: '700',
+      textAlign: 'center',
+    },
+    linkCancel: {
+      color: theme.textMuted,
+      fontWeight: '600',
+      fontSize: 13,
+      textAlign: 'center',
+    },
+    footerRow: {
+      flexDirection: 'row',
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    footerTap: {
+      minHeight: TOUCH_TARGET,
+      justifyContent: 'center',
+      paddingHorizontal: 6,
+    },
+    footerText: {
+      color: theme.textMuted,
+      fontSize: 14,
+    },
+    footerLink: {
+      color: theme.gradientPink,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+  });

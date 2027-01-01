@@ -108,6 +108,19 @@ export const QUALITY_LABELS: Record<QualityChoice, { title: string; body: string
   original: { title: 'Original Quality', body: 'Uploads the file as it is, with no compression.' },
 };
 
+/**
+ * Size target for a compressed video, like Instagram's upload limit: most
+ * clips land under this size. It is not a hard cap; a long clip keeps a
+ * watchable bitrate and may finish a little above the target.
+ */
+export const TARGET_VIDEO_BYTES = 10 * 1024 * 1024;
+
+/** Audio bitrate kept while a video is compressed. */
+const VIDEO_AUDIO_BITRATE = 128_000;
+
+/** The lowest video bitrate the size target will ask for. */
+const VIDEO_SIZE_MIN_BITRATE = 800_000;
+
 export const QUALITY_ORDER: QualityChoice[] = ['data_saver', 'recommended', 'original'];
 
 /** A stored photo: webp (alpha kept), jpeg (no alpha), png (kept as it is). */
@@ -272,11 +285,31 @@ export function videoBitrate(
 }
 
 /**
+ * The video bitrate that brings a clip toward TARGET_VIDEO_BYTES, with a
+ * quality floor so a long clip stays watchable.
+ *
+ * The length decides the budget; 6% is held back for the MP4 container and
+ * 128 kbps is kept for the audio track. Returns null when the length is not
+ * known, so the caller keeps its quality bitrate.
+ */
+export function videoBitrateForSize(durationMs: number | null | undefined): number | null {
+  if (!durationMs || durationMs <= 0) return null;
+  const seconds = durationMs / 1000;
+  const budgetBits = TARGET_VIDEO_BYTES * 8 * 0.94;
+  const videoBits = budgetBits - VIDEO_AUDIO_BITRATE * seconds;
+  if (videoBits <= 0) return VIDEO_SIZE_MIN_BITRATE;
+  return Math.max(VIDEO_SIZE_MIN_BITRATE, Math.floor(videoBits / seconds));
+}
+
+/**
  * The video plan.
  *
- * A suitable MP4 is kept as it is: a re-encode of an already small file only
- * loses quality. Everything else is encoded to H.264 + AAC MP4 with the source
- * frame rate (the encoder keeps it) and a steady bitrate.
+ * A suitable MP4 inside the preset's size and frame limit is kept as it is:
+ * a re-encode of an already small file only loses quality. Everything else
+ * is encoded to H.264 + AAC MP4 with the source frame rate (the encoder keeps
+ * it) and a steady bitrate. That bitrate is lowered toward TARGET_VIDEO_BYTES
+ * where the clip length allows it, so a raw phone video is compressed before
+ * it reaches R2. Original Quality keeps the file untouched, as chosen.
  */
 export function planVideo(info: MediaInfo, choice: QualityChoice): VideoPlan {
   const preset = QUALITY_PRESETS[choice];
@@ -304,13 +337,18 @@ export function planVideo(info: MediaInfo, choice: QualityChoice): VideoPlan {
 
   const longest = Math.max(info.width, info.height);
   const target = longest > preset.videoMaxDimension ? preset.videoMaxDimension : longest;
+  const wanted = videoBitrate(info.width, info.height, info.frameRate, choice);
+  const sizeCap = videoBitrateForSize(info.durationMs);
+  const bitrate = sizeCap !== null ? Math.min(wanted, sizeCap) : wanted;
   return {
     action: 'reencode',
     maxDimension: target,
-    bitrate: videoBitrate(info.width, info.height, info.frameRate, choice),
-    reason: target < longest
-      ? `H.264 MP4 at ${target}px, the source frame rate and audio sync kept.`
-      : 'H.264 MP4 at the source size, the source frame rate and audio sync kept.',
+    bitrate,
+    reason: bitrate < wanted
+      ? `H.264 MP4 at ${target}px, compressed toward 10 MB, the source frame rate and audio sync kept.`
+      : target < longest
+        ? `H.264 MP4 at ${target}px, the source frame rate and audio sync kept.`
+        : 'H.264 MP4 at the source size, the source frame rate and audio sync kept.',
   };
 }
 

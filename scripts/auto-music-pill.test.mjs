@@ -55,7 +55,7 @@ test('draft reopen keeps the song and post story/reel attach the chosen or autom
   assert.match(editor, /if \(draft\) \{[\s\S]*?setMusic\(draft\.music\);/, 'draft keeps its saved song');
   assert.match(editor, /evaluated: draft\?\.autoMusic\?\.evaluated \?\? Boolean\(draft\)/, 'older drafts do not trigger automatic music');
   assert.match(editor, /saveSharedEditorDraft\(owner, \{[\s\S]*?texts, stickers, music, musicMuted, musicLevel,/, 'draft saves the music choice');
-  const postStart = editor.indexOf('await publishSinglePhotoPost({');
+  const postStart = editor.indexOf('const photoPayload = {');
   const postCall = editor.slice(postStart, editor.indexOf('...attachedAudio', postStart));
   assert.match(postCall, /id: music\.id,\n\s*title: music\.title,\n\s*artist: music\.artist,/, 'photo posts attach the song id, title and artist');
   assert.match(postCall, /startTime: 0, duration: PHOTO_MUSIC_MAX_SECONDS, loopToFit: true/, 'photo posts attach the start point and loop');

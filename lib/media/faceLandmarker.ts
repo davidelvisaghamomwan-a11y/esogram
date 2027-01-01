@@ -1,32 +1,7 @@
-export type FaceEffectId =
-  | 'none'
-  | 'lipTint'
-  | 'blush'
-  | 'sunglasses'
-  | 'catEars'
-  | 'bigEyes'
-  | 'fisheyeFace';
+import type { FaceEffectId, NormalizedFacePoint } from './faceEffectOptions';
 
-export interface FaceEffectOption {
-  id: FaceEffectId;
-  label: string;
-}
-
-export const FACE_EFFECT_OPTIONS: FaceEffectOption[] = [
-  { id: 'none', label: 'Original' },
-  { id: 'lipTint', label: 'Lip Tint' },
-  { id: 'blush', label: 'Blush' },
-  { id: 'sunglasses', label: 'Shades' },
-  { id: 'catEars', label: 'Cat Ears' },
-  { id: 'bigEyes', label: 'Big Eyes' },
-  { id: 'fisheyeFace', label: 'Fisheye' },
-];
-
-export interface NormalizedFacePoint {
-  x: number;
-  y: number;
-  z: number;
-}
+export { FACE_EFFECT_OPTIONS } from './faceEffectOptions';
+export type { FaceEffectId, FaceEffectOption, NormalizedFacePoint } from './faceEffectOptions';
 
 export const isFaceEffectsSupported = false;
 

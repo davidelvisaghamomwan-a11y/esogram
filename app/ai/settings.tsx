@@ -1,3 +1,4 @@
+import { useAndroidBackFallback } from '@/hooks/useAndroidBackFallback';
 /**
  * AI settings — /ai/settings?persona=aria
  *
@@ -28,6 +29,7 @@ const STYLES: AIPersona['responseStyle'][] = ['Friendly', 'Concise', 'Playful', 
 const LANGUAGES = ['English (US)', 'English (UK)', 'Español', 'Français'];
 
 export default function AISettingsScreen() {
+  useAndroidBackFallback('/ai');
   const theme = useTheme();
   const params = useLocalSearchParams<{ persona?: string }>();
   const [persona, setPersona] = useState<AIPersona | null>(null);

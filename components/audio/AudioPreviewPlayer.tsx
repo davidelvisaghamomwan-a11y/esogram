@@ -27,6 +27,15 @@ export function showAudioMiniPlayer(pathname: string): boolean {
 }
 
 export function AudioPreviewPlayer() {
+  // Keep the native player and its playback service out of the app until a
+  // preview track exists. The player used to be created at startup on every
+  // screen, so app resume always had to restore media playback work, even
+  // when no music was ever chosen.
+  const hasTrack = useAudioPreviewStore((state) => Boolean(state.track?.url));
+  return hasTrack ? <AudioPreviewHost /> : null;
+}
+
+function AudioPreviewHost() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const pathname = usePathname();

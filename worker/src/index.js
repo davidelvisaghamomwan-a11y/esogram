@@ -1,4 +1,6 @@
 import { OPEN_LUT_SOURCES } from './online-lut-sources.js';
+import { createAdRewardSession, getAdRewardSession, cancelAdRewardSession, adMobRewardSsv, getAdminAiCreditBudget } from './ad-rewards.js';
+import { MAX_VIDEO_UPLOAD_BYTES } from './mediaLimits.js';
 import { AR_ENGINE_FILES, AR_EFFECTS, AR_EFFECT_CATEGORIES, arEffectManifest, arEffectThumbnailSvg } from '../../lib/arEffectCatalog.js';
 import { d1AdminRoutes } from './d1-admin.js';
 import { r2AdminRoutes } from './r2-admin.js';
@@ -7,7 +9,7 @@ import { bindAiFollowAdmin } from './ai-admin-follow.js';
 import { queueAiCommentReply } from './ai-comments.js';
 import { COMMENT_LIMIT, STORY_TEXT_LIMIT, boundGeneratedCaption, captionIssue, characterCount, hashtagPattern, mentionsIn } from '../../lib/textLimits.js';
 import { ensurePostAudio } from './post-audio.js';
-import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, publishDueAiCharacterPosts, runAiCharacterSocialActivity, syncConnectedAiCharacters, refreshAiCharacterStories } from './ai-characters.js';
+import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, liveAiMediaKeys, publishDueAiCharacterPosts, runAiCharacterSocialActivity, syncConnectedAiCharacters, refreshAiCharacterStories } from './ai-characters.js';
 import { purgePreCutoffAiHighlights, syncDueAiCharacterHighlights } from './ai-highlights.js';
 import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckout, createSubscriptionPortal, getSubscriptionStatus, handleStripeWebhook, checkoutReturn, checkoutCancel, subscriptionReturn } from './stripe.js';
 import { hasReusableEdits, parseReusableEditorTemplate } from '../../lib/media/reusableEditorTemplate.js';
@@ -35,7 +37,7 @@ const JSON_CT = 'application/json; charset=utf-8';
 const CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET,POST,PATCH,DELETE,OPTIONS',
-  'access-control-allow-headers': 'content-type,authorization,range,x-esogram-session,x-2fa-device',
+  'access-control-allow-headers': 'content-type,authorization,range,x-esogram-session,x-2fa-device,idempotency-key',
   'access-control-expose-headers': 'accept-ranges,content-length,content-range,etag',
   'access-control-max-age': '86400',
 };
@@ -105,6 +107,11 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS ad_settings (user_id TEXT PRIMARY KEY, personalized_ads INTEGER NOT NULL DEFAULT 1, hide_ads INTEGER NOT NULL DEFAULT 0, muted_advertisers TEXT NOT NULL DEFAULT '[]', hidden_ads TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS ad_rewards (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL, reward_type TEXT NOT NULL, reward_amount INTEGER NOT NULL, day TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_ad_rewards_user_day ON ad_rewards(user_id, day)`,
+  `CREATE TABLE IF NOT EXISTS ad_reward_sessions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', transaction_id TEXT UNIQUE, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, rewarded_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_ad_reward_sessions_user ON ad_reward_sessions(user_id, created_at DESC)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_ad_reward_sessions_one_pending ON ad_reward_sessions(user_id) WHERE status = 'pending'`,
+  `CREATE TABLE IF NOT EXISTS admin_ai_credit_budget (id INTEGER PRIMARY KEY CHECK(id = 1), ai_credits INTEGER NOT NULL DEFAULT 0, total_earned INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS ad_reward_ledger (transaction_id TEXT PRIMARY KEY, session_id TEXT NOT NULL UNIQUE, user_id TEXT NOT NULL, user_credits INTEGER NOT NULL, admin_credits INTEGER NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS admob_reports (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL, reason TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS giphy_cache (cache_key TEXT PRIMARY KEY, payload_json TEXT NOT NULL, expires_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_giphy_cache_expiry ON giphy_cache(expires_at)`,
@@ -2377,6 +2384,51 @@ function parseEditorData(raw) {
 }
 
 async function mapPosts(request, env, rows, viewerId) {
+  const aiIds = rows.filter((row) => Number(row.is_ai) === 1).map((row) => row.id);
+  const aiCharacterRows = aiIds.length
+    ? await all(env, `SELECT * FROM ai_character_posts WHERE id IN (${aiIds.map(() => '?').join(',')})`, ...aiIds)
+    : [];
+  const aiKeysById = new Map();
+  for (const post of aiCharacterRows) {
+    let keys = [];
+    try {
+      const parsed = JSON.parse(post.media_keys || '[]');
+      if (Array.isArray(parsed) && parsed.length && parsed.every((key) => typeof key === 'string')) keys = parsed;
+    } catch { /* Legacy single-photo rows use media_key. */ }
+    if (!keys.length && post.media_key) keys = [post.media_key];
+    aiKeysById.set(post.id, keys);
+  }
+  // Remove missing slides before mapping. A carousel with a missing cover then
+  // starts at its first photo that still exists instead of a 404 slide.
+  const aiLiveKeysById = new Map();
+  if (typeof env?.FILES?.head === 'function') {
+    for (const [id, keys] of aiKeysById) {
+      aiLiveKeysById.set(id, (await liveAiMediaKeys(env, keys)).map((item) => item.key));
+    }
+  }
+  // AI character posts whose stored image or video was removed would draw a
+  // broken card and log a 404 on Home. Drop them when R2 can answer a head.
+  if (Number.isFinite(rows.length) && typeof env?.FILES?.head === 'function') {
+    const alive = [];
+    for (const row of rows) {
+      if (Number(row.is_ai) !== 1) { alive.push(row); continue; }
+      if (aiKeysById.has(row.id)) {
+        const live = aiLiveKeysById.get(row.id) ?? aiKeysById.get(row.id);
+        let posterExists = false;
+        if (row.poster_key) {
+          try { posterExists = Boolean(await env.FILES.head(row.poster_key)); } catch { posterExists = true; }
+        }
+        if (live.length || posterExists) alive.push(row);
+        continue;
+      }
+      const key = row.image_key || row.poster_key || row.thumb_key;
+      if (!key) { alive.push(row); continue; }
+      let exists = true;
+      try { exists = Boolean(await env.FILES.head(key)); } catch { exists = true; }
+      if (exists) alive.push(row);
+    }
+    rows = alive;
+  }
   const ids = rows.map((row) => row.id);
   const comments = await commentsFor(env, ids, request, viewerId ?? null);
   // The extra slides of a carousel, in the order they were picked.
@@ -2459,24 +2511,15 @@ async function mapPosts(request, env, rows, viewerId) {
   // photos in ai_character_posts, not post_media. Preserve their ordered
   // character-media URLs in every regular post response as well.
   const characterIds = rows.filter((row) => Number(row.is_ai) === 1 && !slidesByPost.has(row.id)).map((row) => row.id);
-  if (characterIds.length) {
-    const characterPosts = await all(env,
-      `SELECT id, media_keys FROM ai_character_posts WHERE id IN (${characterIds.map(() => '?').join(',')})`,
-      ...characterIds);
-    for (const post of characterPosts) {
-      let keys = [];
-      try {
-        const parsed = JSON.parse(post.media_keys || '[]');
-        if (Array.isArray(parsed) && parsed.length && parsed.every((key) => typeof key === 'string')) keys = parsed;
-      } catch { /* Legacy single-photo posts have no carousel. */ }
-      if (keys.length > 1) {
-        slidesByPost.set(post.id, keys.slice(1).map((_, index) => ({
-          image_key: null,
-          image_url: `${originOf(request)}/api/ai/character-media/post/${encodeURIComponent(post.id)}/${index + 1}`,
-          media_type: 'image', poster_key: null, poster_url: null,
-          thumb_key: null, thumb_url: null, preview_key: null, preview_url: null,
-        })));
-      }
+  for (const id of characterIds) {
+    const keys = aiLiveKeysById.get(id) ?? aiKeysById.get(id) ?? [];
+    if (keys.length > 1) {
+      slidesByPost.set(id, keys.slice(1).map((_, index) => ({
+        image_key: null,
+        image_url: `${originOf(request)}/api/ai/character-media/post/${encodeURIComponent(id)}/${index + 1}`,
+        media_type: 'image', poster_key: null, poster_url: null,
+        thumb_key: null, thumb_url: null, preview_key: null, preview_url: null,
+      })));
     }
   }
   return rows.map((row) => ({
@@ -2956,6 +2999,8 @@ async function health(_request, env) {
       apify: Boolean(env.APIFY_TOKEN),
       gallery_dl: Boolean(String(env.GALLERY_DL_URL ?? '').trim() && String(env.GALLERY_DL_TOKEN ?? '').trim()),
       stream_api_token: Boolean(env.CLOUDFLARE_STREAM_API_TOKEN && env.CLOUDFLARE_ACCOUNT_ID),
+      images_binding: Boolean(env.IMAGES),
+      google_drive: Boolean(env.GOOGLE_DRIVE_CLIENT_ID && env.GOOGLE_DRIVE_CLIENT_SECRET && String(env.GOOGLE_DRIVE_TOKEN_ENCRYPTION_KEY || '').length >= 32),
       fcm_service_account: Boolean(env.FCM_SERVICE_ACCOUNT_JSON),
       // AI safety scan: media is scanned only when both flags below are true.
       sightengine: Boolean(env.SIGHTENGINE_API_USER && env.SIGHTENGINE_API_SECRET),
@@ -3436,7 +3481,34 @@ async function instagramProfile(request, env) {
   });
 }
 
-/** Stream bytes (including Range requests) through the Worker without exposing the API key. */
+/**
+ * Wait for response headers only: the timeout is cleared once headers arrive,
+ * so the audio body can stream for as long as the player needs it.
+ */
+async function fetchMusicHeaders(url, init, timeoutMs = 2000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Send the player to Audius' signed CDN address. Streaming the audio body
+ * through the Worker stalled for about 7 seconds on some requests, while the
+ * CDN answers the player in about 0.2 seconds. The Worker still resolves the
+ * address and keeps the API key private; it never puts the key in the URL.
+ */
+function musicStreamRedirect(target) {
+  const headers = new Headers(CORS);
+  headers.set('location', target);
+  headers.set('cache-control', 'private, no-store');
+  return new Response(null, { status: 302, headers });
+}
+
+/** Resolve the signed Audius stream address for a track. */
 async function musicTrackStream(request, env, params) {
   if (!env.AUDIUS_API_KEY) {
     throw new HttpError(503, 'music_not_configured', 'Audius music is not configured on the server');
@@ -3445,77 +3517,57 @@ async function musicTrackStream(request, env, params) {
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(trackId)) {
     throw new HttpError(400, 'invalid_track', 'Invalid Audius track ID');
   }
-  const range = request.headers.get('range');
   // The keyed gateway can rate-limit playback. Fall back to the public
   // discovery endpoints, which send the same stream redirect without a key.
   const gateways = [
     { url: `${AUDIUS_API_BASE}/tracks/${encodeURIComponent(trackId)}/stream`, key: env.AUDIUS_API_KEY },
     ...AUDIUS_FALLBACK_BASES.map((base) => ({ url: `${base}/tracks/${encodeURIComponent(trackId)}/stream?app_name=esogram`, key: '' })),
   ];
-  let upstream = null;
-  let lastStatus = 0;
-  const streamHeaders = range ? { Range: range } : {};
   const cachedTarget = freshAudiusEntry(audiusStreamTargets, trackId);
-  if (cachedTarget) {
-    try {
-      const result = await fetch(cachedTarget, { headers: streamHeaders, redirect: 'follow' });
-      if (result.ok) upstream = result;
-      else await result.body?.cancel().catch(() => {});
-    } catch {
-      // A CDN URL can expire early. Resolve a fresh one through the gateways.
-    }
-    // An overlapping request may have already cached a replacement.
-    if (!upstream && freshAudiusEntry(audiusStreamTargets, trackId) === cachedTarget) audiusStreamTargets.delete(trackId);
-  }
+  // Do not contact the CDN on a cache hit. Any outbound fetch from the Worker
+  // can stall for about 7 seconds; the player's own CDN request takes 0.2 s.
+  if (cachedTarget) return musicStreamRedirect(cachedTarget);
+  let lastStatus = 0;
   for (const gatewayRequest of gateways) {
-    if (upstream) break;
-    const headers = { ...(gatewayRequest.key ? { 'x-api-key': gatewayRequest.key } : {}), ...(range ? { Range: range } : {}) };
+    const headers = gatewayRequest.key ? { 'x-api-key': gatewayRequest.key } : {};
     try {
       // Do not forward the private x-api-key header to Audius' redirected CDN host.
-      const gateway = await fetch(gatewayRequest.url, { headers, redirect: 'manual' });
+      // A slow gateway answers nothing in 2 s: move to the next one so the
+      // story music starts at once instead of stalling for about 7 seconds.
+      const gateway = await fetchMusicHeaders(gatewayRequest.url, { headers, redirect: 'manual' });
       lastStatus = gateway.status;
       if (gateway.status >= 300 && gateway.status < 400) {
         const location = gateway.headers.get('location');
         if (!location) throw new Error('Audius stream redirect omitted its location');
         const target = new URL(location, gatewayRequest.url);
         if (target.protocol !== 'https:') throw new Error('Audius returned a non-HTTPS stream');
-        const result = await fetch(target.toString(), { headers: streamHeaders, redirect: 'follow' });
-        if (result.ok) {
-          upstream = result;
-          rememberAudiusEntry(audiusStreamTargets, trackId, target.toString(), 60_000);
-          break;
-        }
-        lastStatus = result.status;
-        await result.body?.cancel().catch(() => {});
-      } else if (gateway.ok) {
-        upstream = gateway;
-        break;
-      } else {
         await gateway.body?.cancel().catch(() => {});
+        rememberAudiusEntry(audiusStreamTargets, trackId, target.toString(), 60_000);
+        return musicStreamRedirect(target.toString());
       }
+      if (gateway.ok) {
+        // A gateway answered with audio bytes directly: relay that body.
+        const responseHeaders = new Headers(CORS);
+        responseHeaders.set('content-type', gateway.headers.get('content-type') ?? 'audio/mpeg');
+        responseHeaders.set('accept-ranges', gateway.headers.get('accept-ranges') ?? 'bytes');
+        responseHeaders.set('cache-control', 'public, max-age=3600');
+        for (const name of ['content-length', 'content-range', 'etag', 'last-modified']) {
+          const value = gateway.headers.get(name);
+          if (value) responseHeaders.set(name, value);
+        }
+        if (request.method === 'HEAD') {
+          await gateway.body?.cancel().catch(() => {});
+          return new Response(null, { status: gateway.status, headers: responseHeaders });
+        }
+        return new Response(gateway.body, { status: gateway.status, headers: responseHeaders });
+      }
+      await gateway.body?.cancel().catch(() => {});
     } catch {
       // Try the next gateway.
     }
   }
-  if (!upstream) {
-    if (lastStatus === 404) throw new HttpError(404, 'track_unavailable', 'This track is no longer available');
-    throw new HttpError(502, 'music_stream_failed', 'Audius could not stream this track');
-  }
-  const responseHeaders = new Headers(CORS);
-  responseHeaders.set('content-type', upstream.headers.get('content-type') ?? 'audio/mpeg');
-  responseHeaders.set('accept-ranges', upstream.headers.get('accept-ranges') ?? 'bytes');
-  responseHeaders.set('cache-control', 'public, max-age=3600');
-  for (const name of ['content-length', 'content-range', 'etag', 'last-modified']) {
-    const value = upstream.headers.get(name);
-    if (value) responseHeaders.set(name, value);
-  }
-  // Android media players probe with HEAD before a Range request. Return the
-  // same headers without streaming audio bytes for that probe.
-  if (request.method === 'HEAD') {
-    await upstream.body?.cancel().catch(() => {});
-    return new Response(null, { status: upstream.status, headers: responseHeaders });
-  }
-  return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
+  if (lastStatus === 404) throw new HttpError(404, 'track_unavailable', 'This track is no longer available');
+  throw new HttpError(502, 'music_stream_failed', 'Audius could not stream this track');
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -6897,6 +6949,39 @@ async function createStory(request, env) {
   return json({ id, story: mapStoryRow(request, { ...row, username: user.username, avatar_key: user.avatar_key }, user.id) }, 201);
 }
 
+async function storyMediaKeysStillUsed(env, keys, deletedStoryIds) {
+  if (!keys.length) return new Set();
+  const storyPlaceholders = deletedStoryIds.map(() => '?').join(',');
+  const rows = await all(env,
+    `SELECT value AS media_key FROM json_each(?) AS candidate WHERE
+      EXISTS (SELECT 1 FROM posts p WHERE p.deleted_at IS NULL AND candidate.value IN
+        (p.image_key, p.poster_key, p.thumb_key, p.preview_key, p.low_key, p.original_key))
+      OR EXISTS (SELECT 1 FROM post_media m JOIN posts p ON p.id = m.post_id AND p.deleted_at IS NULL
+        WHERE candidate.value IN (m.image_key, m.poster_key, m.thumb_key, m.preview_key))
+      OR EXISTS (SELECT 1 FROM ai_character_posts a WHERE
+        candidate.value IN (a.media_key, a.poster_key, a.thumb_key, a.preview_key, a.low_key)
+        OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.media_keys) THEN a.media_keys ELSE '[]' END) j WHERE j.value = candidate.value)
+        OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.thumb_keys) THEN a.thumb_keys ELSE '[]' END) j WHERE j.value = candidate.value)
+        OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.preview_keys) THEN a.preview_keys ELSE '[]' END) j WHERE j.value = candidate.value))
+      OR EXISTS (SELECT 1 FROM ai_character_scheduled_posts a WHERE
+        candidate.value IN (a.media_key, a.poster_key, a.thumb_key, a.preview_key, a.low_key)
+        OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.media_keys) THEN a.media_keys ELSE '[]' END) j WHERE j.value = candidate.value)
+        OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.thumb_keys) THEN a.thumb_keys ELSE '[]' END) j WHERE j.value = candidate.value)
+        OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.preview_keys) THEN a.preview_keys ELSE '[]' END) j WHERE j.value = candidate.value))
+      OR EXISTS (SELECT 1 FROM stories s WHERE s.id NOT IN (${storyPlaceholders})
+        AND candidate.value IN (s.media_key, s.poster_key))
+      OR EXISTS (SELECT 1 FROM story_archive a WHERE a.story_id NOT IN (${storyPlaceholders}) AND a.media_key = candidate.value)
+      OR EXISTS (SELECT 1 FROM story_highlights h WHERE h.cover_key = candidate.value
+        AND EXISTS (SELECT 1 FROM story_highlight_items hi WHERE hi.highlight_id = h.id AND hi.story_id NOT IN (${storyPlaceholders})))
+      OR EXISTS (SELECT 1 FROM messages m WHERE candidate.value = m.media_key)
+      OR EXISTS (SELECT 1 FROM users u WHERE u.avatar_key = candidate.value)
+      OR EXISTS (SELECT 1 FROM ai_characters c WHERE c.avatar_key = candidate.value)
+      OR EXISTS (SELECT 1 FROM ads a WHERE candidate.value IN (a.media_key, a.advertiser_avatar_key))`,
+    JSON.stringify(keys), ...deletedStoryIds, ...deletedStoryIds
+  );
+  return new Set(rows.map((row) => row.media_key));
+}
+
 /**
  * Permanently remove owned stories, their R2 files and every dependent row.
  * R2 deletion runs first: if storage fails, the database rows stay so a retry
@@ -6905,6 +6990,17 @@ async function createStory(request, env) {
 async function deleteStoriesRigid(env, userId, ids, notice = null) {
   const wanted = [...new Set((ids ?? []).map(String).filter(Boolean))];
   if (!wanted.length) return { deleted: 0, ids: [], media_deleted: true };
+  // D1 allows at most 100 bound parameters per statement. Delete in small
+  // chunks so a user with many expired Stories still cleans up.
+  if (wanted.length > 20 && !notice) {
+    const result = { deleted: 0, ids: [], media_deleted: true };
+    for (let index = 0; index < wanted.length; index += 20) {
+      const part = await deleteStoriesRigid(env, userId, wanted.slice(index, index + 20));
+      result.deleted += part.deleted;
+      result.ids.push(...part.ids);
+    }
+    return result;
+  }
   const placeholders = wanted.map(() => '?').join(',');
   const owned = await all(env,
     `SELECT id, media_key, poster_key FROM stories WHERE user_id = ? AND id IN (${placeholders})`,
@@ -6912,10 +7008,30 @@ async function deleteStoriesRigid(env, userId, ids, notice = null) {
   );
   if (!owned.length) return { deleted: 0, ids: [], media_deleted: true };
   const deletedIds = owned.map((row) => row.id);
-  const keys = [...new Set(owned.flatMap((row) => [row.media_key, row.poster_key]).filter(Boolean))];
-  for (const key of keys) await env.FILES.delete(key);
   const idPlaceholders = deletedIds.map(() => '?').join(',');
-  const keyPlaceholders = keys.map(() => '?').join(',');
+  // Highlights whose last items are in this delete lose their cover file too.
+  const emptiedHighlights = await all(env,
+    `SELECT h.id, h.cover_key FROM story_highlights h
+      WHERE h.user_id=? AND h.cover_key IS NOT NULL
+        AND EXISTS (SELECT 1 FROM story_highlight_items hi WHERE hi.highlight_id=h.id AND hi.story_id IN (${idPlaceholders}))
+        AND NOT EXISTS (SELECT 1 FROM story_highlight_items hi WHERE hi.highlight_id=h.id AND hi.story_id NOT IN (${idPlaceholders}))`,
+    userId, ...deletedIds, ...deletedIds
+  );
+  const allKeys = [...new Set([
+    ...owned.flatMap((row) => [row.media_key, row.poster_key]),
+    ...emptiedHighlights.map((row) => row.cover_key),
+  ].filter(Boolean))];
+  // A Story fallback used to share its R2 key with an AI character post. Keep
+  // any key that a post or another live row still uses before deleting.
+  let keys = allKeys;
+  if (allKeys.length) {
+    try {
+      const stillUsed = await storyMediaKeysStillUsed(env, allKeys, deletedIds);
+      keys = allKeys.filter((key) => !stillUsed.has(key));
+    } catch { keys = []; }
+  }
+  for (const key of keys) await env.FILES.delete(key);
+  const keyPlaceholders = allKeys.map(() => '?').join(',');
   const statements = [];
   if (notice) {
     // A staff removal notifies the owner and is written to the audit log in
@@ -6941,8 +7057,11 @@ async function deleteStoriesRigid(env, userId, ids, notice = null) {
     env.DB.prepare(`DELETE FROM notifications WHERE story_id IN (${idPlaceholders})`).bind(...deletedIds),
     env.DB.prepare(`DELETE FROM stories WHERE user_id = ? AND id IN (${idPlaceholders})`).bind(userId, ...deletedIds),
   );
-  if (keys.length) {
-    statements.push(env.DB.prepare(`UPDATE story_highlights SET cover_key = NULL WHERE user_id = ? AND cover_key IN (${keyPlaceholders})`).bind(userId, ...keys));
+  if (allKeys.length) {
+    statements.push(env.DB.prepare(`UPDATE story_highlights SET cover_key = NULL WHERE user_id = ? AND cover_key IN (${keyPlaceholders})`).bind(userId, ...allKeys));
+  }
+  for (const highlight of emptiedHighlights) {
+    statements.push(env.DB.prepare('DELETE FROM story_highlights WHERE id = ?').bind(highlight.id));
   }
   statements.push(env.DB.prepare(`DELETE FROM story_highlights WHERE user_id = ? AND NOT EXISTS (
     SELECT 1 FROM story_highlight_items hi WHERE hi.highlight_id = story_highlights.id)`).bind(userId));
@@ -7395,21 +7514,81 @@ async function archiveExpiredStories(env) {
 }
 
 // A story that was never archived is ephemeral: it lives until its 24h
-// expires_at, then the row and its R2 media are removed.
+// expires_at, then the row and its R2 media are removed. The loop clears the
+// whole backlog in one tick, not only the first 100 rows.
 async function pruneExpiredStories(env) {
-  const rows = await all(env, `SELECT user_id, id FROM stories
-    WHERE expires_at<=? AND save_to_archive!=1
-    ORDER BY expires_at LIMIT 500`, now());
-  if (!rows.length) return;
-  const byUser = new Map();
-  for (const row of rows) {
-    if (!byUser.has(row.user_id)) byUser.set(row.user_id, []);
-    byUser.get(row.user_id).push(row.id);
+  for (let round = 0; round < 20; round += 1) {
+    const rows = await all(env, `SELECT user_id, id FROM stories
+      WHERE expires_at<=?
+        AND (COALESCE(save_to_archive, 0)!=1 OR user_id IN (SELECT id FROM ai_characters))
+      ORDER BY expires_at LIMIT 100`, now());
+    if (!rows.length) break;
+    const byUser = new Map();
+    for (const row of rows) {
+      if (!byUser.has(row.user_id)) byUser.set(row.user_id, []);
+      byUser.get(row.user_id).push(row.id);
+    }
+    let failed = false;
+    for (const [userId, ids] of byUser) {
+      try {
+        await deleteStoriesRigid(env, userId, ids);
+      } catch { failed = true; /* Best effort: the next tick retries. */ }
+    }
+    if (failed || rows.length < 100) break;
   }
-  for (const [userId, ids] of byUser) {
-    try {
-      await deleteStoriesRigid(env, userId, ids);
-    } catch { /* Best effort: the next tick retries. */ }
+  await pruneUnreferencedStoryMedia(env).catch(() => {});
+}
+
+// Wipe old story files from R2 when no live story, highlight or archive row
+// points at them anymore. Fresh uploads stay untouched so an upload in
+// progress is never removed.
+async function pruneUnreferencedStoryMedia(env) {
+  if (typeof env.FILES?.list !== 'function' || typeof env.FILES?.delete !== 'function') return;
+  const usedRows = await all(env, `SELECT media_key AS key FROM stories WHERE media_key IS NOT NULL
+    UNION SELECT poster_key AS key FROM stories WHERE poster_key IS NOT NULL
+    UNION SELECT cover_key AS key FROM story_highlights WHERE cover_key IS NOT NULL
+    UNION SELECT media_key AS key FROM story_archive WHERE media_key IS NOT NULL`);
+  const used = new Set(usedRows.map((row) => row.key).filter(Boolean));
+  const nowMs = Date.now();
+  let deleted = 0;
+  for (const prefix of ['ai-character/stories/', 'story/']) {
+    let cursor;
+    for (let page = 0; page < 10 && deleted < 500; page += 1) {
+      const listed = await env.FILES.list({ prefix, cursor, limit: 1000 });
+      for (const object of listed.objects ?? []) {
+        const key = String(object.key ?? '');
+        if (!key || used.has(key)) continue;
+        const uploaded = object.uploaded ? new Date(object.uploaded).getTime() : 0;
+        // Keep anything under 26h old: a live story upload or cleanup retry.
+        if (!(uploaded > 0) || nowMs - uploaded < 26 * 60 * 60 * 1000) continue;
+        await env.FILES.delete(key).catch(() => {});
+        deleted += 1;
+        if (deleted >= 500) break;
+      }
+      if (deleted >= 500 || !listed.truncated || !listed.cursor) break;
+      cursor = listed.cursor;
+    }
+  }
+}
+
+// Remove AI highlight cover files whose highlight row is gone. Expired AI
+// stories are deleted every tick; this removes covers they leave behind.
+async function pruneOrphanAiHighlightCovers(env) {
+  if (typeof env.FILES?.list !== 'function' || typeof env.FILES?.delete !== 'function') return;
+  const rows = await all(env, 'SELECT DISTINCT cover_key FROM story_highlights WHERE cover_key IS NOT NULL');
+  const used = new Set(rows.map((row) => row.cover_key));
+  const orphans = [];
+  let cursor;
+  for (let page = 0; page < 10; page += 1) {
+    const listed = await env.FILES.list({ prefix: 'ai-character/highlights/', cursor, limit: 1000 });
+    for (const object of listed.objects ?? []) {
+      if (String(object.key).endsWith('-cover') && !used.has(object.key)) orphans.push(object.key);
+    }
+    if (!listed.truncated || !listed.cursor) break;
+    cursor = listed.cursor;
+  }
+  for (const key of orphans.slice(0, 200)) {
+    await env.FILES.delete(key).catch(() => {});
   }
 }
 
@@ -7646,7 +7825,8 @@ async function listThreads(request, env) {
             pf.pinned, pf.muted, pf.muted_until, pf.theme_id, pf.wallpaper_id, pf.quick_emoji,
             (SELECT r.status FROM message_requests r WHERE r.thread_id = t.id AND (r.to_id = ? OR r.from_id = ?) ORDER BY r.created_at DESC LIMIT 1) AS request_status,
             (SELECT r.id FROM message_requests r WHERE r.thread_id = t.id AND (r.to_id = ? OR r.from_id = ?) ORDER BY r.created_at DESC LIMIT 1) AS request_id,
-            (SELECT r.from_id FROM message_requests r WHERE r.thread_id = t.id AND (r.to_id = ? OR r.from_id = ?) ORDER BY r.created_at DESC LIMIT 1) AS request_from_id
+            (SELECT r.from_id FROM message_requests r WHERE r.thread_id = t.id AND (r.to_id = ? OR r.from_id = ?) ORDER BY r.created_at DESC LIMIT 1) AS request_from_id,
+            (SELECT r.to_id FROM message_requests r WHERE r.thread_id = t.id AND (r.to_id = ? OR r.from_id = ?) ORDER BY r.created_at DESC LIMIT 1) AS request_to_id
        FROM threads t
        LEFT JOIN thread_prefs pf ON pf.thread_id = t.id AND pf.user_id = ?
       WHERE t.id IN (SELECT thread_id FROM thread_members WHERE user_id = ?)
@@ -7660,6 +7840,7 @@ async function listThreads(request, env) {
     user.id, user.id,
     user.id, user.id, user.id, user.id, user.id,
     user.id, user.id, user.id, user.id, user.id, user.id,
+    user.id, user.id,
     user.id, user.id, user.id,
     limit
   );
@@ -7682,7 +7863,7 @@ async function listThreads(request, env) {
       wallpaper_id: row.wallpaper_id ?? null,
       quick_emoji: row.quick_emoji ?? null,
       request: row.request_id && row.request_status
-        ? { id: row.request_id, status: row.request_status, from_id: row.request_from_id ?? null }
+        ? { id: row.request_id, status: row.request_status, from_id: row.request_from_id ?? null, to_id: row.request_to_id ?? null }
         : null,
       peer: {
         username: row.peer_username,
@@ -7943,6 +8124,12 @@ async function sendMessage(request, env, params) {
     user.id, user.id, params.id, user.id
   );
   if (!inserted.meta?.changes) throw new HttpError(403, 'message_unavailable', 'This conversation is unavailable');
+  // The receiver replying accepts the request: the sender already started the chat.
+  await run(
+    env,
+    "UPDATE message_requests SET status = 'accepted', decided_at = ? WHERE thread_id = ? AND to_id = ? AND status = 'pending'",
+    createdAt, params.id, user.id
+  );
   if (sharedPostId) await saveEngagement(env, user.id, sharedPostId, 'send');
   const recipient = await one(
     env,
@@ -7960,8 +8147,12 @@ async function sendMessage(request, env, params) {
           const system = `You are ${peer.display_name || peer.username} (@${peer.username}), a character on Esogram. Bio: ${peer.bio || 'A creator on Esogram.'} Reply to the direct message in character. Plain text only: no links or markup. Keep it under 200 characters.`;
           const reply = String(await openaiText(env, system, JSON.stringify({ message: text }), 120)).replace(/\s+/g, ' ').trim().slice(0, 300);
           if (!reply) return;
+          const answeredAt = now();
           await run(env, 'INSERT INTO messages (id, thread_id, sender_id, body, created_at, kind, duration_ms) VALUES (?,?,?,?,?,?,?)',
-            crypto.randomUUID(), params.id, peer.id, reply, now(), 'text', 0);
+            crypto.randomUUID(), params.id, peer.id, reply, answeredAt, 'text', 0);
+          // The character's reply accepts the request the user already started.
+          await run(env, "UPDATE message_requests SET status = 'accepted', decided_at = ? WHERE thread_id = ? AND to_id = ? AND status = 'pending'",
+            answeredAt, params.id, peer.id);
           await notify(request, env, user.id, peer.id, 'message', null, { threadId: params.id });
         } catch (error) {
           // The chat message is already saved; the AI reply is extra.
@@ -8040,7 +8231,7 @@ async function upload(request, env) {
     throw new HttpError(415, 'unsupported_type', 'Unsupported message attachment type');
   }
   const bytes = await file.arrayBuffer();
-  const max = isAudio ? 25 * 1024 * 1024 : isVideo ? 60 * 1024 * 1024 : 8 * 1024 * 1024;
+  const max = isAudio ? 25 * 1024 * 1024 : isVideo ? MAX_VIDEO_UPLOAD_BYTES : 8 * 1024 * 1024;
   if (bytes.byteLength > max) throw new HttpError(413, 'too_large', 'File is too big');
 
   const subtype = (type.split('/')[1] ?? 'bin')
@@ -9204,6 +9395,19 @@ async function removePlatformModerator(request, env, params) {
   if (row.user_id) await run(env, 'UPDATE users SET is_verified = 0 WHERE id = ?', row.user_id);
   await run(env, 'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)', crypto.randomUUID(), admin.id, row.user_id, 'moderator_removed', row.email, now());
   return json({ success: true });
+}
+// Lightweight staff probe: any signed-in account gets 200 with its own access
+// flags, so the app never logs a 403 while checking a normal user's rights.
+async function moderationAccess(request, env) {
+  const user = await requireUser(request, env);
+  const email = normalizedEmail(user.email);
+  const role = String(user.role ?? '').toLowerCase();
+  const isAdmin = email === ADMIN_EMAIL || role === 'admin';
+  let hasAccess = isAdmin || role === 'moderator';
+  if (!hasAccess) {
+    hasAccess = Boolean(await one(env, 'SELECT id FROM platform_moderators WHERE email = ? LIMIT 1', email));
+  }
+  return json({ has_access: hasAccess, is_admin: isAdmin });
 }
 async function moderationOverview(request, env) {
   const moderator = await requireModerator(request, env);
@@ -12179,79 +12383,9 @@ async function adClickRoute(request, env) {
 }
 
 /** POST /api/ads/reward/claim — the Worker grants the reward, not the device. */
-async function adRewardClaimRoute(request, env) {
-  const user = await requireUser(request, env);
-  const body = await request.json().catch(() => ({}));
-  const adUnitId = String(body.adUnitId ?? body.ad_unit_id ?? '').trim().slice(0, 200);
-  const placement = String(body.placement ?? 'ai_studio').trim().toLowerCase();
-  const rewardType = String(body.rewardType ?? body.reward_type ?? '').trim().toUpperCase();
-  if (!adUnitId) throw new HttpError(400, 'missing_ad_unit', 'Say which ad unit was watched');
-  if (!AD_PLACEMENTS.has(placement)) throw new HttpError(400, 'invalid_placement', 'Unsupported ad placement');
-  if (!AD_REWARD_TYPES.has(rewardType)) throw new HttpError(400, 'invalid_reward', 'Choose coins or an AI generation');
-  const amount = rewardType === 'COINS' ? 50 : 1;
-  const day = now().slice(0, 10);
-  const coins = await coinsFor(env, user.id);
-  const credits = await adCreditsFor(env, user.id);
-  const used = await one(
-    env,
-    'SELECT COUNT(*) AS total FROM ad_rewards WHERE user_id = ? AND day = ?',
-    user.id,
-    day
-  );
-  if (Number(used?.total ?? 0) >= AD_DAILY_REWARD_LIMIT) {
-    return json({
-      granted: false,
-      alreadyClaimed: true,
-      rewardType,
-      rewardAmount: amount,
-      balance: Number(coins?.balance ?? 0),
-      aiCredits: Number(credits?.ai_credits ?? 0),
-      message: `Daily limit reached. Come back tomorrow for more rewards.`,
-    });
-  }
-  await run(
-    env,
-    'INSERT INTO ad_rewards (id, user_id, ad_unit_id, placement, reward_type, reward_amount, day, created_at) VALUES (?,?,?,?,?,?,?,?)',
-    crypto.randomUUID(),
-    user.id,
-    adUnitId,
-    placement,
-    rewardType,
-    amount,
-    day,
-    now()
-  );
-  let balance = Number(coins?.balance ?? 0);
-  let aiCredits = Number(credits?.ai_credits ?? 0);
-  if (rewardType === 'COINS') {
-    balance += amount;
-    await run(
-      env,
-      'UPDATE user_coins SET balance = balance + ?, total_earned = total_earned + ?, updated_at = ? WHERE user_id = ?',
-      amount,
-      amount,
-      now(),
-      user.id
-    );
-  } else {
-    aiCredits += amount;
-    await run(
-      env,
-      'UPDATE user_ad_credits SET ai_credits = ai_credits + ?, updated_at = ? WHERE user_id = ?',
-      amount,
-      now(),
-      user.id
-    );
-  }
-  return json({
-    granted: true,
-    alreadyClaimed: false,
-    rewardType,
-    rewardAmount: amount,
-    balance,
-    aiCredits,
-    remainingToday: AD_DAILY_REWARD_LIMIT - Number(used?.total ?? 0) - 1,
-  });
+async function adRewardClaimRoute() {
+  // Client-side claims are disabled. Only AdMob's signed SSV callback grants rewards.
+  return json({ error: { code: 'server_verification_required', message: 'Rewards are granted after AdMob verifies the completed advert.' } }, 410);
 }
 
 /** GET /api/ads/settings */
@@ -13403,13 +13537,25 @@ async function getPostAudio(request, env, params) {
   ]);
   if (!track) throw new HttpError(404, 'audio_not_found', 'Audio not found');
   const original = params.id.startsWith('audio-original-');
-  const reusable = !original || Boolean(await publicAudioSource(env, params.id));
+  const [reusableSource, ownerRow] = await Promise.all([
+    original ? publicAudioSource(env, params.id) : null,
+    original ? one(env, 'SELECT a.owner_id, a.source_post_id, u.username, u.avatar_key FROM original_audio a JOIN users u ON u.id = a.owner_id WHERE a.id = ?', params.id) : null,
+  ]);
+  const reusable = !original || Boolean(reusableSource);
+  const usageCount = Number(count?.count ?? 0);
+  const coverKey = original ? (ownerRow?.avatar_key || track.avatar_key) : (track.poster_key || track.avatar_key);
+  const coverUrl = coverKey ? mediaUrl(request, coverKey) : null;
   return json({
     name: track.audio_title,
     artist: track.audio_artist,
     is_original: original,
     reusable,
-    count: Number(count?.count ?? 0),
+    count: usageCount,
+    usage_count: usageCount,
+    cover_url: coverUrl,
+    owner_id: ownerRow?.owner_id ?? null,
+    owner_username: ownerRow?.username ?? null,
+    source_post_id: ownerRow?.source_post_id ?? null,
     reels: reels.map((row) => mapReel(request, row)),
   });
 }
@@ -13431,6 +13577,31 @@ async function publicAudioSource(env, id) {
     AND COALESCE(p.audience, 'EVERYONE') = 'EVERYONE'
     AND COALESCE(u.is_ai, 0) = 1
     AND EXISTS (SELECT 1 FROM ai_characters c WHERE c.id = u.id AND c.active = 1)`, String(id).slice(AUDIO_ORIGINAL_PREFIX.length));
+}
+
+async function renameOriginalAudio(request, env, params) {
+  const user = await requireUser(request, env);
+  const trackId = String(params.id ?? '').trim();
+  if (!trackId.startsWith(AUDIO_ORIGINAL_PREFIX)) {
+    throw new HttpError(400, 'invalid_audio', 'Only original audio tracks can be renamed.');
+  }
+  const source = await one(env, 'SELECT id, owner_id FROM original_audio WHERE id = ?', trackId);
+  if (!source) throw new HttpError(404, 'audio_not_found', 'Audio not found');
+  if (source.owner_id !== user.id) {
+    throw new HttpError(403, 'forbidden', 'Only the creator of this original audio can rename it.');
+  }
+  const body = await readJson(request);
+  const title = String(body?.title ?? body?.name ?? '').trim().replace(/\s+/g, ' ').slice(0, 80);
+  if (!title) throw new HttpError(400, 'invalid_title', 'Please enter a valid audio title.');
+  const artist = body?.artist !== undefined
+    ? String(body.artist).trim().replace(/\s+/g, ' ').slice(0, 60)
+    : null;
+  if (artist) {
+    await run(env, 'UPDATE posts SET audio_title = ?, audio_artist = ? WHERE audio_track_id = ?', title, artist, trackId);
+  } else {
+    await run(env, 'UPDATE posts SET audio_title = ? WHERE audio_track_id = ?', title, trackId);
+  }
+  return json({ id: trackId, name: title, title, artist: artist ?? user.username, is_original: true });
 }
 
 async function streamOriginalAudio(request, env, params) {
@@ -17430,8 +17601,13 @@ const ROUTES = [
   ['GET', /^\/api\/ads$/, listMyAds],
   ['GET', /^\/api\/ads\/delivery$/, deliverAds],
   ['GET', /^\/api\/ads\/config$/, adConfigRoute],
+  ['GET', /^\/api\/admin\/ai-credit-budget$/, (r,e)=>getAdminAiCreditBudget(r,e,requireAdmin)],
   ['POST', /^\/api\/ads\/impression$/, adImpressionRoute],
   ['POST', /^\/api\/ads\/click$/, adClickRoute],
+  ['POST', /^\/api\/ads\/reward\/sessions$/, (r,e)=>createAdRewardSession(r,e,requireUser)],
+  ['GET', /^\/api\/ads\/reward\/sessions\/(?<id>[^/]+)$/, (r,e,p)=>getAdRewardSession(r,e,requireUser,p.id)],
+  ['POST', /^\/api\/ads\/reward\/sessions\/(?<id>[^/]+)\/cancel$/, (r,e,p)=>cancelAdRewardSession(r,e,requireUser,p.id)],
+  ['GET', /^\/api\/webhooks\/admob\/rewarded$/, adMobRewardSsv],
   ['POST', /^\/api\/ads\/reward\/claim$/, adRewardClaimRoute],
   ['GET', /^\/api\/ads\/earnings$/, adEarningsRoute],
   ['GET', /^\/api\/ads\/settings$/, adSettingsRoute],
@@ -17490,6 +17666,7 @@ const ROUTES = [
   ['GET', /^\/api\/moderation\/account-appeals$/, moderationAccountAppeals],
   ['GET', /^\/api\/moderation\/account-appeals\/(?<id>[^/]+)\/attachments\/(?<kind>front|back|evidence)$/, moderationAccountAppealAttachment],
   ['PATCH', /^\/api\/moderation\/account-appeals\/(?<id>[^/]+)$/, decideAccountAppeal],
+  ['GET', /^\/api\/moderation\/access$/, moderationAccess],
   ['GET', /^\/api\/moderation\/overview$/, moderationOverview],
   ['POST', /^\/api\/moderation\/sightengine\/live-callback$/, sightengineLiveCallback],
   ['GET', /^\/api\/moderation\/ai\/status$/, moderationAiStatus],
@@ -17765,6 +17942,7 @@ const ROUTES = [
   ['GET', /^\/api\/audio\/(?<id>[^/]+)$/, getAudio],
   ['GET', /^\/api\/audio\/(?<id>[^/]+)\/editor-templates$/, listAudioEditorTemplates],
   ['GET', /^\/api\/reels\/audio\/(?<id>[\w-]+)$/, getPostAudio],
+  ['PATCH', /^\/api\/reels\/audio\/(?<id>audio-original-[\w-]+)$/, renameOriginalAudio],
   ['GET', /^\/api\/reels\/audio\/(?<id>audio-original-[\w-]+)\/stream$/, streamOriginalAudio],
   ['HEAD', /^\/api\/reels\/audio\/(?<id>audio-original-[\w-]+)\/stream$/, streamOriginalAudio],
   ['GET', /^\/api\/reels$/, listReels],
@@ -17980,6 +18158,7 @@ export default {
     const results = await Promise.allSettled([
       archiveExpiredStories(env),
       pruneExpiredStories(env),
+      pruneOrphanAiHighlightCovers(env),
       publishDueScheduledPosts(env),
       pruneAutoMusic(env.DB),
       publishDueAiCharacterPosts(env),

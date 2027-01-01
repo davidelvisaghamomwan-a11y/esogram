@@ -153,7 +153,20 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         # Release ships arm64-v8a only. Each extra ABI copies every native library
         # (WebRTC, Skia, Maps, ...), which roughly tripled the installed APK size.
-        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --build-cache --parallel --max-workers=2 --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --build-cache --parallel --max-workers=2 --stacktrace 2>&1 | tee /tmp/gradle-build.log
+
+      - name: Show Gradle failure lines
+        if: failure()
+        run: |
+          if [ -f /tmp/gradle-build.log ]; then
+            grep -nE "^e: |error:|FAILURE:|What went wrong|Execution failed|Caused by:|Could not |A problem occurred|> Task .* FAILED" /tmp/gradle-build.log \
+              | tail -n 60 \
+              | while IFS= read -r line; do
+                  echo "::error::${line}"
+                done
+          fi
 
       - name: Verify the release APK signature
         working-directory: android
@@ -289,16 +302,28 @@ jobs:
       # A public download that a phone can use: a plain .apk on a release, not a zip.
       # Each build gets its own release, so the release page shows a new date and
       # a new "Latest" for the new APK.
+      # Friendly title number: counts only releases made with this marker, so the
+      # first build with this change is "build 1". The real run number stays in the tag.
+      - name: Pick the display build number
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.latest.outputs.publish == 'true'
+        id: display_build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh api "repos/${{ github.repository }}/releases" --paginate -q '[.[] | select((.body // "") | contains("Display build:"))] | length' | awk '{s+=$1} END{print s+0}')
+          echo "number=$((count+1))" >> "$GITHUB_OUTPUT"
+
       - name: Publish the APK as a new release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.latest.outputs.publish == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-v${{ steps.android_version.outputs.version }}-${{ github.run_number }}
-          name: Esogram APK ${{ steps.android_version.outputs.version }} (build ${{ github.run_number }})
+          name: Esogram APK ${{ steps.android_version.outputs.version }} (build ${{ steps.display_build.outputs.number }})
           make_latest: true
           body: |
             Build from `${{ github.sha }}` on ${{ github.event.head_commit.timestamp }}.
             Android version code: `${{ steps.android_version.outputs.version_code }}`.
+            Display build: ${{ steps.display_build.outputs.number }}
 
             Tap the `.apk` file below on the phone, then allow install from this source.
           files: android/app/build/outputs/apk/release/app-release.apk

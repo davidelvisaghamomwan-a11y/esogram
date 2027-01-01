@@ -14,6 +14,7 @@ import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { sortThreads, summarizeThread, useDmStore } from '@/store/dmStore';
 import { useTheme } from '@/lib/theme';
+import { useProfileStore } from '@/store/profileStore';
 import { ThreadRow } from '@/components/dm/ThreadRow';
 import { go } from '@/utils/navigation';
 import type { Href } from 'expo-router';
@@ -23,10 +24,11 @@ export function DmSidebar({ activeId }: { activeId: string }) {
   const insets = useSafeAreaInsets();
   const threads = useDmStore((state) => state.threads);
   const messages = useDmStore((state) => state.messages);
+  const me = useProfileStore((state) => state.me);
 
   const rows = useMemo(
     () =>
-      sortThreads(threads.filter((thread) => !thread.request && !thread.archived && !thread.blocked)).map(
+      sortThreads(threads.filter((thread) => !(thread.request && thread.requestIncoming !== false) && !thread.archived && !thread.blocked)).map(
         (thread) => summarizeThread({ messages }, thread)
       ),
     [messages, threads]
@@ -39,7 +41,7 @@ export function DmSidebar({ activeId }: { activeId: string }) {
         { backgroundColor: theme.background, borderRightColor: theme.border, paddingTop: insets.top, paddingBottom: insets.bottom },
       ]}>
       <View style={[styles.header, { borderBottomColor: theme.border }]}>
-        <Text style={[styles.title, { color: theme.text }]}>Messages</Text>
+        <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>{me || 'Messages'}</Text>
         <Pressable
           onPress={() => go('/direct/new')}
           hitSlop={8}
@@ -49,11 +51,15 @@ export function DmSidebar({ activeId }: { activeId: string }) {
         </Pressable>
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.list}>
+      <Text style={[styles.sectionLabel, { color: theme.text }]}>Messages</Text>
+
+      <ScrollView showsVerticalScrollIndicator style={styles.scroll} contentContainerStyle={styles.list}>
         {rows.map((summary) => {
           const active = summary.thread.id === activeId;
           return (
-            <View key={summary.thread.id} style={active ? [styles.active, { backgroundColor: theme.surface }] : null}>
+            <View
+              key={summary.thread.id}
+              style={active ? [styles.active, { backgroundColor: theme.surface, borderLeftColor: theme.accent }] : null}>
               <ThreadRow
                 summary={summary}
                 onPress={() => router.replace(`/direct/t/${summary.thread.id}` as Href)}
@@ -72,7 +78,7 @@ const styles = StyleSheet.create({
     left: 0,
     top: 0,
     bottom: 0,
-    width: 350,
+    width: 360,
     borderRightWidth: StyleSheet.hairlineWidth,
     zIndex: 2,
   },
@@ -80,11 +86,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    minHeight: 54,
+    paddingHorizontal: 20,
+    minHeight: 60,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  title: { fontSize: 20, fontWeight: '700' },
+  title: { fontSize: 20, fontWeight: '700', flex: 1, marginRight: 12 },
+  sectionLabel: { fontSize: 15, fontWeight: '700', paddingHorizontal: 20, paddingTop: 14, paddingBottom: 6 },
+  scroll: { flex: 1, minHeight: 0 },
   list: { paddingVertical: 4 },
-  active: { borderLeftWidth: 2 },
+  active: { borderLeftWidth: 3 },
 });

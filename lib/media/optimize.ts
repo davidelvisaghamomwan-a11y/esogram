@@ -13,6 +13,7 @@
  *     flag; `plan.ts` picks the bitrate that sits near CRF 19 at that size.
  *
  * Original Quality skips both encoders and uploads the picked file untouched.
+ * Other qualities compress a large video toward TARGET_VIDEO_BYTES.
  */
 import { Platform } from 'react-native';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';

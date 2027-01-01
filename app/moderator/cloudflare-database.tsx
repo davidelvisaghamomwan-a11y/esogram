@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { ModeratorBackground } from '@/components/ModeratorBackground';
 import { ModeratorHeader } from '@/components/ModeratorHeader';
 import { loadD1Overview, loadR2Inventory } from '@/lib/cloudflareDatabaseCache';
 import { formatBytes, formatStorageDecimal } from '@/lib/cloudflareDatabase';
@@ -37,6 +38,7 @@ export default function CloudflareDatabasePage() {
 
   return (
     <SafeAreaView style={[s.screen, { backgroundColor: theme.background }]}>
+      <ModeratorBackground />
       <ScrollView contentContainerStyle={s.content}>
         <ModeratorHeader title="Cloudflare Database" />
         {loading && d1Count === null && r2Count === null ? (

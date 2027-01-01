@@ -192,7 +192,7 @@ If switching agents, provide this context:
 > 3. Beauty retouching (4 params)
 > 4. WebGL shaders
 > 5. Video capture
-> 
+>
 > See docs/CONTINUE_WITH_NEW_AGENT.md for full context.
 > Key files: components/face/, lib/filters.ts, lib/masks.ts, lib/webgl-filter.ts
 > Native module: modules/esogram-face-ar/"

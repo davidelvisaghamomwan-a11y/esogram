@@ -1064,7 +1064,8 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           type: asset.type === 'video' ? 'video' : 'photo',
           width: asset.width || 1080,
           height: asset.height || 1920,
-          duration: Math.max(0, (asset.duration ?? 0) / 1000),
+          // On web, expo-image-picker returns the video duration in seconds.
+          duration: asset.type === 'video' && Number.isFinite(asset.duration) ? Math.max(0, Number(asset.duration)) : 0,
           creationTime: Date.now(),
           isLog: false,
         }))

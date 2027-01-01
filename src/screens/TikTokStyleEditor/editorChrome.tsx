@@ -12,29 +12,6 @@ type Icon = ComponentProps<typeof Ionicons>['name'];
 
 export const EDITOR_PINK = '#FF2856';
 
-/** Three overlapping outlined circles used by the TikTok filter rail button. */
-export function FilterClusterIcon({ color = chrome.text }: { color?: string }) {
-  return (
-    <View style={styles.filterCluster} accessibilityElementsHidden importantForAccessibility="no">
-      <View style={[styles.filterCircle, { borderColor: color, top: 1, left: 6 }]} />
-      <View style={[styles.filterCircle, { borderColor: color, top: 8, left: 1 }]} />
-      <View style={[styles.filterCircle, { borderColor: color, top: 8, left: 11 }]} />
-    </View>
-  );
-}
-
-/** Rounded play card with a sparkle, the TikTok AutoCut rail button. */
-export function AutoCutRailIcon({ color = chrome.text }: { color?: string }) {
-  return (
-    <View style={styles.autoCutIcon} accessibilityElementsHidden importantForAccessibility="no">
-      <View style={[styles.autoCutCard, { borderColor: color }]}>
-        <Ionicons name="play" size={11} color={color} style={styles.autoCutPlay} />
-      </View>
-      <Ionicons name="sparkles" size={9} color={color} style={styles.autoCutSparkle} />
-    </View>
-  );
-}
-
 export function EditorIcon({ label, icon, glyph, iconNode, onPress, disabled, selected, rail, railTitle, iconOnly, compact }: {
   label: string;
   icon?: Icon;
@@ -132,13 +109,14 @@ export function EditorDock({ clips, thumbnails, current, expanded, collapseSheet
         <Pressable accessibilityRole="button" accessibilityLabel={storyLabel} onPress={onStory} disabled={locked}
           accessibilityState={{ disabled: locked }} style={[styles.publish, styles.story, video && styles.storyDark, photo && styles.publishPhoto, locked && styles.disabled]}>
           {avatar ? <Image source={{ uri: avatar }} style={styles.avatar} contentFit="cover" /> : (
-            <Ionicons name="person-circle-outline" size={27} color={chrome.onLight} />
+            <Ionicons name="person-circle-outline" size={27} color={video ? '#FFFFFF' : '#171717'} />
           )}
           <Text style={[styles.buttonText, styles.storyText, video && styles.videoText]}>{storyLabel}</Text>
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Next" onPress={onNext} disabled={locked}
           accessibilityState={{ disabled: locked }} style={[styles.publish, styles.next, photo && styles.publishPhoto, locked && styles.disabled]}>
           <Text style={styles.buttonText}>Next</Text>
+          {video ? <Ionicons name="arrow-forward" size={18} color={chrome.text} /> : null}
         </Pressable>
       </View>
     </View>
@@ -148,12 +126,6 @@ export function EditorDock({ clips, thumbnails, current, expanded, collapseSheet
 const styles = StyleSheet.create({
   icon: { width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   tool: { backgroundColor: 'transparent' },
-  filterCluster: { width: 24, height: 22, position: 'relative' },
-  filterCircle: { position: 'absolute', width: 11, height: 11, borderRadius: 6, borderWidth: 1.8 },
-  autoCutIcon: { width: 24, height: 24, position: 'relative' },
-  autoCutCard: { position: 'absolute', left: 1, top: 3, width: 19, height: 17, borderWidth: 1.8, borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
-  autoCutPlay: { marginLeft: 1 },
-  autoCutSparkle: { position: 'absolute', right: -1, top: 0 },
   labeledTool: { width: '100%', paddingHorizontal: 2, gap: 1 },
   compactTool: { height: 42 },
   railTitle: { color: chrome.text, fontSize: 10, fontWeight: '700', textAlign: 'center' },
@@ -161,7 +133,7 @@ const styles = StyleSheet.create({
   shadow: { textShadowColor: chrome.iconShadow, textShadowRadius: 4, textShadowOffset: { width: 0, height: 1 } },
   disabled: { opacity: 0.5 },
   clearDock: { backgroundColor: 'transparent', borderTopWidth: 0 },
-  dock: { marginTop: 'auto', backgroundColor: chrome.canvas, borderTopWidth: 0, paddingHorizontal: 13, gap: 6 },
+  dock: { marginTop: 'auto', backgroundColor: chrome.dock, borderTopWidth: StyleSheet.hairlineWidth, borderColor: chrome.hairline, paddingHorizontal: 14, gap: 6 },
   dockPhoto: { backgroundColor: '#000000', borderTopWidth: 0 },
   toggle: { alignItems: 'center' },
   slides: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', gap: 8, paddingHorizontal: 6 },
@@ -169,13 +141,13 @@ const styles = StyleSheet.create({
   badge: { position: 'absolute', bottom: 0, right: 1, color: chrome.text, backgroundColor: chrome.control, fontSize: 10 },
   thumbSelected: { borderColor: '#FFFFFF' },
   actions: { flexDirection: 'row', gap: 8, paddingTop: 7 },
-  publish: { flex: 1, borderRadius: 12, minHeight: 48, height: 48, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7 },
-  publishPhoto: { borderRadius: 12 },
-  story: { backgroundColor: chrome.text },
-  storyDark: { backgroundColor: chrome.text },
-  next: { backgroundColor: chrome.actionBlue },
-  avatar: { width: 28, height: 28, borderWidth: 2, borderColor: chrome.actionBlue, borderRadius: 15 },
+  publish: { flex: 1, borderRadius: 32, minHeight: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7 },
+  publishPhoto: { borderRadius: 10 },
+  story: { backgroundColor: '#FFFFFF' },
+  storyDark: { backgroundColor: chrome.surfaceRaised },
+  next: { backgroundColor: chrome.primary },
+  avatar: { width: 28, height: 28, borderWidth: 2, borderColor: '#27C8ED', borderRadius: 15 },
   buttonText: { color: chrome.text, fontFamily: fonts2026.sansSemiBold, fontSize: 15, fontWeight: '600' },
   storyText: { color: chrome.actionText },
-  videoText: { color: chrome.actionText },
+  videoText: { color: chrome.text },
 });

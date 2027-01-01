@@ -30,22 +30,38 @@ function harness(queue, shared = {}) {
   const me = profile.me;
   const suggestionOwnerId = profile.users[me]?.id;
   let request;
+  const apply = (key, value, initial) => {
+    state[key] = typeof value === 'function' ? value(state[key] ?? initial) : value;
+  };
   const vars = {
     feedGeneration: generation, useProfileStore: { getState: () => profile }, me, suggestionOwnerId,
+    isFeedApiConfigured: false,
     loadHomeFeed: () => { request = queue.shift(); return request.page.promise; },
+    loadFollowingFeedPage: () => { request = queue.shift(); return request.page.promise; },
+    takeAndroidHomePage: () => undefined,
+    readBackgroundContent: async () => null,
+    freshSection: () => null,
+    cacheMediaSource: (_background, source) => source,
+    readCachedHome: async () => null,
+    writeCachedHome: () => {},
+    fetchPostById: async () => null,
+    Platform: { OS: 'ios' },
     PAGE_SIZE: 10, feedView: 'forYou',
     useStoryStore: { getState: () => ({ syncFromServer: () => request.stories.promise }) },
     fetchLiveSessions: () => request.live.promise,
     fetchDeliveredAds: () => request.ads.promise,
-    setLiveSessions: value => { state.live = value; },
-    setSponsoredAds: value => { state.ads = value; },
-    setPosts: value => { state.posts = value; },
-    setFeedError: value => { state.error = value; },
-    setStories: value => { state.stories = value; },
-    setCursor: value => { state.cursor = value; },
-    setLoading: value => { state.loading = value; },
+    setLiveSessions: value => { apply('live', value); },
+    setSponsoredAds: value => { apply('ads', value); },
+    setPosts: value => { apply('posts', value, []); },
+    setFeedError: value => { apply('error', value); },
+    setStories: value => { apply('stories', value, []); },
+    setCursor: value => { apply('cursor', value); },
+    setLoading: value => { apply('loading', value); },
     setNewHashtagPosts: () => {}, seenHashtagPosts: { current: null },
-    hiddenPostIds: ['hidden'], showNote: value => { state.note = value; },
+    setNewHomeCount: () => {}, queuedHome: { current: null },
+    postsOnScreen: { current: [] }, currentViewportPost: { current: null }, focusTargetRef: { current: null },
+    scrollHomeToTop: () => {},
+    pendingDeleteIds: [], hiddenPostIds: ['hidden'], showNote: value => { state.note = value; },
   };
   const loader = new Function(...Object.keys(vars), `return (${callback});`)(...Object.values(vars));
   return { loader, state, generation, profile };

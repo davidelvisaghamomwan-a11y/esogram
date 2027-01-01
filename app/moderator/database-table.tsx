@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams } from 'expo-router';
+import { ModeratorBackground } from '@/components/ModeratorBackground';
 import { ModeratorHeader } from '@/components/ModeratorHeader';
 import { apiRequest } from '@/lib/api';
 import type { D1Table } from '@/lib/cloudflareDatabase';
@@ -37,6 +38,7 @@ export default function DatabaseTablePage() {
 
   return (
     <SafeAreaView style={[s.root, { backgroundColor: t.background }]}>
+      <ModeratorBackground />
       <ScrollView contentContainerStyle={s.body}>
         <ModeratorHeader title="Table detail" fallback="/moderator/database" />
         <Text style={[s.heading, { color: t.text }]}>{name}</Text>

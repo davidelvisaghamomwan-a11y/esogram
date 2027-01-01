@@ -27,7 +27,7 @@ interface FaceFilterPreviewProps {
 export function FaceFilterPreview({ uri, onFilterChange }: FaceFilterPreviewProps) {
   const { width } = useLayout();
   const theme = useTheme();
-  
+
   const [faces, setFaces] = useState<NativeDetectedFace[]>([]);
   const [faceIntensity, setFaceIntensity] = useState(0.9);
   const [selectedFaceIndex, setSelectedFaceIndex] = useState(0);
@@ -52,19 +52,19 @@ export function FaceFilterPreview({ uri, onFilterChange }: FaceFilterPreviewProp
     eyeEnlargement: 0,
     faceSlimming: 0,
   });
-  
+
   const detectionTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  
+
   // Detect faces when image changes
   useEffect(() => {
     let mounted = true;
-    
+
     const detect = async () => {
       if (!isNativeFaceArAvailable()) {
         console.log('Native face AR not available on this platform');
         return;
       }
-      
+
       try {
         const detectedFaces = await detectNativeFaces(uri);
         if (mounted) {
@@ -74,13 +74,13 @@ export function FaceFilterPreview({ uri, onFilterChange }: FaceFilterPreviewProp
         console.error('Face detection failed:', error);
       }
     };
-    
+
     // Debounce detection
     if (detectionTimeoutRef.current) {
       clearTimeout(detectionTimeoutRef.current);
     }
     detectionTimeoutRef.current = setTimeout(detect, 100);
-    
+
     return () => {
       mounted = false;
       if (detectionTimeoutRef.current) {
@@ -88,20 +88,20 @@ export function FaceFilterPreview({ uri, onFilterChange }: FaceFilterPreviewProp
       }
     };
   }, [uri]);
-  
+
   // Update filter params based on intensity
   const updateFilter = useCallback((params: FilterParams, intensity: number) => {
     const scaled = scaleParams(params, intensity);
     setFilterParams(scaled);
     onFilterChange?.(scaled);
   }, [onFilterChange]);
-  
+
   // Handle intensity change
   const handleIntensityChange = useCallback((value: number) => {
     setFaceIntensity(value);
     updateFilter(filterParams, value);
   }, [filterParams, updateFilter]);
-  
+
   // Handle beauty params change
   const handleBeautyChange = useCallback((beautyParams: Partial<FilterParams>) => {
     setFilterParams((prev) => {
@@ -110,13 +110,13 @@ export function FaceFilterPreview({ uri, onFilterChange }: FaceFilterPreviewProp
       return updated;
     });
   }, [faceIntensity, updateFilter]);
-  
+
   // Video capture
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const { startCapture, stopCapture, isRecording, duration, error: captureError } = useVideoCapture({
     canvasRef: canvasRef as React.RefObject<HTMLCanvasElement>,
   });
-  
+
   const handleStopCapture = useCallback(async () => {
     setIsProcessing(true);
     const blob = await stopCapture();
@@ -127,7 +127,7 @@ export function FaceFilterPreview({ uri, onFilterChange }: FaceFilterPreviewProp
     }
     setIsProcessing(false);
   }, [stopCapture]);
-  
+
   const handleSaveVideo = useCallback(() => {
     if (!videoUrl) return;
     const a = document.createElement('a');
@@ -137,7 +137,7 @@ export function FaceFilterPreview({ uri, onFilterChange }: FaceFilterPreviewProp
     a.click();
     document.body.removeChild(a);
   }, [videoUrl]);
-  
+
   const handleShareVideo = useCallback(async () => {
     if (!videoBlob) return;
     if (navigator.share) {
@@ -147,10 +147,10 @@ export function FaceFilterPreview({ uri, onFilterChange }: FaceFilterPreviewProp
       handleSaveVideo();
     }
   }, [videoBlob, handleSaveVideo]);
-  
+
   // Selected face bounds for overlay
   const selectedFace = faces[selectedFaceIndex];
-  
+
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
       {/* Image preview with filter */}
@@ -162,7 +162,7 @@ export function FaceFilterPreview({ uri, onFilterChange }: FaceFilterPreviewProp
           width={width}
           height={width * 0.8}
         />
-        
+
         {/* Face detection overlay */}
         {faces.map((face, index) => (
           <Pressable
@@ -181,7 +181,7 @@ export function FaceFilterPreview({ uri, onFilterChange }: FaceFilterPreviewProp
             onPress={() => setSelectedFaceIndex(index)}
           />
         ))}
-        
+
         {/* AR Mask overlay */}
         <MaskOverlay
           faces={faces}
@@ -190,7 +190,7 @@ export function FaceFilterPreview({ uri, onFilterChange }: FaceFilterPreviewProp
           containerHeight={width * 0.8}
           faceIndex={selectedFaceIndex}
         />
-        
+
         {/* Face count badge */}
         {faces.length > 0 && (
           <View style={[styles.badge, { backgroundColor: theme.surface }]}>
@@ -200,7 +200,7 @@ export function FaceFilterPreview({ uri, onFilterChange }: FaceFilterPreviewProp
           </View>
         )}
       </View>
-      
+
       {/* Controls */}
       <ScrollView style={styles.controls} showsVerticalScrollIndicator={false}>
         {/* Video preview (if recorded) */}
@@ -213,7 +213,7 @@ export function FaceFilterPreview({ uri, onFilterChange }: FaceFilterPreviewProp
             />
           </View>
         )}
-        
+
         {/* Capture controls */}
         <CaptureControls
           isRecording={isRecording}
@@ -226,13 +226,13 @@ export function FaceFilterPreview({ uri, onFilterChange }: FaceFilterPreviewProp
           onShareVideo={handleShareVideo}
           hasVideo={!!videoBlob}
         />
-        
+
         {/* AR Mask selector */}
         <MaskSelector
           selectedMask={selectedMask}
           onSelect={setSelectedMask}
         />
-        
+
         {/* Beauty controls */}
         <BeautyControls
           value={{
@@ -243,7 +243,7 @@ export function FaceFilterPreview({ uri, onFilterChange }: FaceFilterPreviewProp
           }}
           onChange={(beauty) => handleBeautyChange(beauty)}
         />
-        
+
         {/* Intensity slider */}
         <IntensitySlider
           value={faceIntensity}
@@ -251,7 +251,7 @@ export function FaceFilterPreview({ uri, onFilterChange }: FaceFilterPreviewProp
           surface="post"
           label="Filter Intensity"
         />
-        
+
         {/* Face selection (if multiple) */}
         {faces.length > 1 && (
           <View style={styles.faceSelector}>
@@ -279,7 +279,7 @@ export function FaceFilterPreview({ uri, onFilterChange }: FaceFilterPreviewProp
             </ScrollView>
           </View>
         )}
-        
+
         {/* Face landmark info */}
         {selectedFace && (
           <View style={styles.landmarkInfo}>
@@ -308,7 +308,7 @@ export function FaceFilterPreview({ uri, onFilterChange }: FaceFilterPreviewProp
             )}
           </View>
         )}
-        
+
         {/* Platform warning */}
         {!isNativeFaceArAvailable() && (
           <View style={styles.warning}>

@@ -1,3 +1,4 @@
+import { useAndroidBackFallback } from '@/hooks/useAndroidBackFallback';
 /**
  * AI host: one persona per creator, with an avatar and a chat.
  *
@@ -21,12 +22,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { goBack } from '@/utils/navigation';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useAiStudioStore } from '@/store/aiStudioStore';
 import { useNotificationStore } from '@/store/notificationStore';
 
 export default function AiHostScreen() {
+  useAndroidBackFallback('/studio');
   const theme = useTheme();
   const router = useRouter();
   const { gutter, contentMax, safeBottom } = useLayout();
@@ -73,7 +76,7 @@ export default function AiHostScreen() {
           contentContainerStyle={{ padding: gutter, paddingBottom: safeBottom + 32, maxWidth: contentMax, width: '100%', alignSelf: 'center' }}
           keyboardShouldPersistTaps="handled">
           <View style={styles.header}>
-            <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Go back" style={styles.back}>
+            <Pressable onPress={() => goBack('/studio')} accessibilityRole="button" accessibilityLabel="Go back" style={styles.back}>
               <Ionicons name="chevron-back" size={26} color={theme.text} />
             </Pressable>
             <Text style={[styles.title, { color: theme.text }]}>AI host</Text>

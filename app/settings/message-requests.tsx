@@ -60,7 +60,7 @@ export default function MessageRequestSettings() {
   const [keyword, setKeyword] = useState('');
 
   const pending = useMemo(
-    () => threads.filter((thread) => thread.request),
+    () => threads.filter((thread) => thread.request && thread.requestIncoming !== false),
     [threads]
   );
 

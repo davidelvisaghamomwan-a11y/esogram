@@ -3,6 +3,8 @@
 // story date is 2026-10-01 or newer. The fetch time is never used as the date.
 // Items without date metadata stay held in the admin as Unknown date and are
 // never published automatically.
+import { MAX_IMPORT_VIDEO_BYTES } from './mediaLimits.js';
+import { transcodeInstagramVideoToMp4 } from './instagramVideoTranscode.js';
 
 export const HIGHLIGHT_MIN_STORY_DATE = '2026-10-01T00:00:00.000Z';
 export const HIGHLIGHT_CHECK_INTERVAL_MS = 10 * 60 * 60 * 1000;
@@ -218,7 +220,7 @@ async function imageTypeFromBytes(bytes) {
 }
 
 async function downloadHighlightMedia(urls, kind) {
-  const max = kind === 'video' ? 80 * 1024 * 1024 : 8 * 1024 * 1024;
+  const max = kind === 'video' ? MAX_IMPORT_VIDEO_BYTES : 8 * 1024 * 1024;
   for (const url of urls.filter((value) => typeof value === 'string' && /^https?:\/\//.test(value))) {
     try {
       const response = await fetch(url, {
@@ -553,9 +555,18 @@ export async function syncAiCharacterHighlights(env, character, timestamp = new 
 
         // New item: download real media into R2. Nothing is generated or substituted.
         const kind = item.mediaType === 'VIDEO' ? 'video' : 'image';
-        const media = kind === 'video'
-          ? await downloadHighlightMedia([item.videoUrl].filter(Boolean), 'video')
-          : await downloadHighlightMedia([item.imageUrl, item.posterUrl].filter(Boolean), 'image');
+        let media = null;
+        if (kind === 'video') {
+          // Compress with Cloudflare Stream first, like Instagram does. The
+          // raw source is only a fallback when Stream is not available.
+          const videoUrl = [item.videoUrl].filter(Boolean)[0];
+          if (videoUrl) {
+            try { media = await transcodeInstagramVideoToMp4(env, videoUrl); } catch { media = null; }
+          }
+          if (!media) media = await downloadHighlightMedia([item.videoUrl].filter(Boolean), 'video');
+        } else {
+          media = await downloadHighlightMedia([item.imageUrl, item.posterUrl].filter(Boolean), 'image');
+        }
         if (!media) { summary.skippedMedia += 1; continue; }
         const itemHex = (await highlightHash(`${igHighlightId}|${igItemId}`)).slice(0, 24);
         const mediaKey = `ai-character/highlights/${character.id}/${highlightHex}-${itemHex}-${kind}`;

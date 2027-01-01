@@ -92,7 +92,7 @@ export default function DmInboxScreen() {
   );
 
   const requests = useMemo(
-    () => threads.filter((thread) => thread.request && !thread.hiddenRequest && !thread.spam),
+    () => threads.filter((thread) => thread.request && thread.requestIncoming !== false && !thread.hiddenRequest && !thread.spam),
     [threads]
   );
 
@@ -101,7 +101,7 @@ export default function DmInboxScreen() {
       [...threads]
         .filter(
           (thread) =>
-            !thread.request &&
+            !(thread.request && thread.requestIncoming !== false) &&
             !thread.archived &&
             !thread.blocked &&
             (thread.muted || mutedMessages.has(thread.members.find((member) => member !== me) ?? ''))
@@ -111,7 +111,7 @@ export default function DmInboxScreen() {
   );
 
   const pinned = useMemo(
-    () => pinnedThreads.filter((thread) => !thread.request && !thread.blocked),
+    () => pinnedThreads.filter((thread) => !(thread.request && thread.requestIncoming !== false) && !thread.blocked),
     [pinnedThreads]
   );
 
@@ -120,7 +120,7 @@ export default function DmInboxScreen() {
       [...threads]
         .filter(
           (thread) =>
-            !thread.request &&
+            !(thread.request && thread.requestIncoming !== false) &&
             !thread.archived &&
             !thread.pinned &&
             !thread.blocked &&
@@ -255,7 +255,7 @@ export default function DmInboxScreen() {
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: safeBottom + 32 }}>
-        <SearchPill placeholder="Search messages" onPress={() => go('/direct/search')} />
+        <SearchPill placeholder="Ask Esogram AI or search" onPress={() => go('/direct/search')} />
         <ActiveCallBar />
 
         {/* The built-in assistant has its own thread, always at the top. */}
@@ -278,7 +278,21 @@ export default function DmInboxScreen() {
           <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
         </Pressable>
 
-        <View style={[styles.tabs, { borderBottomColor: theme.border }]}>
+        <View style={styles.sectionHead}>
+          <Text style={[styles.sectionTitle, { color: theme.text }]}>Messages</Text>
+          {requests.length > 0 && tab !== 'requests' ? (
+            <Pressable
+              onPress={() => setTab('requests')}
+              accessibilityRole="button"
+              accessibilityLabel={`Requests, ${requests.length}`}>
+              <Text style={[styles.sectionLink, { color: theme.accent }]}>
+                Requests ({requests.length})
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+
+        <View style={styles.tabs}>
           {(
             [
               { key: 'primary', label: 'Primary', badge: 0 },
@@ -291,19 +305,23 @@ export default function DmInboxScreen() {
               <Pressable
                 key={item.key}
                 onPress={() => setTab(item.key)}
-                style={styles.tab}
+                style={[
+                  styles.tab,
+                  {
+                    backgroundColor: active ? theme.text : theme.surfaceAlt,
+                  },
+                ]}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
                 accessibilityLabel={item.label}>
                 <Text
                   style={[
                     styles.tabLabel,
-                    { color: active ? theme.text : theme.textMuted, fontWeight: active ? '700' : '500' },
+                    { color: active ? theme.background : theme.text, fontWeight: active ? '700' : '600' },
                   ]}
                   numberOfLines={1}>
                   {item.label}
                 </Text>
-                <View style={[styles.tabLine, { backgroundColor: active ? theme.text : 'transparent' }]} />
               </Pressable>
             );
           })}
@@ -522,9 +540,9 @@ const styles = StyleSheet.create({
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   account: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44 },
   accountName: { fontSize: 19, fontWeight: '700', flexShrink: 1 },
-  tabs: { flexDirection: 'row', alignItems: 'stretch', borderBottomWidth: StyleSheet.hairlineWidth, marginTop: 4 },
-  tab: { flex: 1, alignItems: 'center', paddingTop: 12, gap: 8 },
-  tabLabel: { fontSize: 14 },
+  tabs: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 8 },
+  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 36, paddingHorizontal: 12, borderRadius: 10 },
+  tabLabel: { fontSize: 13 },
   tabLine: { height: 2, width: '100%', borderRadius: 1 },
   pinnedBlock: { paddingTop: 6, paddingBottom: 2 },
   sectionHead: {

@@ -53,10 +53,15 @@ function formatFallbackCopy(data: Record<string, unknown> | undefined): { title:
   if (body) {
     return { title, body };
   }
-  const actor = str(data.actorUsername) || str(data.username);
+  const actor =
+    str(data.actorDisplayName) ||
+    str(data.displayName) ||
+    str(data.senderName) ||
+    str(data.actorUsername) ||
+    str(data.username);
   const type = str(data.type).toLowerCase();
   if (!actor && !type) return null;
-  const handle = actor ? `@${actor.replace(/^@/, '')}` : 'Someone';
+  const handle = actor ? actor.replace(/^@/, '') : 'Someone';
   switch (type) {
     case 'message':
     case 'dm':

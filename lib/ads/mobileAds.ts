@@ -18,7 +18,7 @@ type AdsModule = {
     };
   };
   RewardedAd?: {
-    createForAdRequest: (unitId: string) => {
+    createForAdRequest: (unitId: string, options?: { serverSideVerificationOptions?: { userId: string; customData: string } }) => {
       load: () => void;
       show: () => void;
       addAdEventListener: (event: string, handler: (payload?: unknown) => void) => () => void;

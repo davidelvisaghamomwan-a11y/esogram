@@ -35,6 +35,7 @@ import {
   reelQualityUrl,
 } from '@/lib/media/reelPlayback';
 import { markReelSourceFailed, reelRecoverySource } from '@/lib/media/reelPlayerSources';
+import { RESUME_MEDIA_DELAY_MS } from '@/lib/resumeOptimizer';
 
 type Props = {
   reel: Reel;
@@ -316,16 +317,25 @@ function ReelVideoPlayer({
   // The phone leaves the app (home button, another app): the reel stops. When
   // the app comes back the reel on screen plays again.
   useEffect(() => {
+    let resumeTimer: ReturnType<typeof setTimeout> | null = null;
     const subscription = AppState.addEventListener('change', (next) => {
+      if (resumeTimer) { clearTimeout(resumeTimer); resumeTimer = null; }
       if (next !== 'active') {
         activeRef.current = false;
         setAppActive(false);
         try { if (ownsPlayer()) player.pause(); if (musicUrl) audioPlayer.pause(); } catch { /* Player released. */ }
         return;
       }
-      setAppActive(true);
+      // Paint the first frame before the native player and music start again.
+      resumeTimer = setTimeout(() => {
+        resumeTimer = null;
+        if (AppState.currentState === 'active') setAppActive(true);
+      }, RESUME_MEDIA_DELAY_MS);
     });
-    return () => subscription.remove();
+    return () => {
+      if (resumeTimer) clearTimeout(resumeTimer);
+      subscription.remove();
+    };
   }, [audioPlayer, musicUrl, playingActive, player]);
 
   useEffect(() => {

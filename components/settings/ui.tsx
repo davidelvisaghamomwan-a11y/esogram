@@ -28,6 +28,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Sheet } from '@/components/profile/ui';
+import { ModeratorBackground } from '@/components/ModeratorBackground';
 import { useSettingsPalette, type SettingsPalette } from '@/lib/settingsTheme';
 import type { SettingsIcon } from '@/lib/settingsData';
 import { goBack } from '@/utils/navigation';
@@ -58,8 +59,9 @@ export function SettingsScreen({
   const palette = useSettingsPalette();
   return (
     <SafeAreaView
-      style={[styles.screen, { backgroundColor: palette.background }]}
+      style={[styles.screen, { backgroundColor: 'transparent' }]}
       edges={['top']}>
+      <ModeratorBackground fullHeight />
       <View
         style={[
           styles.header,

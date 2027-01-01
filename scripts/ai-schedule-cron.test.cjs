@@ -20,6 +20,7 @@ const JOB_NAMES = [
   'purgePreCutoffAiHighlights',
   'archiveExpiredStories',
   'pruneExpiredStories',
+  'pruneOrphanAiHighlightCovers',
   'publishDueScheduledPosts',
   'pruneAutoMusic',
   'publishDueAiCharacterPosts',

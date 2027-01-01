@@ -1,4 +1,6 @@
 import { brightDataInstagramPage } from './brightdata-instagram.js';
+import { MAX_IMPORT_VIDEO_BYTES } from './mediaLimits.js';
+import { transcodeInstagramVideoToMp4, transcodeVideoBytesToMp4 } from './instagramVideoTranscode.js';
 import { AI_ADMIN_FOLLOW_SCHEMA, adminFollowStatements, aiAdminFollowStatus, getAiFollowAdmin, repairAiAdminFollows } from './ai-admin-follow.js';
 import { AI_COMMENT_SCHEMA, runGroundedAiComments } from './ai-comments.js';
 import { boundGeneratedCaption, captionIssue } from '../../lib/textLimits.js';
@@ -18,6 +20,21 @@ export const AI_CHARACTER_SCHEMA = [
     instagram_highlights_lock TEXT, instagram_highlights_lock_until TEXT,
     instagram_stories_checked_at TEXT, instagram_stories_last_error TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS ai_character_google_drive_connections (
+    user_id TEXT PRIMARY KEY, encrypted_refresh_token TEXT NOT NULL, google_email TEXT,
+    connected_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS ai_character_google_drive_oauth_states (
+    state_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS ai_character_media_library (
+    id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id) ON DELETE CASCADE,
+    media_key TEXT NOT NULL, file_name TEXT NOT NULL, mime_type TEXT NOT NULL, file_size INTEGER NOT NULL,
+    source TEXT NOT NULL, source_file_id TEXT NOT NULL, created_at TEXT NOT NULL,
+    UNIQUE(character_id, source, source_file_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_character_media_library_owner ON ai_character_media_library(character_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_character_drive_oauth_expiry ON ai_character_google_drive_oauth_states(expires_at)`,
   `CREATE TABLE IF NOT EXISTS ai_character_instagram_seen (
     character_id TEXT NOT NULL REFERENCES ai_characters(id) ON DELETE CASCADE, shortcode TEXT NOT NULL,
     status TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (character_id, shortcode)
@@ -65,12 +82,54 @@ export const AI_CHARACTER_SCHEMA = [
     post_id TEXT NOT NULL, user_id TEXT NOT NULL, viewed_at TEXT NOT NULL,
     PRIMARY KEY (post_id, user_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS ai_character_auto_likes (
+    post_id TEXT NOT NULL, user_id TEXT NOT NULL, scheduled_at TEXT NOT NULL, created_at TEXT NOT NULL,
+    PRIMARY KEY (post_id, user_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_character_auto_likes_due ON ai_character_auto_likes(scheduled_at)`,
   `CREATE INDEX IF NOT EXISTS idx_post_views_post ON post_views(post_id, viewed_at DESC)`,
   ...AI_COMMENT_SCHEMA,
   AI_ADMIN_FOLLOW_SCHEMA,
 ];
 
 // Plain words only: no markup, links or media tokens.
+function base64Url(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function googleDriveRedirectUri(env) {
+  const origin = String(env.GOOGLE_DRIVE_REDIRECT_ORIGIN || 'https://esogram-api.davidelvisaghamomwan.workers.dev').replace(/\/$/, '');
+  return `${origin}/api/ai-characters/google-drive/callback`;
+}
+
+async function googleDriveAesKey(secret) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(secret)));
+  return crypto.subtle.importKey('raw', digest, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+
+async function encryptGoogleDriveToken(token, secret) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await googleDriveAesKey(secret);
+  const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(token));
+  return `${base64Url(iv)}.${base64Url(new Uint8Array(encrypted))}`;
+}
+
+async function decryptGoogleDriveToken(value, secret) {
+  const [ivPart, dataPart] = String(value || '').split('.');
+  if (!ivPart || !dataPart) throw new Error('Stored Google Drive token is malformed');
+  const decode = (part) => Uint8Array.from(atob(part.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - part.length % 4) % 4)), (char) => char.charCodeAt(0));
+  const key = await googleDriveAesKey(secret);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: decode(ivPart) }, key, decode(dataPart));
+  return new TextDecoder().decode(plain);
+}
+
 function validatePostCaption(value, HttpError) {
   const caption = typeof value === 'string' ? value : '';
   const issue = captionIssue(caption);
@@ -117,6 +176,73 @@ function rotateCharacters(characters, start) {
   return [...characters.slice(offset), ...characters.slice(0, offset)];
 }
 
+async function copyStoryPostMedia(env, characterId, sourceKey, mediaType, poster = false) {
+  if (!sourceKey) return null;
+  const object = await env.FILES.get(sourceKey);
+  if (!object) return null;
+  const body = object.bytes ?? object.body;
+  if (!body) return null;
+  const extMatch = /\.([a-z0-9]{1,8})$/i.exec(sourceKey);
+  const ext = mediaType === 'VIDEO' ? 'mp4' : (extMatch?.[1]?.toLowerCase() ?? 'jpg');
+  const contentType = object.httpMetadata?.contentType ?? object.type
+    ?? (mediaType === 'VIDEO' ? 'video/mp4' : 'image/jpeg');
+  const key = `story/${characterId}/${crypto.randomUUID()}${poster ? '-poster' : ''}.${ext}`;
+  await env.FILES.put(key, body, { httpMetadata: { contentType } });
+  return key;
+}
+
+async function storedStoryMediaIsUsable(env, key, mediaType) {
+  if (!key) return false;
+  const object = await env.FILES.get(key);
+  if (!object) return false;
+  const size = Number(object.size ?? object.bytes?.byteLength ?? 0);
+  if (size < 1024) return false;
+  const contentType = String(object.httpMetadata?.contentType ?? object.type ?? '').split(';')[0].trim().toLowerCase();
+  const expectedType = mediaType === 'VIDEO' ? 'video/mp4' : /^image\/(?:jpeg|png|webp|gif)$/;
+  if (mediaType === 'VIDEO' ? contentType !== expectedType : !expectedType.test(contentType)) return false;
+
+  let prefix;
+  if (object.bytes) {
+    prefix = object.bytes.slice(0, 32);
+  } else if (object.body?.getReader) {
+    const reader = object.body.getReader();
+    const chunks = [];
+    let length = 0;
+    try {
+      while (length < 32) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        length += value.byteLength;
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+    prefix = new Uint8Array(Math.min(length, 32));
+    let offset = 0;
+    for (const chunk of chunks) {
+      const part = chunk.subarray(0, Math.min(chunk.byteLength, prefix.length - offset));
+      prefix.set(part, offset);
+      offset += part.byteLength;
+      if (offset >= prefix.length) break;
+    }
+  } else {
+    return false;
+  }
+
+  if (mediaType === 'VIDEO') {
+    return prefix.length >= 8 && String.fromCharCode(...prefix.slice(4, 8)) === 'ftyp';
+  }
+  const starts = (...bytes) => bytes.every((byte, index) => prefix[index] === byte);
+  const isJpeg = starts(0xff, 0xd8, 0xff);
+  const isPng = starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+  const isGif = String.fromCharCode(...prefix.slice(0, 6)) === 'GIF87a'
+    || String.fromCharCode(...prefix.slice(0, 6)) === 'GIF89a';
+  const isWebp = String.fromCharCode(...prefix.slice(0, 4)) === 'RIFF'
+    && String.fromCharCode(...prefix.slice(8, 12)) === 'WEBP';
+  return isJpeg || isPng || isGif || isWebp;
+}
+
 function storedKeys(post) {
   try {
     const keys = JSON.parse(post.media_keys || '[]');
@@ -125,17 +251,72 @@ function storedKeys(post) {
   return post.media_key ? [post.media_key] : [];
 }
 
-// Other AI characters like each new post. A failure here never undoes a post.
+// Keep the original index with each key so thumb/preview lists stay aligned
+// when a missing slide is removed. Missing first slides used to turn a
+// carousel's cover photo into a 404 while the other slides still loaded.
+export async function liveAiMediaKeys(env, keys) {
+  const list = (Array.isArray(keys) ? keys : [])
+    .map((key, index) => ({ key: typeof key === 'string' ? key : '', index }))
+    .filter((item) => item.key);
+  if (typeof env?.FILES?.head !== 'function') return list;
+  const checked = await Promise.all(list.map(async (item) => {
+    try {
+      return (await env.FILES.head(item.key)) ? item : null;
+    } catch {
+      return item;
+    }
+  }));
+  return checked.filter(Boolean);
+}
+
+// AI characters like each new post over a few hours, not all at once. Each
+// post gets a small group of likers with spaced times; the social cron moves
+// each due like into the real likes table when its time arrives.
+const AI_AUTO_LIKE_MAX_LIKERS = 6;
+const AI_AUTO_LIKE_FIRST_DELAY_MS = 10 * 60 * 1000;
+const AI_AUTO_LIKE_GAP_MIN_MS = 18 * 60 * 1000;
+const AI_AUTO_LIKE_GAP_MAX_MS = 35 * 60 * 1000;
+
+async function scheduleAutomaticLikes(env, post, timestamp, options = {}) {
+  if (!post?.id || !env?.DB) return 0;
+  const postId = String(post.id);
+  const baseMs = Number.isFinite(Date.parse(timestamp)) ? Date.parse(timestamp) : Date.now();
+  try {
+    let authorId = options.authorId ?? post.character_id ?? post.user_id ?? null;
+    if (!authorId) {
+      const row = await socialFirst(env, 'SELECT user_id FROM posts WHERE id=?', postId);
+      authorId = row?.user_id ?? null;
+    }
+    const characters = await socialAll(env, 'SELECT id FROM ai_characters WHERE active=1 ORDER BY id');
+    const likers = rotateCharacters(
+      characters.filter((character) => character.id !== authorId),
+      textSeed(postId),
+    ).slice(0, Math.max(1, Math.min(Number(options.max ?? AI_AUTO_LIKE_MAX_LIKERS), AI_AUTO_LIKE_MAX_LIKERS)));
+    if (!likers.length) return 0;
+    const windowMs = AI_AUTO_LIKE_GAP_MAX_MS - AI_AUTO_LIKE_GAP_MIN_MS + 1;
+    let at = baseMs + AI_AUTO_LIKE_FIRST_DELAY_MS + (textSeed(`${postId}|first`) % (10 * 60 * 1000));
+    let scheduled = 0;
+    for (const character of likers) {
+      const result = await socialTryRun(env, `INSERT OR IGNORE INTO ai_character_auto_likes (post_id, user_id, scheduled_at, created_at)
+        VALUES (?, ?, ?, ?)`, postId, character.id, new Date(at).toISOString(), new Date(baseMs).toISOString());
+      if (changes(result) > 0) scheduled += 1;
+      at += AI_AUTO_LIKE_GAP_MIN_MS + (textSeed(`${postId}|${character.id}`) % windowMs);
+    }
+    return scheduled;
+  } catch {
+    return 0;
+  }
+}
+
+// Other AI characters like each new post later, spread over a few hours.
+// A failure here never undoes a post.
 async function addAutomaticLikes(env, post, timestamp) {
   try {
     // Characters are normal users; make sure each liker has a user row.
     await env.DB.prepare(`INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
       SELECT id, handle, name, bio, avatar_key, 1, 'user', created_at FROM ai_characters WHERE active=1`).run();
-    await env.DB.prepare(`INSERT OR IGNORE INTO likes (post_id, user_id, created_at)
-      SELECT p.id, c.id, ? FROM ai_character_posts p
-      JOIN ai_characters c ON c.active=1 AND c.id!=p.character_id
-      WHERE p.id=?`).bind(timestamp, post.id).run();
   } catch { /* The post is already published. */ }
+  await scheduleAutomaticLikes(env, post, timestamp);
 }
 
 /** Every stored key of a character post, including thumbnails and video qualities. */
@@ -372,6 +553,29 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
 
   const addChanges = (result, key) => { summary[key] += changes(result); };
 
+  // Move scheduled AI likes into the real likes table when their time is due.
+  try {
+    const due = await socialAll(env, `SELECT l.post_id, l.user_id, l.scheduled_at
+      FROM ai_character_auto_likes l
+      JOIN ai_characters c ON c.id=l.user_id AND c.active=1
+      JOIN posts p ON p.id=l.post_id AND p.deleted_at IS NULL
+      WHERE l.scheduled_at<=?
+        AND NOT EXISTS (SELECT 1 FROM likes x WHERE x.post_id=l.post_id AND x.user_id=l.user_id)
+      ORDER BY l.scheduled_at ASC, l.post_id, l.user_id LIMIT 30`, timestamp);
+    for (const row of due) {
+      addChanges(await socialTryRun(env, 'INSERT OR IGNORE INTO likes (post_id, user_id, created_at) VALUES (?, ?, ?)',
+        row.post_id, row.user_id, row.scheduled_at), 'likes');
+    }
+    // Drop schedules for paused characters, deleted posts and old finished rows.
+    await socialTryRun(env, `DELETE FROM ai_character_auto_likes
+      WHERE user_id IN (SELECT id FROM ai_characters WHERE active=0)
+         OR NOT EXISTS (SELECT 1 FROM posts p WHERE p.id=ai_character_auto_likes.post_id AND p.deleted_at IS NULL)`);
+    const oldCutoff = new Date(Date.parse(timestamp) - 8 * 24 * 60 * 60 * 1000).toISOString();
+    if (Number.isFinite(Date.parse(oldCutoff))) {
+      await socialTryRun(env, 'DELETE FROM ai_character_auto_likes WHERE scheduled_at<?', oldCutoff);
+    }
+  } catch { /* Auto-like scheduling is best effort. */ }
+
   // Characters follow each other.
   try {
     const result = await env.DB.prepare(`INSERT OR IGNORE INTO follows (follower_id, following_id, created_at)
@@ -387,10 +591,10 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
 
   // Keep AI-to-AI engagement bounded. The previous whole-table cross join
   // re-scanned every AI post against every active character on every cron tick.
-  // New posts already receive their initial likes in addAutomaticLikes().
-  // This small recent window adds a little ongoing activity without quadratic reads.
+  // Views stay immediate; likes are scheduled for later so they do not all
+  // arrive at once.
   try {
-    const recentPosts = await socialAll(env, `SELECT p.id, p.character_id
+    const recentPosts = await socialAll(env, `SELECT p.id, p.character_id, p.created_at
       FROM ai_character_posts p
       JOIN ai_characters author ON author.id=p.character_id AND author.active=1
       ORDER BY p.created_at DESC, p.id DESC LIMIT 10`);
@@ -401,15 +605,15 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
         textSeed(post.id),
       ).slice(0, 3);
       for (const character of candidates) interactions.push([post.id, character.id, timestamp]);
+      if (Number.isFinite(Date.parse(post.created_at)) &&
+          Date.parse(timestamp) - Date.parse(post.created_at) <= 7 * 24 * 60 * 60 * 1000) {
+        await scheduleAutomaticLikes(env, post, timestamp, { max: 3 });
+      }
     }
     if (interactions.length) {
       const values = interactions.map(() => '(?,?,?)').join(',');
       const params = interactions.flat();
-      const [likesResult, viewsResult] = await env.DB.batch([
-        env.DB.prepare(`INSERT OR IGNORE INTO likes (post_id, user_id, created_at) VALUES ${values}`).bind(...params),
-        env.DB.prepare(`INSERT OR IGNORE INTO post_views (post_id, user_id, viewed_at) VALUES ${values}`).bind(...params),
-      ]);
-      addChanges(likesResult, 'likes');
+      const viewsResult = await env.DB.prepare(`INSERT OR IGNORE INTO post_views (post_id, user_id, viewed_at) VALUES ${values}`).bind(...params).run();
       addChanges(viewsResult, 'views');
     }
   } catch { /* Social activity is best effort. */ }
@@ -434,10 +638,8 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
       for (const character of picks.slice(0, Math.min(3, picks.length))) {
         addChanges(await socialTryRun(env, 'INSERT OR IGNORE INTO post_views (post_id, user_id, viewed_at) VALUES (?, ?, ?)', post.id, character.id, timestamp), 'views');
       }
-      // Like the post.
-      for (const character of picks.slice(0, Math.min(2, picks.length))) {
-        addChanges(await socialTryRun(env, 'INSERT OR IGNORE INTO likes (post_id, user_id, created_at) VALUES (?, ?, ?)', post.id, character.id, timestamp), 'likes');
-      }
+      // Like the post later: a few likes spread over hours, not all at once.
+      await scheduleAutomaticLikes(env, post, timestamp, { max: 4 });
       // Follow the author.
       for (const character of picks.slice(0, Math.min(2, picks.length))) {
         addChanges(await socialTryRun(env, `INSERT OR IGNORE INTO follows (follower_id,following_id,created_at)
@@ -458,6 +660,7 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
   // a short comment or playful reply with another character (2-hour cooldown).
   if (summary.comments === 0 && characters.length >= 2 && (env.OPENAI_API_KEY || env.AI)) {
     try {
+      const paused = new Set((await socialAll(env, 'SELECT character_id FROM ai_comment_settings WHERE paused=1')).map((row) => row.character_id));
       const twoHoursAgo = new Date(Date.parse(timestamp) - 2 * 60 * 60 * 1000).toISOString();
       const post = await socialFirst(env, `SELECT p.id, p.user_id, p.caption, u.username
         FROM posts p
@@ -475,7 +678,7 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
         ORDER BY p.created_at DESC, RANDOM() LIMIT 1`, twoHoursAgo);
       if (post) {
         const eligible = rotateCharacters(
-          characters.filter((c) => c.id !== post.user_id),
+          characters.filter((c) => c.id !== post.user_id && !paused.has(c.id)),
           textSeed(post.id) + Math.floor(Date.parse(timestamp) / (2 * 60 * 60 * 1000)),
         );
         const actor = eligible[0];
@@ -491,30 +694,48 @@ export async function runAiCharacterSocialActivity(env, timestamp = new Date().t
             : `Post by @${post.username}: "${String(post.caption ?? '').slice(0, 220)}"`;
           let text = '';
           if (env.OPENAI_API_KEY) {
-            const resp = await fetch('https://api.openai.com/v1/chat/completions', {
-              method: 'POST',
-              headers: { authorization: `Bearer ${env.OPENAI_API_KEY}`, 'content-type': 'application/json' },
-              signal: AbortSignal.timeout(15_000),
-              body: JSON.stringify({
-                model: env.OPENAI_COMMENT_MODEL || 'gpt-4o-mini',
-                messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
-                max_tokens: 80,
-                temperature: 0.9,
-              }),
-            });
-            if (resp.ok) {
-              const data = await resp.json();
-              text = String(data?.choices?.[0]?.message?.content ?? '').trim().replace(/^["']|["']$/g, '').slice(0, 220);
+            try {
+              const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+                method: 'POST',
+                headers: { authorization: `Bearer ${env.OPENAI_API_KEY}`, 'content-type': 'application/json' },
+                signal: AbortSignal.timeout(15_000),
+                body: JSON.stringify({
+                  model: env.OPENAI_COMMENT_MODEL || 'gpt-4o-mini',
+                  messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
+                  max_tokens: 80,
+                  temperature: 0.9,
+                }),
+              });
+              if (resp.ok) {
+                const data = await resp.json();
+                text = String(data?.choices?.[0]?.message?.content ?? '').trim().replace(/^["']|["']$/g, '').slice(0, 220);
+              } else {
+                console.warn('AI banter OpenAI request failed', resp.status);
+              }
+            } catch (error) {
+              console.warn('AI banter OpenAI request error', error?.name ?? 'Error');
             }
-          } else if (env.AI?.run) {
-            const out = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
-              messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
-              max_tokens: 80,
-            });
-            text = String(out?.response ?? '').trim().replace(/^["']|["']$/g, '').slice(0, 220);
           }
+          // An OpenAI key can be out of credits. Use Workers AI, the same free
+          // text model the other writing tools fall back to.
+          if (!text && env.AI?.run) {
+            try {
+              const out = await env.AI.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast', {
+                messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
+                max_tokens: 120,
+              });
+              text = String(out?.response ?? '').trim().replace(/^["']|["']$/g, '').slice(0, 220);
+            } catch (error) {
+              console.warn('AI banter Workers AI error', error?.name ?? 'Error');
+            }
+          }
+          text = text.replace(/\s+/g, ' ').trim();
           if (text && !/https?:|[<>]/i.test(text)) {
             const cid = crypto.randomUUID();
+            // Record the comment as AI activity too, so the media-aware commenter
+            // sees it, avoids repeating it, and keeps its per-post limits.
+            await socialTryRun(env, `INSERT OR IGNORE INTO ai_comment_activity (id, post_id, character_id, created_at, sentences)
+              VALUES (?, ?, ?, ?, ?)`, cid, post.id, actor.id, timestamp, JSON.stringify([text.toLowerCase()]));
             await socialTryRun(env, `INSERT INTO comments (id, post_id, user_id, body, parent_id, created_at)
               VALUES (?, ?, ?, ?, ?, ?)`, cid, post.id, actor.id, text, rootId, timestamp);
             await socialTryRun(env, `INSERT INTO notifications (id, user_id, actor_id, type, post_id, comment_id, created_at)
@@ -1061,7 +1282,7 @@ function imageTypeFromBytes(bytes) {
   return null;
 }
 async function downloadMedia(urls, kind, deadline) {
-  const max = kind === 'video' ? 80 * 1024 * 1024 : 8 * 1024 * 1024;
+  const max = kind === 'video' ? MAX_IMPORT_VIDEO_BYTES : 8 * 1024 * 1024;
   for (const url of urls.filter((value) => typeof value === 'string' && /^https?:\/\//.test(value))) {
     if (deadline?.aborted) break;
     try {
@@ -1111,63 +1332,6 @@ async function downloadMedia(urls, kind, deadline) {
     } catch { /* Try the next URL for this media item. */ }
   }
   return null;
-}
-async function transcodeInstagramVideoToMp4(env, sourceUrl, deadline) {
-  const token = String(env.STREAM_API_TOKEN ?? '').trim();
-  const accountId = String(env.CLOUDFLARE_ACCOUNT_ID ?? '').trim();
-  if (!token || !accountId) return null;
-  const base = `https://api.cloudflare.com/client/v4/accounts/${accountId}/stream`;
-  const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
-  const request = async (path, method = 'GET', body) => {
-    const response = await fetch(`${base}${path}`, {
-      method, headers, ...(body ? { body: JSON.stringify(body) } : {}),
-      signal: instagramTimeout(12000, deadline),
-    });
-    const payload = await response.json().catch(() => null);
-    if (!response.ok || payload?.success === false) {
-      const detail = payload?.errors?.map((item) => item.message).filter(Boolean).join('; ');
-      throw new Error(`Cloudflare Stream request failed (${response.status})${detail ? `: ${detail}` : ''}`);
-    }
-    return payload?.result ?? {};
-  };
-  let uid = null;
-  try {
-    const created = await request('/copy', 'POST', {
-      url: sourceUrl,
-      meta: { name: 'Esogram Instagram import' },
-      requireSignedURLs: false,
-    });
-    uid = String(created.uid ?? '');
-    if (!/^[a-f0-9]{32}$/i.test(uid)) throw new Error('Cloudflare Stream did not return a valid video ID.');
-    let video = created;
-    for (let attempt = 0; attempt < 18 && !video.readyToStream; attempt += 1) {
-      if (deadline?.aborted) throw new Error('Instagram import deadline reached during video encoding.');
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      video = await request(`/${uid}`);
-      if (video.status?.state === 'error') throw new Error('Cloudflare Stream could not encode the imported video.');
-    }
-    if (!video.readyToStream) throw new Error('Cloudflare Stream video encoding is still processing.');
-    let download = await request(`/${uid}/downloads/default`, 'POST', {});
-    for (let attempt = 0; attempt < 18 && download.default?.status !== 'ready'; attempt += 1) {
-      if (deadline?.aborted) throw new Error('Instagram import deadline reached while preparing the MP4.');
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      download = await request(`/${uid}/downloads`);
-      if (download.default?.status === 'error') throw new Error('Cloudflare Stream MP4 generation failed.');
-    }
-    const mp4Url = download.default?.url;
-    if (download.default?.status !== 'ready' || !mp4Url) throw new Error('Cloudflare Stream MP4 is not ready yet.');
-    const mp4Response = await fetch(mp4Url, { redirect: 'follow', signal: instagramTimeout(20000, deadline) });
-    if (!mp4Response.ok) throw new Error(`Cloudflare Stream MP4 download failed (${mp4Response.status}).`);
-    const bytes = new Uint8Array(await mp4Response.arrayBuffer());
-    if (!bytes.length || bytes.length > 80 * 1024 * 1024) throw new Error('Encoded MP4 is empty or exceeds the import size limit.');
-    const type = (mp4Response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-    if (type && type !== 'video/mp4' && type !== 'application/octet-stream') throw new Error('Cloudflare Stream returned an unexpected video format.');
-    return { bytes, type: 'video/mp4', streamUid: uid };
-  } finally {
-    if (uid) {
-      await fetch(`${base}/${uid}`, { method: 'DELETE', headers, signal: instagramTimeout(5000, deadline) }).catch(() => {});
-    }
-  }
 }
 /** True when the bytes start with a JPEG, PNG or WebP header. */
 export function isImageBytes(bytes) {
@@ -1571,15 +1735,116 @@ export async function syncConnectedAiCharacters(env, timestamp = new Date().toIS
   return summary;
 }
 
+/* Picture stories pick a track from the app music catalogue. Video stories
+ * keep their own original sound and never get added catalogue music. */
+const AI_STORY_MUSIC_BASES = [
+  'https://discoveryprovider.audius.co/v1',
+  'https://api.audius.co/v1',
+];
+const AI_STORY_MUSIC_TTL_MS = 10 * 60 * 1000;
+let aiStoryMusicCache = { at: 0, tracks: [] };
+
+async function aiStoryMusicCatalog(env) {
+  const at = Date.now();
+  if (aiStoryMusicCache.tracks.length && at - aiStoryMusicCache.at < AI_STORY_MUSIC_TTL_MS) {
+    return aiStoryMusicCache.tracks;
+  }
+  const tracks = [];
+  const seen = new Set();
+  const add = (track) => {
+    if (!track?.id || !track.title || seen.has(track.id)) return;
+    seen.add(track.id);
+    tracks.push(track);
+  };
+  const attempts = [];
+  if (env.AUDIUS_API_KEY) attempts.push({ base: 'https://api.audius.co/v1', key: env.AUDIUS_API_KEY, appName: false });
+  for (const base of AI_STORY_MUSIC_BASES) attempts.push({ base, key: '', appName: true });
+  for (const attempt of attempts) {
+    if (tracks.length) break;
+    try {
+      const url = new URL(`${attempt.base}/tracks/trending`);
+      if (attempt.appName) url.searchParams.set('app_name', 'esogram');
+      url.searchParams.set('limit', '30');
+      const response = await fetch(url.toString(), {
+        headers: { Accept: 'application/json', ...(attempt.key ? { 'x-api-key': attempt.key } : {}) },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!response.ok) {
+        await response.body?.cancel?.().catch(() => {});
+        continue;
+      }
+      const payload = await response.json().catch(() => null);
+      const list = Array.isArray(payload?.data) ? payload.data : [];
+      for (const track of list) {
+        const id = String(track?.id ?? '').trim();
+        const title = String(track?.title ?? '').trim();
+        const duration = Number(track?.duration ?? 0);
+        if (!/^[A-Za-z0-9-]{1,64}$/.test(id) || !title || !(duration > 5)) continue;
+        const artwork = track?.artwork ?? {};
+        const avatar = track?.user?.profile_picture ?? {};
+        add({
+          id,
+          title,
+          artist: String(track?.user?.name ?? track?.user?.handle ?? 'Audius').trim() || 'Audius',
+          duration,
+          coverUrl: artwork['480x480'] ?? artwork['150x150'] ?? avatar['480x480'] ?? avatar['150x150'] ?? null,
+        });
+      }
+    } catch { /* Try the next catalogue source. */ }
+  }
+  if (!tracks.length) {
+    // Without Audius, use named original sounds from the AI music catalogue.
+    try {
+      const rows = await socialAll(env, `SELECT p.id, p.audio_title, p.audio_artist, p.duration_ms, u.username
+        FROM posts p JOIN users u ON u.id=p.user_id
+        WHERE p.deleted_at IS NULL AND p.media_type='video' AND COALESCE(u.is_ai,0)=1
+          AND COALESCE(p.moderation_status,'approved')='approved'
+          AND COALESCE(p.audience,'EVERYONE')='EVERYONE'
+          AND (COALESCE(p.audio_track_id,'')='' OR p.audio_track_id LIKE 'audio-original-%')
+        ORDER BY p.created_at DESC LIMIT 25`);
+      for (const row of rows) {
+        const title = String(row.audio_title ?? '').trim();
+        if (!title || /^original audio$/i.test(title)) continue;
+        add({
+          id: `audio-original-${row.id}`,
+          title,
+          artist: String(row.audio_artist ?? row.username ?? 'AI character').trim() || 'AI character',
+          duration: Math.max(8, Math.round(Number(row.duration_ms ?? 0) / 1000) || 15),
+          coverUrl: null,
+        });
+      }
+    } catch { /* No music is available. */ }
+  }
+  if (tracks.length) aiStoryMusicCache = { at, tracks };
+  return tracks;
+}
+
+function pickAiStoryMusic(tracks, seed) {
+  if (!Array.isArray(tracks) || !tracks.length) return null;
+  const track = tracks[textSeed(seed) % tracks.length];
+  if (!track?.id || !track.title) return null;
+  return {
+    id: String(track.id),
+    title: String(track.title),
+    artist: String(track.artist || 'Audio'),
+    coverUrl: track.coverUrl ?? null,
+    startAt: 0,
+    // A picture story is one 5 second slide; play at most 15 seconds.
+    duration: Math.max(1, Math.min(15, Math.floor(Number(track.duration) || 15))),
+  };
+}
+
 /**
  * Give each active character a fresh story at most once in a rolling 2-day
  * window. The story reuses the character's own reel video, or a picture when
- * the character has no video. Stories expire after 24 hours, like normal
- * stories.
+ * the character has no video. Picture stories get a track from the music
+ * catalogue; video stories keep their original sound. Stories expire after
+ * 24 hours, like normal stories.
  */
 export async function refreshAiCharacterStories(env, timestamp = new Date().toISOString()) {
   const nowMs = Date.parse(timestamp);
   const summary = { created: 0, skipped: 0, live: 0, fallback: 0 };
+  const storyMusicTracks = await aiStoryMusicCatalog(env).catch(() => []);
   const liveCharacters = new Set();
 
   // First sync live 24h Instagram stories for up to 2 due active characters.
@@ -1624,8 +1889,15 @@ export async function refreshAiCharacterStories(env, timestamp = new Date().toIS
             let poster = null;
             if (isVideo) {
               if (!videoUrl) continue;
-              media = await downloadMedia([videoUrl], 'video', instagramTimeout(45000));
-              if (!media || !(media.bytes?.byteLength >= 1024)) continue;
+              // Compress with Cloudflare Stream first, like Instagram does.
+              // The raw file is only a fallback when Stream is not available.
+              try {
+                media = await transcodeInstagramVideoToMp4(env, videoUrl, instagramTimeout(45000));
+              } catch {
+                media = null;
+              }
+              if (!media) media = await downloadMedia([videoUrl], 'video', instagramTimeout(45000));
+              if (!media || !(media.bytes?.byteLength >= 1024) || media.bytes.byteLength > MAX_IMPORT_VIDEO_BYTES) continue;
               poster = await downloadMedia([story?.posterUrl, story?.poster_url, story?.thumbnailUrl, story?.thumbnail_url,
                 story?.imageUrl, story?.image_url].filter(Boolean), 'image', instagramTimeout(20000));
               if (poster && !(poster.bytes?.byteLength >= 512)) poster = null;
@@ -1654,14 +1926,26 @@ export async function refreshAiCharacterStories(env, timestamp = new Date().toIS
               await discard();
               continue;
             }
-            const inserted = await socialTryRun(env, `INSERT INTO stories
-              (id, user_id, media_key, media_type, poster_key, duration, caption, created_at, expires_at, moderation_status,
-               save_to_archive, audience, source, source_story_id)
-              SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'approved', 0, 'EVERYONE', 'instagram', ?
-              WHERE EXISTS (SELECT 1 FROM users WHERE id=?)
-                AND NOT EXISTS (SELECT 1 FROM stories WHERE user_id=? AND source='instagram' AND source_story_id=?)`,
-            crypto.randomUUID(), character.id, mediaKey, isVideo ? 'VIDEO' : 'IMAGE', posterKey, isVideo ? 15 : 5,
-            createdAt, expiresAt, storyId, character.id, character.id, storyId);
+            const storyMusic = isVideo ? null : pickAiStoryMusic(storyMusicTracks, `${character.id}|${storyId}`);
+            const inserted = storyMusic
+              ? await socialTryRun(env, `INSERT INTO stories
+                (id, user_id, media_key, media_type, poster_key, duration, caption, created_at, expires_at, moderation_status,
+                 save_to_archive, audience, source, source_story_id,
+                 music_track_id, music_start_at, music_duration, music_title, music_artist, music_cover_url)
+                SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'approved', 0, 'EVERYONE', 'instagram', ?, ?, ?, ?, ?, ?, ?
+                WHERE EXISTS (SELECT 1 FROM users WHERE id=?)
+                  AND NOT EXISTS (SELECT 1 FROM stories WHERE user_id=? AND source='instagram' AND source_story_id=?)`,
+              crypto.randomUUID(), character.id, mediaKey, isVideo ? 'VIDEO' : 'IMAGE', posterKey, isVideo ? 15 : 5,
+              createdAt, expiresAt, storyId, storyMusic.id, storyMusic.startAt, storyMusic.duration,
+              storyMusic.title, storyMusic.artist, storyMusic.coverUrl, character.id, character.id, storyId)
+              : await socialTryRun(env, `INSERT INTO stories
+                (id, user_id, media_key, media_type, poster_key, duration, caption, created_at, expires_at, moderation_status,
+                 save_to_archive, audience, source, source_story_id)
+                SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'approved', 0, 'EVERYONE', 'instagram', ?
+                WHERE EXISTS (SELECT 1 FROM users WHERE id=?)
+                  AND NOT EXISTS (SELECT 1 FROM stories WHERE user_id=? AND source='instagram' AND source_story_id=?)`,
+              crypto.randomUUID(), character.id, mediaKey, isVideo ? 'VIDEO' : 'IMAGE', posterKey, isVideo ? 15 : 5,
+              createdAt, expiresAt, storyId, character.id, character.id, storyId);
             if (changes(inserted) > 0) {
               createdHere += 1;
               summary.created += 1;
@@ -1722,15 +2006,53 @@ export async function refreshAiCharacterStories(env, timestamp = new Date().toIS
           pick = candidates[(lastIndex + 1) % candidates.length];
         }
       }
+      // Validate the actual R2 object, not just its database key. A stale,
+      // empty or malformed object must never be published as a black Story.
+      const orderedCandidates = [pick, ...candidates.filter((post) => post.id !== pick.id)];
+      let usablePick = null;
+      for (const candidate of orderedCandidates) {
+        if (await storedStoryMediaIsUsable(env, candidate.key, candidate.media_type === 'video' ? 'VIDEO' : 'IMAGE')) {
+          usablePick = candidate;
+          break;
+        }
+      }
+      if (!usablePick) {
+        summary.skipped += 1;
+        continue;
+      }
+      pick = usablePick;
       // Stories join the normal users table; make sure the character has a row.
       await socialTryRun(env, `INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
         SELECT id, handle, name, bio, avatar_key, 1, 'user', created_at FROM ai_characters WHERE id=? AND active=1`, character.id);
       const mediaType = pick.media_type === 'video' ? 'VIDEO' : 'IMAGE';
-      // Never copy post captions onto character stories.
+      // Copy the post media to a separate Story key. Reusing the post key let
+      // the 24h Story cleanup delete the post's cover photo from R2.
+      let storyKey = null;
+      try {
+        storyKey = await copyStoryPostMedia(env, character.id, pick.key, mediaType);
+      } catch { storyKey = null; }
+      if (!storyKey) {
+        summary.skipped += 1;
+        continue;
+      }
+      let storyPosterKey = null;
+      if (pick.poster_key) {
+        try {
+          storyPosterKey = await copyStoryPostMedia(env, character.id, pick.poster_key, 'IMAGE', true);
+        } catch { storyPosterKey = null; }
+      }
+      // Never copy post captions onto character stories. Picture stories get
+      // catalogue music; video stories keep their original sound.
       const expiresAt = new Date(nowMs + AI_CHARACTER_STORY_LIFETIME_MS).toISOString();
-      const result = await socialTryRun(env, `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, caption, created_at, expires_at, moderation_status, save_to_archive, audience)
-        SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'approved', 0, 'EVERYONE' WHERE EXISTS (SELECT 1 FROM users WHERE id=?)`,
-      crypto.randomUUID(), character.id, pick.key, mediaType, pick.poster_key ?? null, mediaType === 'VIDEO' ? 15 : 5, timestamp, expiresAt, character.id);
+      const storyMusic = mediaType === 'IMAGE' ? pickAiStoryMusic(storyMusicTracks, `${character.id}|${pick.id}`) : null;
+      const result = storyMusic
+        ? await socialTryRun(env, `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, caption, created_at, expires_at, moderation_status, save_to_archive, audience, music_track_id, music_start_at, music_duration, music_title, music_artist, music_cover_url)
+          SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'approved', 0, 'EVERYONE', ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id=?)`,
+        crypto.randomUUID(), character.id, storyKey, mediaType, storyPosterKey, mediaType === 'VIDEO' ? 15 : 5, timestamp, expiresAt,
+        storyMusic.id, storyMusic.startAt, storyMusic.duration, storyMusic.title, storyMusic.artist, storyMusic.coverUrl, character.id)
+        : await socialTryRun(env, `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, caption, created_at, expires_at, moderation_status, save_to_archive, audience)
+          SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'approved', 0, 'EVERYONE' WHERE EXISTS (SELECT 1 FROM users WHERE id=?)`,
+        crypto.randomUUID(), character.id, storyKey, mediaType, storyPosterKey, mediaType === 'VIDEO' ? 15 : 5, timestamp, expiresAt, character.id);
       if (changes(result) > 0) {
         await socialTryRun(env, 'UPDATE ai_characters SET story_post_id=? WHERE id=?', pick.id, character.id);
         summary.created += 1;
@@ -1741,6 +2063,26 @@ export async function refreshAiCharacterStories(env, timestamp = new Date().toIS
     } catch {
       summary.skipped += 1;
     }
+  }
+  // Give existing live AI picture stories a catalogue track now, so the music
+  // change applies before their 24h lifetime ends. AI video stories stay silent
+  // of added music and keep their original sound.
+  if (storyMusicTracks.length) {
+    try {
+      const liveImages = await socialAll(env, `SELECT s.id, s.user_id FROM stories s
+        JOIN ai_characters c ON c.id=s.user_id
+        WHERE s.media_type='IMAGE' AND s.expires_at>?
+          AND (s.music_track_id IS NULL OR s.music_track_id='')
+        ORDER BY s.created_at DESC LIMIT 100`, timestamp);
+      for (const row of liveImages) {
+        const music = pickAiStoryMusic(storyMusicTracks, `${row.user_id}|${row.id}`);
+        if (!music) continue;
+        await socialTryRun(env, `UPDATE stories
+          SET music_track_id=?, music_start_at=?, music_duration=?, music_title=?, music_artist=?, music_cover_url=?
+          WHERE id=? AND user_id=? AND media_type='IMAGE' AND (music_track_id IS NULL OR music_track_id='')`,
+        music.id, music.startAt, music.duration, music.title, music.artist, music.coverUrl, row.id, row.user_id);
+      }
+    } catch { /* The next tick retries the picture story music backfill. */ }
   }
   return summary;
 }
@@ -1862,7 +2204,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     if (videos.some((file) => typeof file.arrayBuffer !== 'function')) throw invalid('Choose a video file.');
     if (files.length && videos.length) throw invalid('Choose photos or one video, not both.');
     if (files.reduce((total, file) => total + file.size, 0) > 32 * 1024 * 1024) throw new HttpError(413, 'photos_too_large', 'Photos must total no more than 32 MB.');
-    if (videos.some((file) => file.size > 80 * 1024 * 1024)) throw new HttpError(413, 'video_too_large', 'Videos must be 80 MB or less.');
+    if (videos.some((file) => file.size > MAX_IMPORT_VIDEO_BYTES)) throw new HttpError(413, 'video_too_large', 'Videos must be 80 MB or less.');
     return { body: Object.fromEntries([...form.entries()].filter(([, value]) => typeof value === 'string')), files, videos };
   };
   const savePhoto = async (env, file, namespace = 'ai-character') => {
@@ -1887,7 +2229,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
     if (!file) return null;
     const allowed = ['video/mp4', 'video/quicktime', 'video/webm', 'video/3gpp'];
     if (!allowed.includes(file.type)) throw new HttpError(415, 'unsupported_type', 'Choose an MP4, MOV or WebM video.');
-    if (!file.size || file.size > 80 * 1024 * 1024) throw new HttpError(413, 'invalid_video_size', 'Videos must be between 1 byte and 80 MB.');
+    if (!file.size || file.size > MAX_IMPORT_VIDEO_BYTES) throw new HttpError(413, 'invalid_video_size', 'Videos must be between 1 byte and 80 MB.');
     const bytes = new Uint8Array(await file.arrayBuffer());
     const key = `${namespace}/${id()}/${id()}.mp4`;
     await env.FILES.put(key, bytes, { httpMetadata: { contentType: file.type } });
@@ -1911,9 +2253,10 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
   // the Worker origin otherwise. `/media/<key>` serves the same R2 object.
   const mediaOrigin = (request, env) => String(env?.MEDIA_CDN_URL ?? '').trim().replace(/\/+$/, '') || new URL(request.url).origin;
   const fileUrl = (request, env, key) => (key ? `${mediaOrigin(request, env)}/media/${String(key).replace(/^\/+/, '')}` : null);
-  const postUrl = (request, post, env) => {
+  const postUrl = async (request, post, env, liveItems = null) => {
     const { media_key, media_keys, poster_key, thumb_key, preview_key, low_key, thumb_keys, preview_keys, media_metadata, ...rest } = post;
-    const keys = storedKeys({ media_key, media_keys });
+    const live = liveItems ?? await liveAiMediaKeys(env, storedKeys({ media_key, media_keys }));
+    const keys = live.map((item) => item.key);
     const origin = new URL(request.url).origin;
     const url = `${origin}/api/ai/character-media/post/${post.id}`;
     const isVideo = post.media_type === 'video';
@@ -1937,8 +2280,8 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       thumb_url: thumbUrl,
       preview_url: previewUrl,
       low_url: lowUrl,
-      thumb_urls: keys.map((key, index) => fileUrl(request, env, thumbList[index] || (isVideo ? posterKey : key))),
-      preview_urls: keys.map((key, index) => fileUrl(request, env, previewList[index] || (isVideo ? posterKey : null))),
+      thumb_urls: keys.map((key, position) => fileUrl(request, env, thumbList[live[position]?.index ?? position] || (isVideo ? posterKey : key))),
+      preview_urls: keys.map((key, position) => fileUrl(request, env, previewList[live[position]?.index ?? position] || (isVideo ? posterKey : null))),
       qualities: isVideo
         ? [
             ...(keys[0] ? [{ quality: 'high', label: 'High', url: fileUrl(request, env, keys[0]), mime_type: 'video/mp4' }] : []),
@@ -2101,10 +2444,27 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         ORDER BY p.created_at DESC, p.id DESC LIMIT 31`, viewer?.id ?? '', viewer?.id ?? '', characterId, characterId,
         ...(cursor ? [cursor.created_at, cursor.created_at, before] : []));
       const page = posts.slice(0, 30);
+      // Keep only slides that still exist in storage. Drop a post only when no
+      // slide remains, so a carousel with a missing cover still shows its
+      // other photos.
+      const liveByPost = new Map();
+      for (const post of page) liveByPost.set(post.id, await liveAiMediaKeys(env, keysForPost(post)));
+      let livePage = page;
+      if (typeof env?.FILES?.head === 'function') {
+        const alive = [];
+        for (const post of page) {
+          const key = liveByPost.get(post.id)?.[0]?.key || post.poster_key;
+          if (!key) { alive.push(post); continue; }
+          let exists = true;
+          try { exists = Boolean(await env.FILES.head(key)); } catch { exists = true; }
+          if (exists) alive.push(post);
+        }
+        livePage = alive;
+      }
       // The comments under each photo travel with the page, so Home shows them
       // without one request per post.
       const repliesByPost = new Map();
-      if (page.length) {
+      if (livePage.length) {
         // Character rows must exist in users before the comments join runs.
         await run(env, `INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
           SELECT id, handle, name, bio, avatar_key, 1, 'user', created_at FROM ai_characters WHERE active=1`).catch(() => {});
@@ -2113,7 +2473,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           bio=(SELECT bio FROM ai_characters WHERE id=users.id),
           avatar_key=(SELECT avatar_key FROM ai_characters WHERE id=users.id), is_ai=1
           WHERE id IN (SELECT id FROM ai_characters)`).catch(() => {});
-        const ids = page.map((post) => post.id);
+        const ids = livePage.map((post) => post.id);
         // Preview comments come from the same comments table the sheet reads.
         const rows = await all(env, `SELECT c.id, c.post_id, c.user_id AS character_id, c.body, c.parent_id, c.created_at,
           u.display_name AS author_name, u.username AS author_handle, u.avatar_key, u.is_ai
@@ -2135,16 +2495,20 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           repliesByPost.set(row.post_id, list);
         }
       }
-      for (const post of page) {
-        await mirrorPost(env, post, keysForPost(post), post.body, post.media_type === 'video', post.poster_key ?? null,
-          post.thumb_key ?? (post.media_type === 'video' ? post.poster_key ?? null : keysForPost(post)[0] ?? null),
+      for (const post of livePage) {
+        const liveKeys = (liveByPost.get(post.id) ?? []).map((item) => item.key);
+        const keys = liveKeys.length ? liveKeys : keysForPost(post);
+        await mirrorPost(env, post, keys, post.body, post.media_type === 'video', post.poster_key ?? null,
+          post.thumb_key ?? (post.media_type === 'video' ? post.poster_key ?? null : keys[0] ?? null),
           post.preview_key ?? (post.media_type === 'video' ? post.poster_key ?? null : null));
       }
+      const mappedPosts = [];
+      for (const post of livePage) {
+        const replies = repliesByPost.get(post.id) ?? [];
+        mappedPosts.push({ ...(await postUrl(request, post, env, liveByPost.get(post.id))), replies, reply_count: replies.length });
+      }
       return json({
-        posts: page.map((post) => {
-          const replies = repliesByPost.get(post.id) ?? [];
-          return { ...postUrl(request, post, env), replies, reply_count: replies.length };
-        }),
+        posts: mappedPosts,
         next: posts.length > 30 ? posts[29].id : null,
       });
     }],
@@ -2178,7 +2542,8 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           : await one(env, `SELECT p.media_key, p.media_keys, p.media_type, p.poster_key FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1 WHERE p.id=?`, params.id);
       if (!record || (params.kind !== 'post' && params.index !== undefined)) throw missing();
       const index = params.index === undefined ? 0 : Number(params.index);
-      const key = params.kind === 'avatar' ? record.media_key : params.kind === 'poster' ? record.poster_key : keysForPost(record)[index];
+      const liveKeys = params.kind === 'post' ? await liveAiMediaKeys(env, keysForPost(record)) : [];
+      const key = params.kind === 'avatar' ? record.media_key : params.kind === 'poster' ? record.poster_key : liveKeys[index]?.key;
       if (!key) throw missing();
       return streamMedia(request, env, key, record.media_type === 'video' && params.kind === 'post');
     }],
@@ -2498,6 +2863,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         env.DB.prepare('DELETE FROM user_blocks WHERE blocker_id=? OR blocked_id=?').bind(params.id, params.id),
         env.DB.prepare('DELETE FROM user_mutes WHERE muter_id=? OR muted_id=?').bind(params.id, params.id),
         env.DB.prepare(`DELETE FROM ai_character_replies WHERE character_id=? OR post_id IN (${ownedPosts})`).bind(params.id, params.id),
+        env.DB.prepare(`DELETE FROM ai_character_auto_likes WHERE user_id=? OR post_id IN (${ownedPosts})`).bind(params.id, params.id),
         env.DB.prepare(`DELETE FROM post_media WHERE post_id IN (${ownedPosts})`).bind(params.id),
         env.DB.prepare('DELETE FROM posts WHERE user_id=?').bind(params.id),
         env.DB.prepare('DELETE FROM ai_character_posts WHERE character_id=?').bind(params.id),
@@ -2608,10 +2974,14 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       const checkedKey = async (value, label) => {
         const key = typeof value === 'string' ? value.trim() : '';
         if (!key) return null;
-        if (!key.startsWith(`${namespace}/`) || key.includes('..') || key.length > 300 || !(await objectExists(key))) {
+        const inUploadNamespace = key.startsWith(`${namespace}/`);
+        const ownedDriveMedia = !inUploadNamespace && key.startsWith(`ai-character/library/${params.id}/google-drive/`)
+          ? Boolean(await one(env, 'SELECT id FROM ai_character_media_library WHERE character_id=? AND media_key=?', params.id, key))
+          : false;
+        if ((!inUploadNamespace && !ownedDriveMedia) || key.includes('..') || key.length > 300 || !(await objectExists(key))) {
           throw new HttpError(400, `invalid_${label}`, 'Upload the media before publishing.');
         }
-        cleanupKeys.add(key);
+        if (!ownedDriveMedia) cleanupKeys.add(key);
         return key;
       };
       const checkedKeyList = async (value, label) => {
@@ -2717,6 +3087,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           thumbKeysJson, previewKeysJson, mediaMetadataJson,
           audioTrackId || null, audioTrackId ? title : (title || null), audioTrackId ? artist : (artist || null), params.id);
           if (!changed(result)) throw missing();
+          await run(env, 'DELETE FROM ai_character_media_library WHERE character_id=? AND media_key IN (' + keys.map(() => '?').join(',') + ')', params.id, ...keys);
           cleanupKeys.clear();
           return json({ id: postId, scheduled_at: scheduledAt }, 201);
         }
@@ -2737,6 +3108,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
           ...tags.statements,
         ]);
         if (!changed(result)) throw missing();
+        await run(env, 'DELETE FROM ai_character_media_library WHERE character_id=? AND media_key IN (' + keys.map(() => '?').join(',') + ')', params.id, ...keys);
         cleanupKeys.clear();
       } catch (error) {
         await Promise.all([...cleanupKeys].map((key) => cleanupPhoto(env, key)));
@@ -2772,6 +3144,7 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
         } catch { /* Optional table not present in this database. */ }
       };
       await removeRows('DELETE FROM ai_character_replies WHERE post_id=?');
+      await removeRows('DELETE FROM ai_character_auto_likes WHERE post_id=?');
       await removeRows('DELETE FROM comments WHERE post_id=?');
       await removeRows('DELETE FROM likes WHERE post_id=?');
       await removeRows('DELETE FROM saves WHERE post_id=?');
@@ -3114,5 +3487,291 @@ export function aiCharacterRoutes({ requireAdmin, requirePlatformAdmin = require
       }
       return json({ ok: true, deleted: storyId, blocklisted: true });
     })],
+    ['POST', /^\/api\/admin\/ai-characters\/google-drive\/connect$/, async (request, env) => {
+      const admin = await requireAdmin(request, env);
+      if (!env.GOOGLE_DRIVE_CLIENT_ID || !env.GOOGLE_DRIVE_CLIENT_SECRET || String(env.GOOGLE_DRIVE_TOKEN_ENCRYPTION_KEY || '').length < 32) {
+        throw new HttpError(503, 'google_drive_not_configured', 'Google Drive connection is not configured on the server yet.');
+      }
+      const stateBytes = crypto.getRandomValues(new Uint8Array(32));
+      const state = base64Url(stateBytes);
+      const stateHash = await sha256Hex(state);
+      const createdAt = now();
+      const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+      await run(env, 'DELETE FROM ai_character_google_drive_oauth_states WHERE expires_at <= ?', createdAt);
+      await run(env, 'INSERT INTO ai_character_google_drive_oauth_states (state_hash,user_id,expires_at,created_at) VALUES (?,?,?,?)',
+        stateHash, admin.id, expiresAt, createdAt);
+      const redirectUri = googleDriveRedirectUri(env);
+      const authorization = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+      authorization.search = new URLSearchParams({
+        client_id: env.GOOGLE_DRIVE_CLIENT_ID,
+        redirect_uri: redirectUri,
+        response_type: 'code',
+        scope: 'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/userinfo.email',
+        access_type: 'offline',
+        prompt: 'consent',
+        include_granted_scopes: 'true',
+        state,
+      }).toString();
+      return json({ authorizationUrl: authorization.toString(), redirectUri });
+    }],
+    ['GET', /^\/api\/ai-characters\/google-drive\/callback$/, async (request, env) => {
+      const url = new URL(request.url);
+      const code = url.searchParams.get('code') || '';
+      const state = url.searchParams.get('state') || '';
+      const oauthError = url.searchParams.get('error');
+      const html = (title, message, deepLink = '') => new Response(
+        `<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><body style="font:16px system-ui;background:#100b19;color:#fff;padding:32px;max-width:520px;margin:10vh auto"><h1>${title}</h1><p>${message}</p>${deepLink ? `<p><a style="color:#d7a8ff" href="${deepLink}">Return to Esogram</a></p>` : ''}</body></html>`,
+        { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } }
+      );
+      if (oauthError) return html('Google Drive connection cancelled', 'You can return to Esogram and try again.');
+      if (!code || !state) return html('Could not connect Google Drive', 'The authorization response was incomplete.');
+      const stateHash = await sha256Hex(state);
+      const pending = await one(env, 'DELETE FROM ai_character_google_drive_oauth_states WHERE state_hash = ? AND expires_at > ? RETURNING user_id, expires_at', stateHash, now());
+      if (!pending) {
+        return html('Connection expired', 'Return to Esogram and start the Google Drive connection again.');
+      }
+      if (!env.GOOGLE_DRIVE_CLIENT_ID || !env.GOOGLE_DRIVE_CLIENT_SECRET || !env.GOOGLE_DRIVE_TOKEN_ENCRYPTION_KEY) {
+        return html('Server configuration missing', 'Google Drive connection is not configured. Contact the Esogram administrator.');
+      }
+      const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: env.GOOGLE_DRIVE_CLIENT_ID,
+          client_secret: env.GOOGLE_DRIVE_CLIENT_SECRET,
+          redirect_uri: googleDriveRedirectUri(env),
+          grant_type: 'authorization_code',
+        }),
+      });
+      const tokenData = await tokenResponse.json().catch(() => ({}));
+      if (!tokenResponse.ok || !tokenData.refresh_token) {
+        console.error('Google Drive OAuth token exchange failed', tokenResponse.status, tokenData.error || 'refresh_token_missing');
+        return html('Google Drive connection failed', 'Google did not return a refresh token. Check the OAuth client and try connecting again.');
+      }
+      const userResponse = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+        headers: { authorization: `Bearer ${tokenData.access_token}` },
+      });
+      const userData = await userResponse.json().catch(() => ({}));
+      const encrypted = await encryptGoogleDriveToken(tokenData.refresh_token, env.GOOGLE_DRIVE_TOKEN_ENCRYPTION_KEY);
+      const timestamp = now();
+      await run(env, `INSERT INTO ai_character_google_drive_connections (user_id,encrypted_refresh_token,google_email,connected_at,updated_at)
+        VALUES (?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET encrypted_refresh_token=excluded.encrypted_refresh_token,
+        google_email=excluded.google_email, connected_at=excluded.connected_at, updated_at=excluded.updated_at`,
+      pending.user_id, encrypted, String(userData.email || ''), timestamp, timestamp);
+      const deepLink = 'esogram://studio/characters?drive=connected';
+      return html('Google Drive connected', 'Your Google Drive account is now connected to Esogram.', deepLink);
+    }],
+    ['GET', /^\/api\/admin\/ai-characters\/google-drive\/status$/, async (request, env) => {
+      const admin = await requireAdmin(request, env);
+      const connection = await one(env, 'SELECT google_email, connected_at FROM ai_character_google_drive_connections WHERE user_id = ?', admin.id);
+      return json({ connected: Boolean(connection), email: connection?.google_email || null, connectedAt: connection?.connected_at || null });
+    }],
+    ['GET', /^\/api\/admin\/ai-characters\/google-drive\/folders$/, async (request, env) => {
+      const admin = await requireAdmin(request, env);
+      const connection = await one(env, 'SELECT encrypted_refresh_token FROM ai_character_google_drive_connections WHERE user_id = ?', admin.id);
+      if (!connection) throw new HttpError(404, 'google_drive_not_connected', 'Connect Google Drive first.');
+      const secret = env.GOOGLE_DRIVE_TOKEN_ENCRYPTION_KEY;
+      if (!secret) throw new HttpError(503, 'google_drive_not_configured', 'Google Drive token encryption is not configured.');
+      const refreshToken = await decryptGoogleDriveToken(connection.encrypted_refresh_token, secret);
+      const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          client_id: env.GOOGLE_DRIVE_CLIENT_ID || '',
+          client_secret: env.GOOGLE_DRIVE_CLIENT_SECRET || '',
+          refresh_token: refreshToken,
+          grant_type: 'refresh_token',
+        }),
+      });
+      const tokenData = await tokenResponse.json().catch(() => ({}));
+      if (!tokenResponse.ok || !tokenData.access_token) {
+        console.error('Google Drive access-token refresh failed', tokenResponse.status, tokenData.error || 'unknown');
+        throw new HttpError(502, 'google_drive_token_refresh_failed', 'Google Drive authorization expired. Disconnect and connect the account again.');
+      }
+      const query = new URL(request.url).searchParams;
+      const parentId = query.get('parentId');
+      if (parentId && !/^[a-zA-Z0-9_-]{1,200}$/.test(parentId)) throw new HttpError(400, 'invalid_folder', 'The folder ID is invalid.');
+      const pageToken = query.get('pageToken') || '';
+      const driveUrl = new URL('https://www.googleapis.com/drive/v3/files');
+      driveUrl.search = new URLSearchParams({
+        q: parentId ? `'${parentId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false` : "mimeType='application/vnd.google-apps.folder' and 'root' in parents and trashed=false",
+        pageSize: '100',
+        orderBy: 'name',
+        fields: 'nextPageToken,files(id,name,mimeType,parents)',
+        ...(pageToken ? { pageToken } : {}),
+      }).toString();
+      const folderResponse = await fetch(driveUrl, { headers: { authorization: `Bearer ${tokenData.access_token}` } });
+      const folderData = await folderResponse.json().catch(() => ({}));
+      if (!folderResponse.ok) {
+        console.error('Google Drive folder listing failed', folderResponse.status, folderData.error?.status || 'unknown');
+        throw new HttpError(502, 'google_drive_folder_list_failed', 'Google Drive could not list folders. Check the connected account permissions.');
+      }
+      return json({ folders: folderData.files || [], nextPageToken: folderData.nextPageToken || null });
+    }],
+    ['GET', /^\/api\/admin\/ai-characters\/google-drive\/files$/, async (request, env) => {
+      const admin = await requireAdmin(request, env);
+      const connection = await one(env, 'SELECT encrypted_refresh_token FROM ai_character_google_drive_connections WHERE user_id = ?', admin.id);
+      if (!connection) throw new HttpError(404, 'google_drive_not_connected', 'Connect Google Drive first.');
+      const secret = env.GOOGLE_DRIVE_TOKEN_ENCRYPTION_KEY;
+      if (!secret) throw new HttpError(503, 'google_drive_not_configured', 'Google Drive token encryption is not configured.');
+      const refreshToken = await decryptGoogleDriveToken(connection.encrypted_refresh_token, secret);
+      const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          client_id: env.GOOGLE_DRIVE_CLIENT_ID || '',
+          client_secret: env.GOOGLE_DRIVE_CLIENT_SECRET || '',
+          refresh_token: refreshToken,
+          grant_type: 'refresh_token',
+        }),
+      });
+      const tokenData = await tokenResponse.json().catch(() => ({}));
+      if (!tokenResponse.ok || !tokenData.access_token) {
+        console.error('Google Drive access-token refresh failed', tokenResponse.status, tokenData.error || 'unknown');
+        throw new HttpError(502, 'google_drive_token_refresh_failed', 'Google Drive authorization expired. Disconnect and connect the account again.');
+      }
+      const query = new URL(request.url).searchParams;
+      const parentId = query.get('parentId');
+      if (parentId && !/^[a-zA-Z0-9_-]{1,200}$/.test(parentId)) throw new HttpError(400, 'invalid_folder', 'The folder ID is invalid.');
+      const driveUrl = new URL('https://www.googleapis.com/drive/v3/files');
+      driveUrl.search = new URLSearchParams({
+        q: parentId
+          ? `'${parentId}' in parents and (mimeType contains 'image/' or mimeType contains 'video/') and trashed=false`
+          : "'root' in parents and (mimeType contains 'image/' or mimeType contains 'video/') and trashed=false",
+        pageSize: '100',
+        orderBy: 'name',
+        fields: 'nextPageToken,files(id,name,mimeType,size,thumbnailLink,webViewLink,modifiedTime,parents)',
+      }).toString();
+      const filesResponse = await fetch(driveUrl, { headers: { authorization: `Bearer ${tokenData.access_token}` } });
+      const filesData = await filesResponse.json().catch(() => ({}));
+      if (!filesResponse.ok) {
+        console.error('Google Drive file listing failed', filesResponse.status, filesData.error?.status || 'unknown');
+        throw new HttpError(502, 'google_drive_file_list_failed', 'Google Drive could not list media files. Check the connected account permissions.');
+      }
+      return json({ files: filesData.files || [], nextPageToken: filesData.nextPageToken || null });
+    }],
+    ['POST', /^\/api\/admin\/ai-characters\/google-drive\/attach$/, async (request, env) => {
+      const admin = await requireAdmin(request, env);
+      const input = await request.json().catch(() => ({}));
+      const fileId = String(input.fileId || '');
+      const characterId = String(input.characterId || '');
+      if (!/^[a-zA-Z0-9_-]{1,200}$/.test(fileId)) throw new HttpError(400, 'invalid_drive_file', 'The Google Drive file ID is invalid.');
+      if (!/^[a-zA-Z0-9_-]{1,200}$/.test(characterId)) throw new HttpError(400, 'invalid_character', 'Choose a valid AI character.');
+      const character = await one(env, 'SELECT id FROM ai_characters WHERE id=?', characterId);
+      if (!character) throw new HttpError(404, 'character_not_found', 'The selected AI character is not active or no longer exists.');
+      const connection = await one(env, 'SELECT encrypted_refresh_token FROM ai_character_google_drive_connections WHERE user_id = ?', admin.id);
+      if (!connection) throw new HttpError(404, 'google_drive_not_connected', 'Connect Google Drive first.');
+      const secret = env.GOOGLE_DRIVE_TOKEN_ENCRYPTION_KEY;
+      if (!secret) throw new HttpError(503, 'google_drive_not_configured', 'Google Drive token encryption is not configured.');
+      const refreshToken = await decryptGoogleDriveToken(connection.encrypted_refresh_token, secret);
+      const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          client_id: env.GOOGLE_DRIVE_CLIENT_ID || '',
+          client_secret: env.GOOGLE_DRIVE_CLIENT_SECRET || '',
+          refresh_token: refreshToken,
+          grant_type: 'refresh_token',
+        }),
+      });
+      const tokenData = await tokenResponse.json().catch(() => ({}));
+      if (!tokenResponse.ok || !tokenData.access_token) {
+        console.error('Google Drive access-token refresh failed', tokenResponse.status, tokenData.error || 'unknown');
+        throw new HttpError(502, 'google_drive_token_refresh_failed', 'Google Drive authorization expired. Disconnect and connect the account again.');
+      }
+      const authorization = { authorization: `Bearer ${tokenData.access_token}` };
+      const metadataResponse = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size,trashed`, { headers: authorization });
+      const metadata = await metadataResponse.json().catch(() => ({}));
+      if (!metadataResponse.ok || metadata.trashed) {
+        throw new HttpError(metadataResponse.status === 404 ? 404 : 502, 'google_drive_file_unavailable', 'Google Drive could not access this video file.');
+      }
+      const allowedTypes = new Set(['video/mp4', 'video/quicktime', 'video/webm', 'video/3gpp', 'image/jpeg', 'image/png', 'image/webp']);
+      const mimeType = String(metadata.mimeType || '').toLowerCase();
+      if (!allowedTypes.has(mimeType)) throw new HttpError(415, 'unsupported_drive_media', 'Choose a JPEG, PNG, WebP photo or MP4, MOV, WebM or 3GPP video.');
+      const declaredSize = Number(metadata.size || 0);
+      const isVideo = mimeType.startsWith('video/');
+      const maxSourceSize = isVideo ? MAX_IMPORT_VIDEO_BYTES : 8 * 1024 * 1024;
+      if (!Number.isFinite(declaredSize) || declaredSize < 1 || declaredSize > maxSourceSize) {
+        throw new HttpError(413, 'invalid_drive_media_size', isVideo ? 'Videos must be 80 MB or smaller.' : 'Photos must be 8 MB or smaller.');
+      }
+      const existing = await one(env, "SELECT id, media_key, mime_type, file_name, file_size, source FROM ai_character_media_library WHERE character_id=? AND source IN ('google_drive','google_drive_compressed') AND source_file_id=? ORDER BY CASE source WHEN 'google_drive_compressed' THEN 0 ELSE 1 END LIMIT 1",
+        characterId, fileId);
+      if (existing?.source === 'google_drive_compressed') {
+        return json({ attached: true, alreadyAttached: true, id: existing.id, characterId, mediaKey: existing.media_key, mimeType: existing.mime_type, fileName: existing.file_name, size: existing.file_size, originalSize: existing.file_size });
+      }
+      // Replace files attached by the earlier uncompressed implementation.
+      if (existing?.source === 'google_drive') {
+        await env.FILES.delete(existing.media_key).catch(() => {});
+        await run(env, 'DELETE FROM ai_character_media_library WHERE id=?', existing.id);
+      }
+      const mediaUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`;
+      let storedBytes;
+      let storedMimeType;
+      if (isVideo) {
+        const response = await fetch(mediaUrl, { headers: authorization });
+        if (!response.ok) {
+          await response.body?.cancel?.();
+          throw new HttpError(502, 'google_drive_download_failed', 'Google Drive could not download this video.');
+        }
+        const sourceBytes = new Uint8Array(await response.arrayBuffer());
+        if (!sourceBytes.length || sourceBytes.byteLength > MAX_IMPORT_VIDEO_BYTES || sourceBytes.byteLength !== declaredSize) {
+          throw new HttpError(413, 'invalid_video_download', 'The downloaded video is empty, incomplete or larger than 80 MB.');
+        }
+        const encoded = await transcodeVideoBytesToMp4(env, sourceBytes, mimeType, metadata.name || 'google-drive-video');
+        if (!encoded?.bytes?.length) throw new HttpError(503, 'video_compression_unavailable', 'Cloudflare Stream compression is not configured. The original video was not saved.');
+        storedBytes = encoded.bytes;
+        storedMimeType = 'video/mp4';
+      } else {
+        // Transform the authenticated Drive response with the Images binding before writing to R2.
+        if (!env.IMAGES) {
+          throw new HttpError(503, 'image_compression_unavailable', 'Cloudflare Images is not configured. The original photo was not saved.');
+        }
+        const sourceResponse = await fetch(mediaUrl, { headers: authorization });
+        if (!sourceResponse.ok || !sourceResponse.body) {
+          await sourceResponse.body?.cancel?.();
+          throw new HttpError(502, 'google_drive_download_failed', 'Google Drive could not download this photo.');
+        }
+        const transformed = await env.IMAGES.input(sourceResponse.body)
+          .transform({ width: 2560, fit: 'scale-down' })
+          .output({ format: 'image/webp', quality: 82 });
+        const response = transformed.response();
+        const contentType = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        if (!response.ok || contentType !== 'image/webp' || !response.body) {
+          await response.body?.cancel?.();
+          throw new HttpError(503, 'image_compression_failed', 'Cloudflare could not compress this photo. The original photo was not saved.');
+        }
+        storedBytes = new Uint8Array(await response.arrayBuffer());
+        if (storedBytes.length < 12 || storedBytes.length > 8 * 1024 * 1024
+          || String.fromCharCode(...storedBytes.slice(0, 4)) !== 'RIFF'
+          || String.fromCharCode(...storedBytes.slice(8, 12)) !== 'WEBP') {
+          throw new HttpError(415, 'invalid_compressed_image', 'Cloudflare Images did not return a valid compressed WebP photo.');
+        }
+        storedMimeType = 'image/webp';
+      }
+      const safeName = String(metadata.name || (isVideo ? 'video' : 'photo')).replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 180) || (isVideo ? 'video' : 'photo');
+      const key = `ai-character/library/${characterId}/google-drive/${crypto.randomUUID()}`;
+      await env.FILES.put(key, storedBytes, { httpMetadata: { contentType: storedMimeType } });
+      const id = crypto.randomUUID();
+      try {
+        await run(env, `INSERT INTO ai_character_media_library
+          (id, character_id, media_key, file_name, mime_type, file_size, source, source_file_id, created_at)
+          VALUES (?,?,?,?,?,?,?,?,?)`,
+        id, characterId, key, safeName, storedMimeType, storedBytes.byteLength, 'google_drive_compressed', fileId, now());
+      } catch (error) {
+        await env.FILES.delete(key).catch(() => {});
+        throw error;
+      }
+      return json({
+        attached: true, alreadyAttached: false, id, characterId, mediaKey: key,
+        mimeType: storedMimeType, fileName: safeName, size: storedBytes.byteLength,
+        originalSize: declaredSize, compressionSavingsPercent: Math.round((1 - storedBytes.byteLength / declaredSize) * 100),
+      });
+    }],
+    ['DELETE', /^\/api\/admin\/ai-characters\/google-drive\/connection$/, async (request, env) => {
+      const admin = await requireAdmin(request, env);
+      await run(env, 'DELETE FROM ai_character_google_drive_connections WHERE user_id = ?', admin.id);
+      return json({ disconnected: true });
+    }],
   ];
 }

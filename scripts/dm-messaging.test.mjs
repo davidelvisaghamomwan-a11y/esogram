@@ -40,7 +40,7 @@ function makeStore() {
   return create;
 }
 
-test('Worker message flow: request stays pending until accepted, then both sides can message and list threads', async (t) => {
+test('Worker message flow: request waits for the recipient, a reply accepts it, and CORS allows idempotency-key', async (t) => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   const env = {
@@ -73,6 +73,16 @@ test('Worker message flow: request stays pending until accepted, then both sides
   });
 
   assert.equal((await call(origin + '/api/health')).status, 200);
+  const preflight = await call(origin + '/api/ads/ad_test/impression', {
+    method: 'OPTIONS',
+    headers: {
+      origin: 'https://esogram.app',
+      'access-control-request-method': 'POST',
+      'access-control-request-headers': 'content-type,authorization,idempotency-key',
+    },
+  });
+  assert.equal(preflight.status, 204);
+  assert.match(preflight.headers.get('access-control-allow-headers') ?? '', /idempotency-key/i, 'the ad impression preflight allows idempotency-key');
   const now = Math.floor(Date.now() / 1000);
   const tokenFor = (sub, email) => {
     const claims = {
@@ -127,17 +137,18 @@ test('Worker message flow: request stays pending until accepted, then both sides
   const list = Array.isArray(messages) ? messages : messages.messages;
   assert.ok(list.some((message) => message.body === 'Hello'), 'recipient receives the text message');
 
-  const accepted = await authFetch(recipientToken, `/api/message-requests/${request.id}/accept`, 'POST');
-  assert.equal(accepted.status, 200);
-  assert.deepEqual(await accepted.json(), { status: 'accepted' });
+  const beforeReply = await authFetch(senderToken, '/api/threads').then((r) => r.json());
+  assert.equal(beforeReply.find((row) => row.id === threadId).request.status, 'pending', 'the request waits while only the sender wrote');
 
-  const senderThreads = await authFetch(senderToken, '/api/threads').then((r) => r.json());
-  const senderThread = senderThreads.find((row) => row.id === threadId);
-  assert.equal(senderThread.request.status, 'accepted', 'sender sees that the request was accepted');
-  assert.equal(senderThread.last_message, 'Hello');
-
+  // The recipient replying accepts the request; no separate Accept call is needed.
   const reply = await authFetch(recipientToken, `/api/threads/${threadId}/messages`, 'POST', { body: 'Hi back' });
   assert.equal(reply.status, 201);
+  const senderThreads = await authFetch(senderToken, '/api/threads').then((r) => r.json());
+  const senderThread = senderThreads.find((row) => row.id === threadId);
+  assert.equal(senderThread.request.status, 'accepted', 'a reply from the recipient accepts the request');
+  assert.equal(senderThread.request.from_id, sender.id);
+  assert.equal(senderThread.request.to_id, recipient.id);
+  assert.equal(senderThread.last_message, 'Hi back');
   const recipientThreads = await authFetch(recipientToken, '/api/threads').then((r) => r.json());
   const recipientThread = recipientThreads.find((row) => row.id === threadId);
   assert.equal(recipientThread.request.status, 'accepted');
@@ -154,17 +165,25 @@ test('DM store sends a local dm- chat through its Worker thread, merges sync row
   };
   let serverThreads = [];
   let serverRequests = { requests: [] };
+  let serverMessages = [];
   const iso = '2026-12-25T10:00:00.000Z';
   const profileState = {
     me: 'me',
-    users: { bob: { id: 'bob-id', username: 'bob', name: 'Bob' } },
+    users: {
+      me: { id: 'me-id', username: 'me', name: 'Me' },
+      bob: { id: 'bob-id', username: 'bob', name: 'Bob' },
+    },
     following: {},
     blocked: [],
     closeFriends: [],
   };
+  const profileStore = {
+    getState: () => profileState,
+    setState: (patch) => Object.assign(profileState, patch),
+  };
   const giftStoreState = { gifts: [] };
   const api = {
-    fetchThreadMessages: async () => [],
+    fetchThreadMessages: async () => serverMessages,
     fetchThreadTyping: async () => [],
     fetchThreads: async () => serverThreads,
     markThreadRead: async () => true,
@@ -195,7 +214,7 @@ test('DM store sends a local dm- chat through its Worker thread, merges sync row
     '@/lib/dm/format': { previewOf: (message, mine) => ({ text: message.text ?? '', mine }) },
     '@/lib/dm/notifications': { notifyRequest: () => {} },
     '@/data/mockOrganize': { MAX_PINNED: 3, muteLength: () => 0 },
-    '@/store/profileStore': { useProfileStore: { getState: () => profileState } },
+    '@/store/profileStore': { useProfileStore: profileStore, profileSessionReady: async () => {} },
     '@/store/giftStore': { useGiftStore: { getState: () => giftStoreState } },
     '@/store/pollStore': { usePollStore: { getState: () => ({ polls: [], questions: [], quizzes: [] }) } },
     '@/lib/dmApi': api,
@@ -205,7 +224,7 @@ test('DM store sends a local dm- chat through its Worker thread, merges sync row
     '@/lib/restrictedActions': { guardRestrictedAction: () => true },
     '@/lib/launchCleanup': { ensureLaunchCleanup: async () => {} },
   };
-  const { useDmStore } = loadTs('store/dmStore.ts', virtual);
+  const { useDmStore, summarizeThread } = loadTs('store/dmStore.ts', virtual);
   const localId = 'dm-bob-local-1';
   const localThread = {
     id: localId, kind: 'direct', members: ['me', 'bob'], createdAt: iso, lastActivity: iso,
@@ -289,6 +308,48 @@ test('DM store sends a local dm- chat through its Worker thread, merges sync row
   assert.equal(merged[0].request, false);
   assert.equal(merged[0].requestId, undefined);
   assert.equal(merged[0].serverId, 'server-thread-2');
+
+  // An outgoing pending request is not an incoming request: it stays in my
+  // inbox, fills the peer avatar, and clears as soon as the peer replies.
+  useDmStore.setState({ threads: [], messages: {}, drafts: {}, typing: {} });
+  serverRequests = { requests: [] };
+  serverThreads = [{
+    id: 'server-thread-3', created_at: iso, last_message_at: iso, last_message: 'Hi there',
+    last_kind: 'text', last_sender: 'me', unread_count: 0,
+    peer: { username: 'bob', avatar_url: 'https://cdn.example/bob.jpg' },
+    request: { id: 'req-3', status: 'pending', from_id: 'me-id', to_id: 'bob-id' },
+  }];
+  await useDmStore.getState().syncThreads();
+  merged = useDmStore.getState().threads;
+  assert.equal(merged[0].request, true, 'my own pending request is marked pending');
+  assert.equal(merged[0].requestIncoming, false, 'my own pending request is outgoing, not incoming');
+  assert.equal(merged[0].requestId, 'req-3');
+  assert.equal(profileState.users.bob.avatar, 'https://cdn.example/bob.jpg', 'the thread list fills the peer avatar');
+  serverMessages = [{ id: 'msg-bob-1', username: 'bob', body: 'Hey back', kind: 'text', created_at: iso, is_mine: false, seen: false }];
+  await useDmStore.getState().loadMessages('server-thread-3');
+  merged = useDmStore.getState().threads;
+  assert.equal(merged[0].request, false, 'a reply from bob clears the sender request bar');
+  assert.equal(merged[0].requestIncoming, undefined);
+
+  // A thread saved before the profile handle was ready gets repaired on sync.
+  useDmStore.setState({
+    threads: [{ ...localThread, id: 'server-thread-3', serverId: 'server-thread-3', request: false, members: ['', 'bob'] }],
+    messages: {}, drafts: {}, typing: {},
+  });
+  await useDmStore.getState().syncThreads();
+  merged = useDmStore.getState().threads;
+  assert.deepEqual(merged[0].members, ['me', 'bob'], 'sync repairs direct thread members');
+  assert.equal(summarizeThread({ messages: {} }, merged[0]).name, 'bob', 'the inbox row names the peer, not Conversation');
+
+  // A newer Worker preview wins over an older saved message bubble until the
+  // conversation is opened and loadMessages fills the newer reply.
+  const freshThread = { ...merged[0], lastPreview: 'Newest reply', lastPreviewAt: '2026-12-25T11:00:00.000Z' };
+  const stale = summarizeThread({
+    messages: {
+      [freshThread.id]: [{ id: 'old-1', threadId: freshThread.id, senderId: 'bob', kind: 'text', text: 'Old reply', reactions: {}, status: 'sent', createdAt: '2026-12-25T10:00:00.000Z' }],
+    },
+  }, freshThread);
+  assert.equal(stale.preview, 'Newest reply', 'the inbox preview uses the newest Worker reply');
 });
 
 test('accepting a request does not create a fake message bubble; UI keeps the Instagram-style layout', () => {

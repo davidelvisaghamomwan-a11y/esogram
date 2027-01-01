@@ -1,18 +1,14 @@
 /**
- * Rewarded ad: full screen, 15 seconds, a progress bar and a countdown.
- *
- * The user chooses this ad, so the reward is guaranteed once the bar fills.
- * Close unlocks after five seconds. A real rewarded ad plays in a native
- * build; this screen is the same flow with a demo player otherwise, so the
- * reward path, the countdown and the confetti can be used today.
+ * Native AdMob rewarded video. AI credits are granted only after the Worker
+ * receives and verifies Google's signed server-side verification callback.
  */
-import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AD_COLORS, PLACEMENTS, type AdReward } from '@/config/ads';
-import { recordAdClick, recordAdImpression } from '@/lib/adsApi';
-import { getMobileAds } from '@/lib/ads/mobileAds';
+import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { auth } from '@/lib/firebase';
+import { cancelAdRewardSession, createAdRewardSession, fetchAdRewardSession, recordAdImpression } from '@/lib/adsApi';
+import { getMobileAds, initializeMobileAds } from '@/lib/ads/mobileAds';
+import { useNotificationStore } from '@/store/notificationStore';
+import type { AdReward } from '@/config/ads';
 
 type Props = {
   visible: boolean;
@@ -21,229 +17,164 @@ type Props = {
   onRewarded: (reward: AdReward) => void;
 };
 
-const TOTAL = PLACEMENTS.rewardedDurationSec;
-const CLOSE_AT = PLACEMENTS.rewardedCloseAfterSec;
-
 export function RewardedAdModal({ visible, reward, onClose, onRewarded }: Props) {
-  const insets = useSafeAreaInsets();
-  const [elapsed, setElapsed] = useState(0);
-  const [earned, setEarned] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
-  const confetti = useRef(new Animated.Value(0)).current;
-  const rewardedRef = useRef(false);
-  const recorded = useRef(false);
+  const [message, setMessage] = useState('Preparing a rewarded video…');
+  const onRewardedRef = useRef(onRewarded);
+  const onCloseRef = useRef(onClose);
+  const completedRef = useRef(false);
 
-  // Reset each time the sheet opens.
-  useEffect(() => {
-    if (!visible) return;
-    setElapsed(0);
-    setEarned(false);
-    setToast(null);
-    rewardedRef.current = false;
-    recorded.current = false;
-    confetti.setValue(0);
-  }, [confetti, visible]);
+  onRewardedRef.current = onRewarded;
+  onCloseRef.current = onClose;
 
   useEffect(() => {
-    if (!visible || !reward || recorded.current) return;
-    recorded.current = true;
-    void recordAdImpression({
-      adUnitId: 'rewarded',
-      placement: 'ai_studio',
-      type: 'REWARDED',
-      rewardType: reward.type,
-      rewardAmount: reward.amount,
+    if (!visible || !reward) return;
+    let active = true;
+    let adShown = false;
+    let clientEarned = false;
+    let adClosed = false;
+    let activeSessionId: string | null = null;
+    const cancelPendingSession = () => {
+      if (activeSessionId && !clientEarned && !completedRef.current) {
+        void cancelAdRewardSession(activeSessionId);
+      }
+    };
+    const unsubscribe: (() => void)[] = [];
+    completedRef.current = false;
+    setMessage('Preparing a rewarded video…');
+
+    const start = async () => {
+      if (Platform.OS === 'web') {
+        setMessage('Rewarded videos are available in the installed Android or iOS app.');
+        return;
+      }
+
+      const ads = getMobileAds();
+      const Rewarded = ads?.RewardedAd;
+      const rewardEvents = ads?.RewardedAdEventType;
+      const adEvents = ads?.AdEventType;
+      const userId = auth?.currentUser?.uid;
+      if (!Rewarded || !rewardEvents || !adEvents || !userId) {
+        useNotificationStore.getState().flash('A signed-in native app with AdMob is required');
+        onCloseRef.current();
+        return;
+      }
+
+      const adsReady = await initializeMobileAds();
+      if (!active) return;
+      if (!adsReady) {
+        useNotificationStore.getState().flash('Ad consent is required before requesting a rewarded video');
+        onCloseRef.current();
+        return;
+      }
+
+      const session = await createAdRewardSession();
+      if (!active) return;
+      if (!session) {
+        useNotificationStore.getState().flash('A rewarded video is unavailable right now');
+        onCloseRef.current();
+        return;
+      }
+
+      activeSessionId = session.sessionId;
+      const ad = Rewarded.createForAdRequest(session.adUnitId, {
+        serverSideVerificationOptions: {
+          userId: session.userId,
+          customData: session.customData,
+        },
+      });
+
+      unsubscribe.push(
+        ad.addAdEventListener(rewardEvents.LOADED, () => {
+          if (!active || adShown) return;
+          adShown = true;
+          setMessage('Advert loaded. Watch it to the end to earn your AI credit.');
+          void recordAdImpression({
+            adUnitId: session.adUnitId,
+            placement: 'ai_studio',
+            type: 'REWARDED',
+            rewardType: 'AI_GENERATION',
+            rewardAmount: 1,
+          });
+          ad.show();
+        }),
+        ad.addAdEventListener(rewardEvents.EARNED_REWARD, async () => {
+          if (!active || completedRef.current) return;
+          clientEarned = true;
+          setMessage('Checking your reward securely…');
+          // Google's SSV callback can arrive after the client-side reward event.
+          // Never grant locally; wait until the Worker confirms the signed callback.
+          for (let attempt = 0; attempt < 30 && active; attempt++) {
+            const result = await fetchAdRewardSession(session.sessionId);
+            if (result?.status === 'completed') {
+              completedRef.current = true;
+              onRewardedRef.current(reward);
+              setMessage('Your AI credit has been added.');
+              if (adClosed) onCloseRef.current();
+              return;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+          }
+          if (active) {
+            setMessage('Your advert finished. Verification is still pending; your balance will update automatically.');
+            if (adClosed) onCloseRef.current();
+          }
+        }),
+        ad.addAdEventListener(adEvents.CLOSED, () => {
+          adClosed = true;
+          if (active && !clientEarned) {
+            cancelPendingSession();
+            onCloseRef.current();
+          }
+        }),
+        ad.addAdEventListener(adEvents.ERROR, () => {
+          if (active) {
+            cancelPendingSession();
+            useNotificationStore.getState().flash('The advert could not load. Please try again later.');
+            onCloseRef.current();
+          }
+        })
+      );
+
+      ad.load();
+    };
+
+    void start().catch(() => {
+      if (active) {
+        cancelPendingSession();
+        useNotificationStore.getState().flash('The advert could not start. No credits were added.');
+        onCloseRef.current();
+      }
     });
-  }, [reward, visible]);
 
-  // Demo player clock. Stops when the reward is earned or the sheet closes.
-  useEffect(() => {
-    if (!visible || earned) return;
-    const timer = setInterval(() => {
-      setElapsed((value) => Math.min(TOTAL, value + 0.1));
-    }, 100);
-    return () => clearInterval(timer);
-  }, [earned, visible]);
-
-  useEffect(() => {
-    if (!visible || earned || elapsed < TOTAL || !reward) return;
-    setEarned(true);
-    if (!rewardedRef.current) {
-      rewardedRef.current = true;
-      onRewarded(reward);
-      setToast(`+${reward.amount} ${reward.type === 'COINS' ? 'Coins' : 'AI Generation'}`);
-      Animated.timing(confetti, { toValue: 1, duration: 700, useNativeDriver: true }).start();
-    }
-  }, [confetti, earned, elapsed, onRewarded, reward, visible]);
-
-  // A native build plays Google's rewarded ad instead of the demo clock.
-  useEffect(() => {
-    if (!visible || !reward || Platform.OS === 'android') return;
-    const ads = getMobileAds();
-    const Rewarded = ads?.RewardedAd;
-    const events = ads?.RewardedAdEventType;
-    if (!Rewarded || !events) return;
-    const ad = Rewarded.createForAdRequest('rewarded');
-    const offLoaded = ad.addAdEventListener(events.LOADED, () => ad.show());
-    const offReward = ad.addAdEventListener(events.EARNED_REWARD, () => {
-      setElapsed(TOTAL);
-    });
-    ad.load();
     return () => {
-      offLoaded();
-      offReward();
+      active = false;
+      cancelPendingSession();
+      unsubscribe.forEach((remove) => remove());
     };
   }, [reward, visible]);
 
-  if (!reward || Platform.OS === 'android') return null;
-
-  const progress = Math.min(1, elapsed / TOTAL);
-  const canClose = elapsed >= CLOSE_AT || earned;
+  if (Platform.OS !== 'web') return null;
 
   return (
-    <Modal visible={visible} animationType="fade" transparent onRequestClose={() => canClose && onClose()}>
-      <View style={styles.root}>
-        <View style={[styles.top, { paddingTop: insets.top + 8 }]}>
-          <View style={styles.topBadges}>
-            <View style={styles.adTag}>
-              <Text style={styles.adTagText}>Ad</Text>
-            </View>
-            <Text style={styles.timer}>{Math.max(0, Math.ceil(TOTAL - elapsed))}s</Text>
-          </View>
-          <Pressable
-            disabled={!canClose}
-            onPress={onClose}
-            style={[styles.close, { opacity: canClose ? 1 : 0.5 }]}
-            accessibilityRole="button"
-            accessibilityLabel={canClose ? 'Close rewarded ad' : `Close in ${Math.ceil(CLOSE_AT - elapsed)} seconds`}>
-            <Ionicons name="close" size={20} color="#FFFFFF" />
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.backdrop}>
+        <View style={styles.card}>
+          <Text style={styles.title}>Rewarded video</Text>
+          <Text style={styles.message}>{message}</Text>
+          <Pressable onPress={onClose} style={styles.button} accessibilityRole="button">
+            <Text style={styles.buttonText}>Close</Text>
           </Pressable>
         </View>
-
-        <View style={styles.stage}>
-          <Ionicons name="play-circle-outline" size={64} color="rgba(255,255,255,0.35)" />
-          <Text style={styles.stageTitle}>{earned ? 'Reward earned' : 'Rewarded video'}</Text>
-          <Text style={styles.stageBody}>
-            {earned ? 'Thanks for watching.' : 'Watch to the end to get your reward.'}
-          </Text>
-        </View>
-
-        <View
-          style={[
-            styles.rewardPill,
-            { backgroundColor: AD_COLORS.rewardBg, bottom: insets.bottom + 84 },
-          ]}>
-          <Text style={styles.rewardText}>Reward: {reward.label}</Text>
-        </View>
-
-        <View style={[styles.bottom, { paddingBottom: insets.bottom + 16 }]}>
-          <View style={styles.progressTrack}>
-            <View style={[styles.progressFill, { width: `${progress * 100}%` }]} />
-          </View>
-          <Pressable
-            onPress={() => {
-              void recordAdClick({ adUnitId: 'rewarded', placement: 'ai_studio', type: 'REWARDED' });
-            }}
-            accessibilityRole="link"
-            accessibilityLabel="Visit the advertiser">
-            <Text style={styles.learnMore}>Learn more</Text>
-          </Pressable>
-        </View>
-
-        {earned && toast ? (
-          <Animated.View
-            style={[
-              styles.toast,
-              {
-                opacity: confetti,
-                transform: [
-                  {
-                    translateY: confetti.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }),
-                  },
-                ],
-                bottom: insets.bottom + 28,
-              },
-            ]}
-            pointerEvents="none">
-            <Text style={styles.toastIcon}>🎉</Text>
-            <Text style={styles.toastText}>{toast}</Text>
-          </Animated.View>
-        ) : null}
       </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#000000' },
-  top: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    zIndex: 3,
-  },
-  topBadges: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  adTag: {
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    borderRadius: 4,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-  },
-  adTagText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800' },
-  timer: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
-  close: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: AD_COLORS.closeBg,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stage: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingHorizontal: 32,
-  },
-  stageTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '800' },
-  stageBody: { color: '#D3D3D3', fontSize: 13, textAlign: 'center' },
-  rewardPill: {
-    position: 'absolute',
-    alignSelf: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 16,
-  },
-  rewardText: { color: AD_COLORS.rewardText, fontSize: 13, fontWeight: '800' },
-  bottom: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    paddingHorizontal: 20,
-    gap: 12,
-  },
-  progressTrack: {
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.25)',
-    overflow: 'hidden',
-  },
-  progressFill: { height: 4, backgroundColor: '#FFFFFF' },
-  learnMore: { color: '#FFFFFF', fontSize: 12, fontWeight: '700', textAlign: 'center' },
-  toast: {
-    position: 'absolute',
-    alignSelf: 'center',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(0,0,0,0.85)',
-    borderRadius: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-  },
-  toastIcon: { fontSize: 18 },
-  toastText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.72)', justifyContent: 'center', padding: 24 },
+  card: { backgroundColor: '#171717', borderRadius: 16, padding: 20, gap: 14 },
+  title: { color: '#FFFFFF', fontSize: 17, fontWeight: '800' },
+  message: { color: '#D5D5D5', fontSize: 13, lineHeight: 19 },
+  button: { minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: '#FFFFFF' },
+  buttonText: { color: '#111111', fontWeight: '800' },
 });

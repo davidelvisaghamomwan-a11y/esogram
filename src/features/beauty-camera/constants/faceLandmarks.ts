@@ -84,7 +84,11 @@ export interface TransformOptions {
   width: number;
   /** Frame / canvas height in pixels. */
   height: number;
-  /** Mirror horizontally for front-facing camera preview. */
+  /**
+   * Mirror horizontally. Leave false when landmarks and the rendered canvas
+   * come from the same camera frame (VisionCamera already mirrors iOS front
+   * frames, while Android frame-processor buffers are not mirrored).
+   */
   mirror?: boolean;
   /** Optional sensor orientation compensation in degrees (0 | 90 | 180 | 270). */
   rotationDegrees?: 0 | 90 | 180 | 270;
@@ -99,7 +103,7 @@ export function mapLandmarkToFrame(
   options: TransformOptions,
 ): Point2D {
   "worklet";
-  const { width, height, mirror = true, rotationDegrees = 0 } = options;
+  const { width, height, mirror = false, rotationDegrees = 0 } = options;
 
   let nx = landmark.x;
   let ny = landmark.y;

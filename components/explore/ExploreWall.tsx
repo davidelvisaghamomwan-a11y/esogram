@@ -10,7 +10,7 @@
  * Fold opens. "Suggested for you" appears after the first nine tiles.
  */
 import type { ReactElement } from 'react';
-import { ActivityIndicator, FlatList, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, FlatList, Platform, StyleSheet, View } from 'react-native';
 import { useLayout } from '@/lib/layout';
 import { isLargeTile, type ExploreTile } from '@/lib/exploreData';
 import { useExplorePalette } from '@/lib/exploreTheme';
@@ -96,8 +96,8 @@ export function ExploreWall({
   const { width, contentMax, safeBottom, gridColumns } = useLayout();
   const snoozed = useExploreStore((state) => state.snoozeSuggested);
   const wallWidth = Math.min(width, contentMax);
-  // Tablet tiles are slightly apart (2px); a phone wall is tight (1px).
-  const gap = gridColumns > 3 ? 2 : GAP;
+  // Desktop web uses Instagram's slightly airier 4px grid; tablet 2px; phone tight 1px.
+  const gap = Platform.OS === 'web' && gridColumns > 3 ? 4 : gridColumns > 3 ? 2 : GAP;
   const unit = (wallWidth - gap * (gridColumns - 1)) / gridColumns;
   const largeSize = 2 * unit + gap;
   const rows = buildWallRows(tiles, !snoozed, gridColumns);
@@ -108,12 +108,12 @@ export function ExploreWall({
       keyExtractor={(row) => row.key}
       ListHeaderComponent={header}
       ListEmptyComponent={empty}
-      showsVerticalScrollIndicator={false}
+      showsVerticalScrollIndicator={Platform.OS === 'web'}
       onEndReached={onEndReached}
       onEndReachedThreshold={0.7}
       refreshing={refreshing}
       onRefresh={onRefresh}
-      style={{ flex: 1, backgroundColor: palette.background }}
+      style={{ flex: 1, minHeight: 0, backgroundColor: palette.background }}
       contentContainerStyle={{
         width: '100%',
         maxWidth: contentMax,

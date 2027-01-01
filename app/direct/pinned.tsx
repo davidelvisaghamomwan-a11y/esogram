@@ -34,7 +34,7 @@ export default function PinnedChatsScreen() {
   const others = useMemo(
     () =>
       sortThreads(
-        threads.filter((thread) => !thread.pinned && !thread.archived && !thread.request && !thread.blocked)
+        threads.filter((thread) => !thread.pinned && !thread.archived && !(thread.request && thread.requestIncoming !== false) && !thread.blocked)
       ),
     [threads]
   );

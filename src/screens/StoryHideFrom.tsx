@@ -4,11 +4,6 @@
  *   ┌──────────────────────────────────┐
  *   │ <  Hide Story From         (🚫)  │  white #FFFFFF, black title,
  *   ├──────────────────────────────────┤  RED #EF4444 eye-off icon
- *   │ ┌ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ┐  │
- *   │ │           (camera)          │  │  EMPTY user photo placeholder:
- *   │ │  USER PHOTO WILL GO HERE    │  │  #F3F4F6, dashed border, tap opens
- *   │ │          - EMPTY            │  │  the phone gallery picker
- *   │ └ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ┘  │
  *   │ (red eye-off) These people       │  Light RED #FEE2E2 info box,
  *   │  won't be able to see your stories│  RED #EF4444 icon, black text
  *   │ [ 🔍 Search                  ]   │  #F3F4F6 bar, #9CA3AF placeholder
@@ -19,8 +14,7 @@
  *   │ [            Done              ] │  BLUE #2196F3, white text
  *   └──────────────────────────────────┘
  *
- * No photo is hardcoded. The box is empty unless the user's own photo URI is
- * passed in, or the user picks one from the gallery on this page.
+ * The page shows only the warning, the search bar and the people list.
  *
  * Came from StoryAudienceEveryone (Hide Story From row), StoryCloseFriends
  * (Back, then Hide Story From row), or Settings > Privacy > Hide Story From.
@@ -29,11 +23,9 @@
  * Hiding or un-hiding is silent: no notification is sent.
  */
 import { Ionicons } from '@expo/vector-icons';
-import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -60,8 +52,6 @@ const INFO_BG = '#FEE2E2';
 const SEARCH_BG = '#F3F4F6';
 const AVATAR_GRAY = '#D1D5DB';
 const LINE = '#E5E7EB';
-const BOX_BG = '#F3F4F6';
-const BOX_BORDER = '#D1D5DB';
 
 function flash(message: string) {
   useNotificationStore.getState().flash(message);
@@ -69,7 +59,7 @@ function flash(message: string) {
 
 export default function StoryHideFrom() {
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ photoUri?: string; from?: string }>();
+  const params = useLocalSearchParams<{ from?: string }>();
   const from =
     params.from === 'settings'
       ? 'settings'
@@ -84,10 +74,6 @@ export default function StoryHideFrom() {
   const hiddenFrom = useSettingsStore((state) => state.hideStoryFrom);
   const setAudienceMember = useSettingsStore((state) => state.setStoryAudienceMember);
 
-  const [pickedPhoto, setPickedPhoto] = useState<string | null>(null);
-  const userSelectedPhoto =
-    pickedPhoto ??
-    (typeof params.photoUri === 'string' && params.photoUri ? params.photoUri : null);
   const [query, setQuery] = useState('');
 
   const people = useMemo(() => {
@@ -111,24 +97,6 @@ export default function StoryHideFrom() {
     // Back returns to Who Can See Your Story, never the feed.
     if (from !== 'settings' && router.canGoBack()) router.back();
     else router.replace('/story/audience' as never);
-  };
-
-  const pickPhoto = async () => {
-    try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) {
-        flash('Allow photo access to pick a photo.');
-        return;
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images', 'videos'],
-        quality: 0.9,
-      });
-      if (result.canceled || !result.assets[0]) return;
-      setPickedPhoto(result.assets[0].uri);
-    } catch {
-      flash('Could not open the gallery.');
-    }
   };
 
   const onToggleHidden = async (username: string) => {
@@ -185,22 +153,6 @@ export default function StoryHideFrom() {
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
-        {/* Empty user photo placeholder; tap opens the phone gallery picker */}
-        <Pressable
-          style={styles.photoBox}
-          onPress={() => void pickPhoto()}
-          accessibilityRole="button"
-          accessibilityLabel="Pick a photo from your gallery">
-          {userSelectedPhoto ? (
-            <Image source={{ uri: userSelectedPhoto }} style={styles.userPhoto} resizeMode="cover" />
-          ) : (
-            <View style={styles.emptyPhoto} pointerEvents="none">
-              <Ionicons name="camera-outline" size={58} color={BOX_BORDER} />
-              <Text style={styles.emptyText}>{'USER PHOTO WILL\nGO HERE - EMPTY'}</Text>
-            </View>
-          )}
-        </Pressable>
-
         {/* Info box: These people won't be able to see your stories. */}
         <View style={styles.infoBox}>
           <Ionicons name="eye-off" size={24} color={RED} />
@@ -309,37 +261,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingBottom: 20,
   },
-  photoBox: {
-    marginTop: 6,
-    height: 190,
-    borderRadius: 16,
-    backgroundColor: BOX_BG,
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderColor: BOX_BORDER,
-    overflow: 'hidden',
-  },
-  userPhoto: {
-    width: '100%',
-    height: '100%',
-  },
-  emptyPhoto: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    paddingHorizontal: 16,
-  },
-  emptyText: {
-    color: GRAY,
-    fontSize: 17,
-    lineHeight: 24,
-    letterSpacing: 0.5,
-    textAlign: 'center',
-    fontFamily: fonts2026.sans,
-  },
   infoBox: {
-    marginTop: 14,
+    marginTop: 6,
     minHeight: 64,
     borderRadius: 16,
     backgroundColor: INFO_BG,

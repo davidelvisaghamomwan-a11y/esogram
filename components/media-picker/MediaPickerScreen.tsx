@@ -1,4 +1,5 @@
 import { STORY_VIDEO_SECONDS, storyCutNotice, storyDuration } from '@/lib/media/storyCut';
+import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media/optimize';
 import { exportStoryCut } from '@/lib/media/exportStoryCut';
 /**
  * MediaPickerScreen — the one layout Story, Reel and Post share.
@@ -650,10 +651,25 @@ export function MediaPickerScreen({ kind }: Props) {
         if (isVideo && !(item.duration > 0)) throw new Error('Could not read this video’s duration.');
         const cut = isVideo && item.duration > STORY_VIDEO_SECONDS ? await exportStoryCut(item.uri, STORY_VIDEO_SECONDS) : undefined;
         release = cut?.release;
+        // Quick publish skips the editor, so compress the clip here before it goes to R2.
+        let storyVideo = isVideo ? cut?.uri ?? item.uri : undefined;
+        if (storyVideo) {
+          const optimized = await optimizeMedia({
+            uri: storyVideo,
+            kind: 'video',
+            fileName: item.fileName ?? `story-${Date.now()}.mp4`,
+            mimeType: item.mimeType ?? 'video/mp4',
+            width: item.width,
+            height: item.height,
+            fileSize: item.fileSize ?? null,
+            durationMs: Math.round(Math.min(item.duration, STORY_VIDEO_SECONDS) * 1000),
+          }, DEFAULT_QUALITY);
+          storyVideo = optimized.media.uri;
+        }
         result = await store.addStory({
           kind: isVideo ? (tab === 'boomerang' ? 'boomerang' : 'video') : 'photo',
           image: item.thumbnail ?? item.uri,
-          video: isVideo ? cut?.uri ?? item.uri : undefined,
+          video: storyVideo,
           durationMs: Math.round(
             storyDuration(item.type, item.duration) * 1000
           ),

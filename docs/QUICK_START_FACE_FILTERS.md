@@ -99,7 +99,7 @@ See `docs/FACE_FILTER_STATUS.md` for full roadmap.
 # Test iOS
 npx expo run:ios
 
-# Test Android  
+# Test Android
 npx expo run:android
 
 # Type check

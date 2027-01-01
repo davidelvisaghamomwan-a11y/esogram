@@ -4,7 +4,7 @@
  */
 import type { NativeDetectedFace } from '@esogram/face-ar';
 
-export type MaskAnchor = 
+export type MaskAnchor =
   | 'eyes'           // Positioned between eyes (glasses, sunglasses)
   | 'forehead-chin'  // Spans from forehead to chin (bunny ears, hats)
   | 'nose-mouth'     // Around nose and mouth (masks, beards)
@@ -174,21 +174,21 @@ export function calculateMaskPosition(
   rotation: number;
 } {
   const { bounds } = face;
-  
+
   // Face position in container pixels
   const faceLeft = bounds.x * containerWidth;
   const faceTop = bounds.y * containerHeight;
   const faceWidth = bounds.width * containerWidth;
   const faceHeight = bounds.height * containerHeight;
-  
+
   // Base mask size relative to face
   let maskWidth = faceWidth * mask.widthFactor;
   let maskHeight = faceHeight * mask.heightFactor;
-  
+
   // Adjust position based on anchor point
   let centerX = faceLeft + faceWidth / 2;
   let centerY = faceTop + faceHeight / 2;
-  
+
   switch (mask.anchor) {
     case 'eyes':
       // Position at eye level
@@ -199,12 +199,12 @@ export function calculateMaskPosition(
         centerY = faceTop + faceHeight * 0.35; // Approximate eye level
       }
       break;
-      
+
     case 'forehead-chin':
       // Position above forehead
       centerY = faceTop + faceHeight * mask.verticalOffset;
       break;
-      
+
     case 'nose-mouth':
       // Position at nose/mouth level
       if (face.noseBase) {
@@ -213,20 +213,20 @@ export function calculateMaskPosition(
         centerY = faceTop + faceHeight * 0.6;
       }
       break;
-      
+
     case 'full-face':
       // Center on face
       break;
   }
-  
+
   // Apply offsets
   centerX += mask.horizontalOffset * faceWidth;
   centerY += mask.verticalOffset * faceHeight;
-  
+
   // Calculate final position (top-left corner)
   const left = centerX - maskWidth / 2;
   const top = centerY - maskHeight / 2;
-  
+
   return {
     left,
     top,

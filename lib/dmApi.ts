@@ -31,7 +31,7 @@ export type ThreadRow = {
   last_message_at: string | null;
   unread_count?: number;
   /** Latest message request state for this thread, when one exists. */
-  request?: { id: string; status: string; from_id?: string | null } | null;
+  request?: { id: string; status: string; from_id?: string | null; to_id?: string | null } | null;
   peer: { username?: string | null; avatar_url?: string | null } | null;
 };
 

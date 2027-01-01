@@ -22,7 +22,7 @@ import { fonts2026, fonts2026Assets } from '@/src/theme/fonts2026';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
-import { followersOf, profileStoreReady, useProfileStore } from '@/store/profileStore';
+import { followersOf, profileSessionReady, useProfileStore } from '@/store/profileStore';
 import { useVerifiedStore } from '@/store/verifiedStore';
 import { useStoryStore } from '@/store/storyStore';
 import { isStoryLive, liveStories } from '@/lib/storyNavigation';
@@ -115,6 +115,10 @@ const Home = () => {
   const hiddenPostIds = useFeedStore((state) => state.hiddenIds);
   const pendingDeleteIds = useFeedStore((state) => state.pendingDeleteIds);
   const captionEdits = useFeedStore((state) => state.captions);
+  const newestStorePost = useFeedStore((state) => {
+    const first = state.posts[0];
+    return first && state.lastPrepend?.id === first.id ? first : null;
+  });
   const staffAccess = useStaffStore((state) => state.hasAccess);
   const checkStaff = useStaffStore((state) => state.check);
   useEffect(() => {
@@ -128,6 +132,14 @@ const Home = () => {
   const canShowAds = staffAccess === true || (!isPremium && !adsRemoved);
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
+  // A post published in the background lands in the feed store while Home is
+  // already open. Show it at the top without a full refresh.
+  useEffect(() => {
+    const newest = newestStorePost;
+    if (!newest || newest.author?.username !== me) return;
+    if (hiddenPostIds.includes(newest.id) || pendingDeleteIds.includes(newest.id)) return;
+    setPosts((current) => (current.some((post) => post.id === newest.id) ? current : [newest, ...current]));
+  }, [newestStorePost, me, hiddenPostIds, pendingDeleteIds]);
   const suggestionOwnerId = users[me]?.id;
   useEffect(() => {
     let active = true;
@@ -163,7 +175,7 @@ const Home = () => {
   const unreadMessages = useMemo(
     () =>
       threads
-        .filter((thread) => !thread.archived && !thread.request)
+        .filter((thread) => !thread.archived && !(thread.request && thread.requestIncoming !== false))
         .reduce((sum, thread) => sum + (thread.unread || 0), 0),
     [threads]
   );
@@ -301,7 +313,7 @@ const Home = () => {
         author: {
           id: username,
           username,
-          avatar: users[username]?.avatar ?? latest.image ?? '',
+          avatar: users[username]?.avatar ?? latest.avatarUrl ?? latest.image ?? '',
         },
         image: latest.image,
         createdAt: latest.createdAt,
@@ -539,6 +551,15 @@ const Home = () => {
       const safeStories = Array.isArray(storyPage?.stories) ? storyPage.stories.filter((story) => story && typeof story.id === 'string' && story.author && typeof story.author.username === 'string') : [];
       const filtered = safePosts.filter((post) => !hiddenPostIds.includes(post.id));
       let nextPosts = filtered;
+      // A background upload may finish while this page is loading. Keep that
+      // just-published post at the top instead of overwriting it.
+      const lastPrepend = useFeedStore.getState().lastPrepend;
+      const justPosted = lastPrepend
+        ? useFeedStore.getState().posts.find((post) => post.id === lastPrepend.id)
+        : null;
+      if (justPosted && justPosted.author?.username === me && !hiddenPostIds.includes(justPosted.id) && !pendingDeleteIds.includes(justPosted.id) && !nextPosts.some((post) => post.id === justPosted.id)) {
+        nextPosts = [justPosted, ...nextPosts];
+      }
       const focusId = feedView === 'forYou' ? focusTargetRef.current : null;
       let appliedFocus = false;
       if (focusId) {
@@ -759,7 +780,7 @@ const Home = () => {
   // accounts from the Worker, never a hard-coded list.
   useEffect(() => {
     let alive = true;
-    profileStoreReady
+    profileSessionReady()
       .then(() => {
         if (!alive) return null;
         const state = useProfileStore.getState();
@@ -1267,7 +1288,7 @@ const Home = () => {
             <Ionicons
               name={unreadNotifications > 0 ? 'heart' : 'heart-outline'}
               size={28}
-              color={theme.heartAccent}
+              color={theme.text}
             />
             {unreadNotifications > 0 ? (
               <View style={[styles.badge, { backgroundColor: theme.heartAccent }]}>
@@ -1327,11 +1348,11 @@ const Home = () => {
           setTimeout(() => listRef.current?.scrollToIndex({ index, animated: true }), 300);
         }}
         keyExtractor={(item) => item.id}
-        showsVerticalScrollIndicator={false}
+        showsVerticalScrollIndicator={desktopWeb}
         windowSize={5}
         maxToRenderPerBatch={4}
         initialNumToRender={4}
-        removeClippedSubviews
+        removeClippedSubviews={Platform.OS !== 'web'}
         // Ad videos measure their place in the window on every scroll.
         onScroll={(event) => {
           homeScrollOffset.current = event.nativeEvent.contentOffset.y;
@@ -1700,9 +1721,10 @@ const styles = StyleSheet.create({
   menuTitleActive: { fontWeight: '700' },
   list: {
     flex: 1,
+    minHeight: 0,
   },
-  feedRow: { flex: 1 },
-  webFeedRow: { flex: 1, flexDirection: 'row', justifyContent: 'center', alignItems: 'stretch' },
+  feedRow: { flex: 1, minHeight: 0 },
+  webFeedRow: { flex: 1, minHeight: 0, flexDirection: 'row', justifyContent: 'center', alignItems: 'stretch', overflow: 'hidden' },
   webFeedList: { flexGrow: 1, flexShrink: 1 },
   listContent: {
     flexGrow: 1,

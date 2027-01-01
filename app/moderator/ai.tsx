@@ -1,8 +1,10 @@
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { apiRequest } from '@/lib/api';
+import { ModeratorBackground } from '@/components/ModeratorBackground';
+import { ModeratorHeader } from '@/components/ModeratorHeader';
 import { API_BASE_URL } from '@/lib/config';
 import { loadSession } from '@/lib/session';
 import { useTheme } from '@/lib/theme';
@@ -26,7 +28,6 @@ type AiItem = {
 
 export default function AiModerationScreen() {
   const theme = useTheme();
-  const router = useRouter();
   const [items, setItems] = useState<AiItem[]>([]);
   const [active, setActive] = useState(false);
   const [configured, setConfigured] = useState(false);
@@ -90,9 +91,9 @@ export default function AiModerationScreen() {
 
   return (
     <SafeAreaView style={[s.screen, { backgroundColor: theme.background }]}>
+      <ModeratorBackground />
       <ScrollView contentContainerStyle={s.content}>
-        <Pressable onPress={() => router.back()}><Text style={{ color: theme.accent, fontWeight: '800' }}>‹ Back to Moderator Center</Text></Pressable>
-        <Text style={[s.title, { color: theme.text }]}>AI content moderation</Text>
+        <ModeratorHeader title="AI content moderation" />
         <Text style={[s.subtitle, { color: theme.textMuted }]}>Images and video post covers are scanned before publication when scanning is active. Uploaded videos are not scanned. Review uncertain detections and high-confidence blocks here.</Text>
         <View style={[s.status, { backgroundColor: theme.surface, borderColor: theme.border }]}>
           <Text style={[s.statusTitle, { color: theme.text }]}>{active ? 'AI scanning is active' : 'AI scanning is not active'}</Text>

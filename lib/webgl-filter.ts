@@ -18,10 +18,10 @@ const VERTEX_SHADER = `
 const FRAGMENT_SHADER = `
   precision mediump float;
   varying vec2 vUv;
-  
+
   uniform sampler2D uTexture;
   uniform vec2 uResolution;
-  
+
   // Filter params
   uniform float uBrightness;
   uniform float uContrast;
@@ -33,30 +33,30 @@ const FRAGMENT_SHADER = `
   uniform float uGrayscale;
   uniform vec3 uTintColor;
   uniform float uTintIntensity;
-  
+
   // Beauty params
   uniform float uSkinSmoothness;
   uniform float uWhitening;
   uniform float uEyeEnlargement;
   uniform float uFaceSlimming;
-  
+
   // Face bounds (normalized 0-1)
   uniform vec4 uFaceBounds; // x, y, width, height
   uniform float uHasFace;
-  
+
   vec3 adjustBrightness(vec3 color, float amount) {
     return color + amount;
   }
-  
+
   vec3 adjustContrast(vec3 color, float amount) {
     return vec3(0.5) + (color - vec3(0.5)) * amount;
   }
-  
+
   vec3 adjustSaturation(vec3 color, float amount) {
     float gray = dot(color, vec3(0.299, 0.587, 0.114));
     return mix(vec3(gray), color, amount);
   }
-  
+
   vec3 adjustWarmth(vec3 color, float amount) {
     if (amount > 0.0) {
       color.r += amount * 0.1;
@@ -69,7 +69,7 @@ const FRAGMENT_SHADER = `
     }
     return color;
   }
-  
+
   vec3 applySepia(vec3 color, float amount) {
     vec3 sepia = vec3(
       dot(color, vec3(0.393, 0.769, 0.189)),
@@ -78,34 +78,34 @@ const FRAGMENT_SHADER = `
     );
     return mix(color, sepia, amount);
   }
-  
+
   vec3 applyGrayscale(vec3 color, float amount) {
     float gray = dot(color, vec3(0.299, 0.587, 0.114));
     return mix(color, vec3(gray), amount);
   }
-  
+
   vec3 applyFade(vec3 color, float amount) {
     return mix(color, vec3(1.0), amount * 0.3);
   }
-  
+
   vec3 applyTint(vec3 color, vec3 tint, float intensity) {
     return mix(color, tint, intensity);
   }
-  
+
   float applyVignette(vec2 uv, float amount) {
     vec2 center = uv - 0.5;
     float dist = length(center);
     return 1.0 - smoothstep(0.3, 0.8, dist) * amount;
   }
-  
+
   // Skin smoothing - Gaussian blur approximation
   vec3 smoothSkin(vec3 color, vec2 uv, float amount) {
     if (amount < 0.01) return color;
-    
+
     vec2 texel = 1.0 / uResolution;
     vec3 result = vec3(0.0);
     float weight = 0.0;
-    
+
     // 5x5 Gaussian kernel
     for (int x = -2; x <= 2; x++) {
       for (int y = -2; y <= 2; y++) {
@@ -114,38 +114,38 @@ const FRAGMENT_SHADER = `
         weight += w;
       }
     }
-    
+
     vec3 blurred = result / weight;
     return mix(color, blurred, amount);
   }
-  
+
   // Whitening - brighten midtones
   vec3 whitenSkin(vec3 color, float amount) {
     if (amount < 0.01) return color;
-    
+
     // Brighten midtones more than highlights/shadows
     vec3 brightened = color + vec3(amount * 0.15);
-    
+
     // Reduce saturation slightly for skin-like appearance
     float gray = dot(brightened, vec3(0.299, 0.587, 0.114));
     brightened = mix(vec3(gray), brightened, 1.0 - amount * 0.2);
-    
+
     return mix(color, brightened, amount);
   }
-  
+
   // Check if pixel is within face bounds
   bool isInFace(vec2 uv) {
     if (uHasFace < 0.5) return false;
     return uv.x >= uFaceBounds.x && uv.x <= uFaceBounds.x + uFaceBounds.z &&
            uv.y >= uFaceBounds.y && uv.y <= uFaceBounds.y + uFaceBounds.w;
   }
-  
+
   void main() {
     vec4 texColor = texture2D(uTexture, vUv);
     vec3 color = texColor.rgb;
-    
+
     bool inFace = isInFace(vUv);
-    
+
     // Apply basic filters (entire image)
     color = adjustBrightness(color, uBrightness - 1.0);
     color = adjustContrast(color, uContrast);
@@ -155,17 +155,17 @@ const FRAGMENT_SHADER = `
     color = applyGrayscale(color, uGrayscale);
     color = applyFade(color, uFade);
     color = applyTint(color, uTintColor, uTintIntensity);
-    
+
     // Apply beauty effects (face region only)
     if (inFace) {
       color = smoothSkin(color, vUv, uSkinSmoothness);
       color = whitenSkin(color, uWhitening);
     }
-    
+
     // Apply vignette
     float vignette = applyVignette(vUv, uVignette);
     color *= vignette;
-    
+
     gl_FragColor = vec4(color, texColor.a);
   }
 `;
@@ -192,7 +192,7 @@ export function initWebGLFilter(canvas: HTMLCanvasElement): WebGLFilterContext |
   // Create program
   const program = gl.createProgram();
   if (!program) return null;
-  
+
   gl.attachShader(program, vertexShader);
   gl.attachShader(program, fragmentShader);
   gl.linkProgram(program);
@@ -227,7 +227,7 @@ export function initWebGLFilter(canvas: HTMLCanvasElement): WebGLFilterContext |
     'uSkinSmoothness', 'uWhitening', 'uEyeEnlargement', 'uFaceSlimming',
     'uFaceBounds', 'uHasFace',
   ];
-  
+
   for (const name of uniformNames) {
     const loc = gl.getUniformLocation(program, name);
     if (loc) uniforms[name] = loc;
@@ -239,7 +239,7 @@ export function initWebGLFilter(canvas: HTMLCanvasElement): WebGLFilterContext |
 function compileShader(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader | null {
   const shader = gl.createShader(type);
   if (!shader) return null;
-  
+
   gl.shaderSource(shader, source);
   gl.compileShader(shader);
 
@@ -280,7 +280,7 @@ export function applyFilterWithWebGL(
   // Set filter uniforms
   gl.uniform1i(uniforms.uTexture, 0);
   gl.uniform2f(uniforms.uResolution, canvas.width, canvas.height);
-  
+
   gl.uniform1f(uniforms.uBrightness, params.brightness);
   gl.uniform1f(uniforms.uContrast, params.contrast);
   gl.uniform1f(uniforms.uSaturation, params.saturation);
@@ -289,7 +289,7 @@ export function applyFilterWithWebGL(
   gl.uniform1f(uniforms.uFade, params.fade);
   gl.uniform1f(uniforms.uSepia, params.sepia);
   gl.uniform1f(uniforms.uGrayscale, params.grayscale);
-  
+
   // Convert hex tint to RGB
   const tintColor = hexToRgb(params.tintColor);
   gl.uniform3f(uniforms.uTintColor, tintColor[0], tintColor[1], tintColor[2]);

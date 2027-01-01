@@ -3,7 +3,6 @@ import {
   LayoutChangeEvent,
   NativeEventEmitter,
   NativeModules,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -23,8 +22,13 @@ import {
   type SkCanvas,
   type SkPath,
 } from "@shopify/react-native-skia";
-import { Delegate, RunningMode } from "react-native-mediapipe";
 import { useSharedValue } from "react-native-worklets-core";
+
+// Match react-native-mediapipe's Delegate.GPU and RunningMode.LIVE_STREAM
+// values without importing the package root, which initializes a frame
+// processor plugin at module load time and throws when it is unavailable.
+const GPU_DELEGATE = 1;
+const LIVE_STREAM_MODE = 2;
 import {
   FACE_OVAL_INDICES,
   INNER_LIPS_INDICES,
@@ -61,16 +65,25 @@ interface FaceLandmarkDetectionNative {
     minFacePresenceConfidence: number,
     minTrackingConfidence: number,
     model: string,
-    delegate: Delegate,
-    runningMode: RunningMode,
+    delegate: number,
+    runningMode: number,
   ) => Promise<number>;
   releaseDetector: (handle: number) => Promise<boolean>;
 }
 
-const faceLandmarkPlugin = VisionCameraProxy.initFrameProcessorPlugin(
-  "faceLandmarkDetection",
-  {},
-);
+let faceLandmarkPlugin:
+  | ReturnType<typeof VisionCameraProxy.initFrameProcessorPlugin>
+  | undefined;
+try {
+  faceLandmarkPlugin = VisionCameraProxy.initFrameProcessorPlugin(
+    "faceLandmarkDetection",
+    {},
+  );
+} catch {
+  // Frame processors are unavailable (for example in Expo Go). The camera
+  // preview must still render without the AR overlay.
+  faceLandmarkPlugin = undefined;
+}
 
 function buildClosedPath(points: Point2D[]): SkPath | null {
   "worklet";
@@ -156,6 +169,7 @@ export function BeautyCameraScreen({
   const blushOpacityVal = useSharedValue(blushOpacity);
   const landmarksVal = useSharedValue<NormalizedLandmark[] | null>(landmarks);
   const detectorHandleVal = useSharedValue<number | null>(null);
+  const lastDetectionAtVal = useSharedValue(0);
 
   smoothingVal.value = smoothing;
   lipstickOpacityVal.value = lipstickOpacity;
@@ -163,10 +177,9 @@ export function BeautyCameraScreen({
   blushOpacityVal.value = blushOpacity;
 
   useEffect(() => {
-    if (landmarks) {
-      landmarksVal.value = landmarks;
-    }
-  }, [landmarks, landmarksVal]);
+    landmarksVal.value = landmarks ?? null;
+    lastDetectionAtVal.value = 0;
+  }, [landmarks, landmarksVal, lastDetectionAtVal]);
 
   useEffect(() => {
     const nativeModule = NativeModules.FaceLandmarkDetection as
@@ -180,17 +193,27 @@ export function BeautyCameraScreen({
       NativeModules.FaceLandmarkDetection,
     );
 
-    const sub = emitter.addListener(
-      "onResults",
-      (event: {
-        handle: number;
-        results?: Array<{ faceLandmarks?: NormalizedLandmark[][] }>;
-      }) => {
-        if (activeHandle !== undefined && event.handle !== activeHandle) {
+    const handleResults = (event: {
+      handle: number;
+      results?: Array<{ faceLandmarks?: NormalizedLandmark[][] }>;
+    }) => {
+      if (activeHandle === undefined || event.handle !== activeHandle) {
+        return;
+      }
+      const firstFace = event.results?.[0]?.faceLandmarks?.[0] ?? null;
+      lastDetectionAtVal.value = Date.now();
+      landmarksVal.value = firstFace;
+    };
+
+    const sub = emitter.addListener("onResults", handleResults);
+    const errorSub = emitter.addListener(
+      "onError",
+      (event: { handle: number }) => {
+        if (activeHandle === undefined || event.handle !== activeHandle) {
           return;
         }
-        const firstFace = event.results?.[0]?.faceLandmarks?.[0] ?? null;
-        landmarksVal.value = firstFace;
+        lastDetectionAtVal.value = Date.now();
+        landmarksVal.value = null;
       },
     );
 
@@ -201,8 +224,8 @@ export function BeautyCameraScreen({
         0.5,
         0.5,
         MODEL_FILENAME,
-        Delegate.GPU,
-        RunningMode.LIVE_STREAM,
+        GPU_DELEGATE,
+        LIVE_STREAM_MODE,
       )
       .then((handle) => {
         if (cancelled) {
@@ -210,6 +233,7 @@ export function BeautyCameraScreen({
           return;
         }
         activeHandle = handle;
+        lastDetectionAtVal.value = Date.now();
         detectorHandleVal.value = handle;
       })
       .catch(() => {
@@ -219,12 +243,15 @@ export function BeautyCameraScreen({
     return () => {
       cancelled = true;
       sub.remove();
+      errorSub.remove();
       detectorHandleVal.value = null;
+      landmarksVal.value = null;
+      lastDetectionAtVal.value = 0;
       if (activeHandle !== undefined) {
         nativeModule.releaseDetector(activeHandle).catch(() => {});
       }
     };
-  }, [detectorHandleVal, landmarksVal]);
+  }, [detectorHandleVal, landmarksVal, lastDetectionAtVal]);
 
   const skinEffect = useMemo(() => getSkinSmoothingEffect(), []);
 
@@ -245,10 +272,13 @@ export function BeautyCameraScreen({
       return;
     }
 
+    // Landmarks are normalized to the same camera frame that frame.render()
+    // draws. VisionCamera mirrors iOS front frames by default, while Android
+    // frame-processor buffers are not mirrored, so do not flip again here.
     const opts = {
       width,
       height,
-      mirror: Platform.OS === "android",
+      mirror: false,
       rotationDegrees: 0 as const,
     };
 
@@ -307,6 +337,13 @@ export function BeautyCameraScreen({
 
       renderSource(paint);
       canvas.restore();
+      paint.dispose();
+      imageFilter.dispose();
+      builder.dispose();
+      leftEyePath?.dispose();
+      rightEyePath?.dispose();
+      leftBrowPath?.dispose();
+      rightBrowPath?.dispose();
     }
 
     // 2. Soft radial-gradient blush on left & right cheeks
@@ -322,16 +359,17 @@ export function BeautyCameraScreen({
         const radius = Math.max(cheek.radiusX, cheek.radiusY);
         const blushPaint = Skia.Paint();
         blushPaint.setAlphaf(blushOpacityVal.value * 0.55);
-        blushPaint.setShader(
-          Skia.Shader.MakeRadialGradient(
-            cheek.center,
-            radius,
-            [Skia.Color(BLUSH_COLOR), Skia.Color("rgba(240,128,128,0)")],
-            [0, 1],
-            TileMode.Clamp,
-          ),
+        const blushShader = Skia.Shader.MakeRadialGradient(
+          cheek.center,
+          radius,
+          [Skia.Color(BLUSH_COLOR), Skia.Color("rgba(240,128,128,0)")],
+          [0, 1],
+          TileMode.Clamp,
         );
+        blushPaint.setShader(blushShader);
         canvas.drawCircle(cheek.center.x, cheek.center.y, radius, blushPaint);
+        blushPaint.dispose();
+        blushShader.dispose();
       }
     }
 
@@ -349,7 +387,12 @@ export function BeautyCameraScreen({
       }
       canvas.drawPath(outerLipsPath, lipPaint);
       canvas.restore();
+      lipPaint.dispose();
     }
+
+    faceOvalPath?.dispose();
+    outerLipsPath?.dispose();
+    innerLipsPath?.dispose();
   };
 
   const frameProcessor = useSkiaFrameProcessor(
@@ -362,7 +405,23 @@ export function BeautyCameraScreen({
         faceLandmarkPlugin.call(frame, { detectorHandle: handle });
       }
 
-      renderBeautyEffects(frame, frame.width, frame.height, (paint) => {
+      // Android's MediaPipe live stream emits no event when the face is lost,
+      // so clear stale landmarks after a short timeout.
+      if (
+        landmarksVal.value !== null &&
+        lastDetectionAtVal.value > 0 &&
+        Date.now() - lastDetectionAtVal.value > 500
+      ) {
+        landmarksVal.value = null;
+      }
+
+      const isLandscape =
+        frame.orientation === "landscape-left" ||
+        frame.orientation === "landscape-right";
+      const width = isLandscape ? frame.height : frame.width;
+      const height = isLandscape ? frame.width : frame.height;
+
+      renderBeautyEffects(frame, width, height, (paint) => {
         frame.render(paint);
       });
     },
@@ -404,6 +463,7 @@ export function BeautyCameraScreen({
         style={StyleSheet.absoluteFill}
         device={device}
         isActive
+        pixelFormat="rgb"
         frameProcessor={frameProcessor}
       />
 

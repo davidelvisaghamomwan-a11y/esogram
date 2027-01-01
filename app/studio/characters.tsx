@@ -1,24 +1,37 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import { ApiError } from '@/lib/api';
-import { aiCharacters, type AiAdminFollowCheck, type AiCharacter, type AiCharacterEntry, type CharacterComment, type HighlightAdminCharacter, type HighlightAdminEntry, type HighlightCheckResult, type InstagramImportJob, type InstagramImportProfile, type ManagedAiCharacter, type ScheduledAiFolder, type ScheduledAiPost } from '@/lib/aiCharactersApi';
+import { aiCharacters, type AiAdminFollowCheck, type AiCharacter, type AiCharacterEntry, type CharacterComment, type HighlightAdminCharacter, type HighlightAdminEntry, type HighlightCheckResult, type InstagramImportJob, type InstagramImportProfile, type ManagedAiCharacter, type ScheduledAiFolder, type ScheduledAiPost, type GoogleDriveFolder, type GoogleDriveFile, type GoogleDriveConnection } from '@/lib/aiCharactersApi';
 import { defaultLocalSchedule, localScheduleToIso } from '@/lib/aiSchedule';
 import { confirm } from '@/utils/confirm';
 import { goBack } from '@/utils/navigation';
 import { pickMedia, toPickedMedia, validateMedia, type PickedMedia } from '@/lib/uploads';
 import { cancelAiUpload, enqueueAiPost, resumeAiUploads, retryAiUpload } from '@/lib/aiUploadQueue';
 import { useAiUploadStore } from '@/store/aiUploadStore';
+import { useStaffStore } from '@/store/staffStore';
 import { AiCharacterPostBrowser } from '@/components/AiCharacterPostBrowser';
+import { BulkScheduleCard } from '@/components/ai/BulkScheduleCard';
 import { groupCharacterProfiles, isCharacterFolderOpen, toggleOpenCharacterFolder } from '@/lib/characterProfileFolders';
+import type { BulkCharacterTarget } from '@/lib/aiBulkSchedule';
 import { parseInstagramProfileInputs } from '@/lib/instagramProfileInput';
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Try again.';
+
+function IconTile({ name, colors }: { name: keyof typeof Ionicons.glyphMap; colors: [string, string] }) {
+  const theme = useTheme();
+  return (
+    <LinearGradient colors={colors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.iconTile}>
+      <Ionicons name={name} size={22} color={theme.overlayText} />
+    </LinearGradient>
+  );
+}
 
 type ImportResolverInfo = { serpApi: boolean; apify: boolean; galleryDl: boolean; instaloader?: boolean };
 type InstagramImportBatchItem = {
@@ -33,7 +46,7 @@ type InstagramImportBatchItem = {
 
 type CenterTab = 'home' | 'characters' | 'posts' | 'create';
 type PostsSection = 'posts' | 'schedule' | 'highlights';
-type CreateSection = 'character' | 'compose';
+type CreateSection = 'character' | 'compose' | 'import-progress' | 'import-success';
 const STAFF_TABS: { key: CenterTab; label: string }[] = [
   { key: 'home', label: 'Home' },
   { key: 'characters', label: 'Characters' },
@@ -51,6 +64,7 @@ const CREATE_SECTIONS: { key: CreateSection; label: string }[] = [
 ];
 
 export default function AiCharactersScreen() {
+  const insets = useSafeAreaInsets();
   const theme = useTheme();
   const { gutter, contentMax, safeBottom } = useLayout();
   const [characters, setCharacters] = useState<AiCharacter[]>([]);
@@ -62,6 +76,23 @@ export default function AiCharactersScreen() {
   const [createSection, setCreateSection] = useState<CreateSection>('character');
   const [openDetails, setOpenDetails] = useState<Record<string, boolean>>({});
   const [importOpen, setImportOpen] = useState(false);
+  const [googleDrive, setGoogleDrive] = useState<GoogleDriveConnection>({ connected: false, email: null, connectedAt: null });
+  const [googleDriveFolders, setGoogleDriveFolders] = useState<GoogleDriveFolder[]>([]);
+  const [googleDriveFiles, setGoogleDriveFiles] = useState<GoogleDriveFile[]>([]);
+  const [googleDriveCompletedFileIds, setGoogleDriveCompletedFileIds] = useState<string[]>([]);
+  const [googleDriveParent, setGoogleDriveParent] = useState<{ id: string; name: string } | null>(null);
+  const [googleDriveLoading, setGoogleDriveLoading] = useState(false);
+  const [googleDrivePreview, setGoogleDrivePreview] = useState<GoogleDriveFile | null>(null);
+  const [googleDriveChoosingCharacter, setGoogleDriveChoosingCharacter] = useState(false);
+  const [googleDriveAttaching, setGoogleDriveAttaching] = useState(false);
+  const [googleDriveAttachingCharacterId, setGoogleDriveAttachingCharacterId] = useState('');
+  const [googleDriveAttached, setGoogleDriveAttached] = useState<{ characterId: string; characterName: string; mediaKey: string; mediaKeys?: string[]; mimeType: string; fileName: string; size: number; originalSize: number } | null>(null);
+  const [googleDriveSelectMode, setGoogleDriveSelectMode] = useState(false);
+  const [googleDriveSelected, setGoogleDriveSelected] = useState<GoogleDriveFile[]>([]);
+  const [googleDriveBatch, setGoogleDriveBatch] = useState<GoogleDriveFile[]>([]);
+  const [googleDriveCaption, setGoogleDriveCaption] = useState('');
+  const [googleDriveScheduleEnabled, setGoogleDriveScheduleEnabled] = useState(false);
+
   const [adminFollowOpen, setAdminFollowOpen] = useState(false);
   const [posts, setPosts] = useState<AiCharacterEntry[]>([]);
   const [next, setNext] = useState<string | null>(null);
@@ -117,6 +148,8 @@ export default function AiCharactersScreen() {
   const [notice, setNotice] = useState('');
   const uploadJobs = useAiUploadStore((state) => state.jobs);
   const completedUploads = useAiUploadStore((state) => state.completedTick);
+  const staffAccess = useStaffStore((state) => state.hasAccess);
+  const checkStaff = useStaffStore((state) => state.check);
   const uploadsSeen = useRef(0);
   const lock = useRef(true);
   const scroll = useRef<ScrollView>(null);
@@ -131,7 +164,13 @@ export default function AiCharactersScreen() {
   const effectiveTab: CenterTab = managed === null ? 'posts' : tab;
   const staffPosts = effectiveTab === 'posts' && managed !== null && postsSection === 'posts';
   const isStaff = managed !== null;
+  const isImportScreen = effectiveTab === 'create' && (createSection === 'import-progress' || createSection === 'import-success');
   const filterCharacters: (AiCharacter & { active?: number | boolean })[] = managed ?? characters;
+  const bulkCharacters: BulkCharacterTarget[] = useMemo(
+    () => (managed ?? []).map((character) => ({ id: character.id, name: character.name, bio: character.bio })),
+    [managed]
+  );
+
   const characterFolders = useMemo(
     () => groupCharacterProfiles(managed ?? [], characterSearch),
     [managed, characterSearch]
@@ -181,6 +220,125 @@ export default function AiCharactersScreen() {
     }
   }, []);
 
+  const refreshGoogleDrive = useCallback(async () => {
+    const status = await aiCharacters.googleDriveStatus();
+    setGoogleDrive(status);
+    if (!status.connected) {
+      setGoogleDriveFolders([]);
+      setGoogleDriveFiles([]);
+      setGoogleDriveParent(null);
+      return;
+    }
+    const [result, media] = await Promise.all([aiCharacters.googleDriveFolders(), aiCharacters.googleDriveFiles()]);
+    setGoogleDriveFolders(Array.isArray(result.folders) ? result.folders : []);
+    setGoogleDriveFiles(Array.isArray(media.files) ? media.files : []);
+    setGoogleDriveParent(null);
+  }, []);
+
+  const loadGoogleDriveFolders = useCallback(async (parentId?: string, parentName?: string) => {
+    setGoogleDriveLoading(true);
+    try {
+      const [result, media] = await Promise.all([aiCharacters.googleDriveFolders(parentId), aiCharacters.googleDriveFiles(parentId)]);
+      setGoogleDriveFolders(Array.isArray(result.folders) ? result.folders : []);
+      setGoogleDriveFiles(Array.isArray(media.files) ? media.files : []);
+      setGoogleDriveParent(parentId ? { id: parentId, name: parentName || 'Folder' } : null);
+    } finally {
+      setGoogleDriveLoading(false);
+    }
+  }, []);
+
+  const connectGoogleDrive = useCallback(async () => {
+    const result = await aiCharacters.googleDriveConnect();
+    await Linking.openURL(result.authorizationUrl);
+  }, []);
+
+  const attachGoogleDriveFile = useCallback(async (character: ManagedAiCharacter) => {
+    const batch = googleDriveBatch.length > 1 ? googleDriveBatch : googleDrivePreview ? [googleDrivePreview] : [];
+    if (!batch.length || googleDriveAttaching) return;
+    setGoogleDriveAttaching(true);
+    setGoogleDriveAttachingCharacterId(character.id);
+    setError('');
+    setNotice('');
+    try {
+      const saved: { file: GoogleDriveFile; mediaKey: string; mimeType: string; size: number; originalSize: number }[] = [];
+      for (const file of batch) {
+        const result = await aiCharacters.googleDriveAttach(file.id, character.id);
+        if (!result.mediaKey) throw new Error(`Google Drive finished without returning the saved media file for ${file.name}. Please retry.`);
+        saved.push({ file, mediaKey: result.mediaKey, mimeType: result.mimeType || file.mimeType, size: Number(result.size ?? 0), originalSize: Number(result.originalSize ?? result.size ?? 0) });
+        setGoogleDriveCompletedFileIds((current) => current.includes(file.id) ? current : [...current, file.id]);
+      }
+      const isCarousel = saved.length > 1;
+      const totalSize = saved.reduce((sum, item) => sum + item.size, 0);
+      const totalOriginal = saved.reduce((sum, item) => sum + item.originalSize, 0);
+      setGoogleDriveAttached({
+        characterId: character.id, characterName: character.name, mediaKey: saved[0].mediaKey,
+        mediaKeys: isCarousel ? saved.map((item) => item.mediaKey) : undefined,
+        mimeType: saved[0].mimeType, fileName: isCarousel ? `Carousel (${saved.length} photos)` : saved[0].file.name,
+        size: totalSize, originalSize: totalOriginal,
+      });
+      setGoogleDriveChoosingCharacter(false);
+      const generated = await aiCharacters.draft({
+        kind: 'post', characterId: character.id,
+        brief: isCarousel
+          ? `Write a natural, engaging Esogram caption for a photo carousel of ${saved.length} attached photos. Do not claim details that cannot be established from the filenames. Return only the caption.`
+          : `Write a natural, engaging Esogram caption for the attached ${saved[0].file.mimeType.startsWith('video/') ? 'video' : 'photo'} named “${saved[0].file.name}”. Do not claim details that cannot be established from the filename. Return only the caption.`,
+      });
+      setGoogleDriveCaption(generated.draft);
+      const mb = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1);
+      setNotice(isCarousel
+        ? `${saved.length} photos compressed from ${mb(totalOriginal)} MB to ${mb(totalSize)} MB, then saved to Esogram for ${character.name} as one carousel. Review the caption before publishing.`
+        : `${saved[0].file.name} compressed from ${mb(totalOriginal)} MB to ${mb(totalSize)} MB, then saved to Esogram for ${character.name}. Review the caption before publishing.`);
+    } catch (problem) {
+      setError(message(problem));
+    } finally {
+      setGoogleDriveAttaching(false);
+      setGoogleDriveAttachingCharacterId('');
+    }
+  }, [googleDrivePreview, googleDriveBatch, googleDriveAttaching]);
+
+  const toggleGoogleDriveSelected = (file: GoogleDriveFile) => {
+    setGoogleDriveSelected((current) => {
+      if (current.some((item) => item.id === file.id)) return current.filter((item) => item.id !== file.id);
+      return current.length >= 10 ? current : [...current, file];
+    });
+  };
+
+  const openGoogleDriveCarousel = () => {
+    if (googleDriveSelected.length < 2) return;
+    setGoogleDriveBatch(googleDriveSelected);
+    setGoogleDrivePreview(googleDriveSelected[0]);
+    setGoogleDriveChoosingCharacter(false);
+  };
+
+  const publishGoogleDrivePost = async () => {
+    if (!googleDriveAttached) return;
+    const scheduledAt = googleDriveScheduleEnabled ? localScheduleToIso(scheduleDate, scheduleTime) : undefined;
+    if (googleDriveScheduleEnabled && !scheduledAt) throw new Error('Choose a valid future date and time.');
+    await aiCharacters.publishPrepared({
+      characterId: googleDriveAttached.characterId, body: googleDriveCaption.trim(),
+      ...(scheduledAt ? { scheduledAt } : {}),
+      ...(googleDriveAttached.mimeType.startsWith('video/') ? { videoKey: googleDriveAttached.mediaKey } : { mediaKeys: googleDriveAttached.mediaKeys ?? [googleDriveAttached.mediaKey] }),
+    });
+    const completed = googleDriveAttached;
+    setGoogleDriveAttached(null); setGoogleDrivePreview(null); setGoogleDriveChoosingCharacter(false); setGoogleDriveScheduleEnabled(false); setGoogleDriveBatch([]); setGoogleDriveSelected([]); setGoogleDriveSelectMode(false);
+    setPostsRevision((value) => value + 1);
+    await Promise.all([load().catch(() => {}), loadSchedule().catch(() => {})]);
+    setNotice(scheduledAt ? `${completed.fileName} is scheduled for ${new Date(scheduledAt).toLocaleString()}.` : `${completed.fileName} was published for ${completed.characterName}.`);
+  };
+
+  useEffect(() => {
+    if (!googleDrivePreview) setGoogleDriveBatch([]);
+  }, [googleDrivePreview]);
+
+  useEffect(() => {
+    if (managed === null) return;
+    void refreshGoogleDrive().catch(() => {});
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refreshGoogleDrive().catch(() => {});
+    });
+    return () => subscription.remove();
+  }, [managed, refreshGoogleDrive]);
+
   const refreshHighlights = useCallback(async () => {
     const result = await aiCharacters.highlightFolders();
     setHighlightFolders(Array.isArray(result.characters) ? result.characters : []);
@@ -204,17 +362,23 @@ export default function AiCharactersScreen() {
   }, []);
 
   useEffect(() => {
+    void checkStaff();
+  }, [checkStaff]);
+
+  useEffect(() => {
     if (isStaff && (effectiveTab === 'home' || (effectiveTab === 'posts' && postsSection === 'schedule'))) void loadSchedule();
   }, [effectiveTab, isStaff, postsSection, loadSchedule]);
 
   useEffect(() => {
+    // Only signed-in staff load characters, posts, schedules and uploads.
+    if (staffAccess !== true) return;
     void load().catch((problem) => setError(message(problem))).finally(() => {
       lock.current = false;
       setBusy(false);
     });
     // Continue any upload that was saved before the app closed.
     void resumeAiUploads();
-  }, [load]);
+  }, [load, staffAccess]);
 
   useEffect(() => {
     if (effectiveTab !== 'posts' || postsSection !== 'highlights' || managed === null) return;
@@ -299,9 +463,9 @@ export default function AiCharactersScreen() {
       </Pressable>
     );
   }
-  function input(label: string, value: string, change: (value: string) => void, maxLength: number, multiline = false) {
+  function input(label: string, value: string, change: (value: string) => void, maxLength: number, multiline = false, accessibilityLabel = label) {
     return (
-      <TextInput accessibilityLabel={label} placeholder={label} placeholderTextColor={theme.textMuted}
+      <TextInput accessibilityLabel={accessibilityLabel} placeholder={label} placeholderTextColor={theme.textMuted}
         editable={!busy} maxLength={maxLength} value={value} onChangeText={change} multiline={multiline}
         style={[styles.input, multiline && styles.multiline, { color: theme.text, borderColor: theme.border, backgroundColor: theme.background }]} />
     );
@@ -314,6 +478,8 @@ export default function AiCharactersScreen() {
       ? resumable.map((item) => ({ ...item }))
       : (parsed ?? []).map((item) => ({ input: item.input, username: item.username, status: 'pending' as const }));
     if (!batch.length) throw new Error('Enter at least one Instagram profile link.');
+    setCreateSection('import-progress');
+    goTab('create');
     const multi = batch.length > 1;
     const interrupted = (problem: unknown) => {
       if (problem instanceof ApiError && problem.status < 500) return problem;
@@ -374,7 +540,7 @@ export default function AiCharactersScreen() {
       } else {
         setInstagramProfile(null);
         try {
-          const started = await aiCharacters.startInstagramImport(item.input, true);
+          const started = await aiCharacters.startInstagramImport(item.input, true, true);
           job = started.job;
           profile = started.profile ?? job.profile ?? { username: item.username };
           characterId = started.character.id;
@@ -473,7 +639,8 @@ export default function AiCharactersScreen() {
       const failureText = failures.length ? ` Failed: ${failures.join(' | ')}` : '';
       setNotice(`${successText}${failureText}`);
     }
-    goPosts('posts');
+    setCreateSection('import-success');
+    goTab('create');
   }
 
   function resetComposer() {
@@ -742,7 +909,35 @@ export default function AiCharactersScreen() {
     </View>
   ) : null;
 
-  const tabs = managed === null ? [{ key: 'posts' as CenterTab, label: 'Posts' }] : STAFF_TABS;
+  if (staffAccess === null) {
+    return (
+      <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top', 'left', 'right']}>
+        <View style={[styles.content, { maxWidth: contentMax, padding: gutter }]}>
+          <ActivityIndicator accessibilityLabel="Checking access" color={theme.ai} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (staffAccess === false) {
+    return (
+      <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top', 'left', 'right']}>
+        <View style={[styles.content, { maxWidth: contentMax, padding: gutter }]}>
+          <View style={styles.row}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => goBack('/studio')} style={styles.back}>
+              <Text style={{ color: theme.text }}>Back</Text>
+            </Pressable>
+            <Text style={[styles.title, { color: theme.text }]}>AI Studio</Text>
+          </View>
+          <View style={[styles.card, { borderColor: theme.border, backgroundColor: theme.surface, alignItems: 'center', gap: 8, paddingVertical: 32 }]}>
+            <Ionicons name="lock-closed-outline" size={32} color={theme.textMuted} />
+            <Text style={{ color: theme.text, fontWeight: '700', fontSize: 16 }}>Staff only</Text>
+            <Text style={{ color: theme.textMuted, textAlign: 'center' }}>AI Character Studio is for Esogram administrators and moderators.</Text>
+          </View>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   function sectionChips<T extends string>(items: { key: T; label: string }[], current: T, pick: (key: T) => void) {
     return (
@@ -770,7 +965,7 @@ export default function AiCharactersScreen() {
           {!staffPosts ? <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => goBack('/studio')} style={styles.back}>
             <Text style={{ color: theme.text }}>Back</Text>
           </Pressable> : null}
-          <Text style={[styles.title, { color: theme.text }]}>AI Characters Center</Text>
+          <Text style={[styles.title, { color: theme.text }]}>AI Studio</Text>
         </View>
         {managed !== null ? (
           <View style={styles.row}>
@@ -785,28 +980,9 @@ export default function AiCharactersScreen() {
         {notice ? <Text accessibilityLiveRegion="polite" style={{ color: theme.text }}>{notice}</Text> : null}
         {!busy && !error && managed === null ? <Text style={{ color: theme.textMuted }}>Only Esogram administrators and moderators can create and manage characters.</Text> : null}
 
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.tabs}
-          accessibilityRole="tablist">
-          {tabs.map((item) => {
-            const chosen = effectiveTab === item.key;
-            return (
-              <Pressable key={item.key} accessibilityRole="tab" accessibilityState={{ selected: chosen }}
-                onPress={() => {
-                  if (item.key === 'create') goCreate(createSection);
-                  else if (item.key === 'posts') goPosts(postsSection);
-                  else goTab(item.key);
-                }}
-                style={[styles.tab, { borderColor: chosen ? theme.ai : theme.border, backgroundColor: chosen ? theme.aiSurface : theme.surface }]}>
-                <Text style={{ color: chosen ? theme.ai : theme.text, fontWeight: '700' }}>{item.label}</Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+
         {managed !== null && effectiveTab === 'posts' ? sectionChips(POSTS_SECTIONS, postsSection, goPosts) : null}
-        {managed !== null && effectiveTab === 'create' ? sectionChips(CREATE_SECTIONS, createSection, (key) => goCreate(key)) : null}
+        {managed !== null && effectiveTab === 'create' && (createSection === 'character' || createSection === 'compose') ? sectionChips(CREATE_SECTIONS, createSection, (key) => goCreate(key)) : null}
 
   </>;
 
@@ -830,36 +1006,50 @@ export default function AiCharactersScreen() {
       /> : null}
       {!staffPosts ? <ScrollView ref={scroll} keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.content, { maxWidth: contentMax, padding: gutter, paddingBottom: safeBottom + gutter + (managed !== null ? 76 : 0) }]}>
-        {header}
+        {!isImportScreen ? header : null}
 
         {effectiveTab === 'home' && managed !== null && (
           <>
+            <View style={styles.dashboardHero}>
+              <View style={styles.dashboardHeroTop}>
+                <View style={styles.dashboardEyebrow}><Ionicons name="sparkles" size={13} color="#FDE68A" /><Text style={styles.dashboardEyebrowText}>ESOGRAM · AI STUDIO</Text></View>
+                <View style={styles.dashboardLive}><View style={styles.dashboardLiveDot} /><Text style={styles.dashboardLiveText}>CONTROL CENTER</Text></View>
+              </View>
+              <Text style={styles.dashboardHeroTitle}>Your creative world,</Text>
+              <Text style={styles.dashboardHeroTitleAccent}>all in one place.</Text>
+              <Text style={styles.dashboardHeroCopy}>Manage characters, organise content and keep your publishing on track.</Text>
+              <Pressable accessibilityRole="button" onPress={() => goCreate('character')} style={styles.dashboardPrimaryAction}>
+                <Ionicons name="add" size={19} color="#25133F" /><Text style={styles.dashboardPrimaryActionText}>Create a character</Text><Ionicons name="arrow-forward" size={16} color="#25133F" />
+              </Pressable>
+              <View pointerEvents="none" style={styles.dashboardOrbOne} /><View pointerEvents="none" style={styles.dashboardOrbTwo} />
+            </View>
+            <View style={styles.dashboardQuickActions}>
+              <Pressable accessibilityRole="button" onPress={() => goCreate('compose')} style={[styles.dashboardQuickCard, { backgroundColor: '#29204B' }]}>
+                <View style={[styles.dashboardQuickIcon, { backgroundColor: '#A78BFA' }]}><Ionicons name="create-outline" size={19} color="#21143D" /></View>
+                <Text style={styles.dashboardQuickTitle}>New post</Text><Text style={styles.dashboardQuickCopy}>Create content</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" disabled={!syncable.length} onPress={syncAllInstagram} style={[styles.dashboardQuickCard, { backgroundColor: '#123D46', opacity: syncable.length ? 1 : 0.55 }]}>
+                <View style={[styles.dashboardQuickIcon, { backgroundColor: '#67E8D2' }]}><Ionicons name="sync-outline" size={19} color="#10343B" /></View>
+                <Text style={styles.dashboardQuickTitle}>Sync Instagram</Text><Text style={styles.dashboardQuickCopy}>{syncable.length ? `${syncable.length} connected` : 'No linked accounts'}</Text>
+              </Pressable>
+            </View>
+            <View style={styles.dashboardSectionHead}><Text style={[styles.dashboardSectionTitle, { color: theme.text }]}>Studio overview</Text><Text style={styles.dashboardSectionCaption}>LIVE COUNTS</Text></View>
             <View style={styles.statsGrid}>
-              <Pressable accessibilityRole="button" accessibilityLabel={`${activeCount} active AI characters, ${pausedCount} paused`}
-                onPress={() => goTab('characters')} style={[styles.statCard, { borderColor: theme.border, backgroundColor: theme.surface }]}>
-                <Text style={[styles.statValue, { color: theme.ai }]}>{activeCount}</Text>
-                <Text style={[styles.statLabel, { color: theme.text }]}>Active AI</Text>
-                <Text style={[styles.statSub, { color: theme.textMuted }]}>{managed.length} total · {pausedCount} paused</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={`${activeCount} active AI characters, ${pausedCount} paused`} onPress={() => goTab('characters')} style={[styles.statCard, styles.dashboardStatCard, { backgroundColor: '#30204F', borderColor: '#5B3D83' }]}>
+                <View style={[styles.dashboardStatIcon, { backgroundColor: '#C4B5FD' }]}><Ionicons name="people" size={17} color="#30204F" /></View>
+                <Text style={[styles.statValue, { color: '#E9D5FF' }]}>{activeCount}</Text><Text style={[styles.statLabel, { color: '#FFFFFF' }]}>Active AI</Text><Text style={[styles.statSub, { color: '#D6C8E8' }]}>{managed.length} total · {pausedCount} paused</Text>
               </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={`${totalPosts} total posts`}
-                onPress={() => goPosts('posts')} style={[styles.statCard, { borderColor: theme.border, backgroundColor: theme.surface }]}>
-                <Text style={[styles.statValue, { color: theme.text }]}>{totalPosts}</Text>
-                <Text style={[styles.statLabel, { color: theme.text }]}>Total posts</Text>
-                <Text style={[styles.statSub, { color: theme.textMuted }]}>On Esogram</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={`${totalPosts} total posts`} onPress={() => goPosts('posts')} style={[styles.statCard, styles.dashboardStatCard, { backgroundColor: '#153D4C', borderColor: '#286477' }]}>
+                <View style={[styles.dashboardStatIcon, { backgroundColor: '#7DD3FC' }]}><Ionicons name="images" size={17} color="#153D4C" /></View>
+                <Text style={[styles.statValue, { color: '#BAE6FD' }]}>{totalPosts}</Text><Text style={[styles.statLabel, { color: '#FFFFFF' }]}>Total posts</Text><Text style={[styles.statSub, { color: '#C3DFE8' }]}>Published on Esogram</Text>
               </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={`${scheduled.length} scheduled posts`}
-                onPress={() => goPosts('schedule')} style={[styles.statCard, { borderColor: theme.border, backgroundColor: theme.surface }]}>
-                <Text style={[styles.statValue, { color: theme.text }]}>{scheduled.length}</Text>
-                <Text style={[styles.statLabel, { color: theme.text }]}>Scheduled</Text>
-                <Text style={[styles.statSub, { color: theme.textMuted }]}>In the publish queue</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={`${scheduled.length} scheduled posts`} onPress={() => goPosts('schedule')} style={[styles.statCard, styles.dashboardStatCard, { backgroundColor: '#49351D', borderColor: '#80602F' }]}>
+                <View style={[styles.dashboardStatIcon, { backgroundColor: '#FCD34D' }]}><Ionicons name="calendar" size={17} color="#49351D" /></View>
+                <Text style={[styles.statValue, { color: '#FDE68A' }]}>{scheduled.length}</Text><Text style={[styles.statLabel, { color: '#FFFFFF' }]}>Scheduled</Text><Text style={[styles.statSub, { color: '#F2DFC0' }]}>In the publish queue</Text>
               </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={importErrors.length ? `${importErrors.length} characters need Instagram sync attention` : `${linkedCount} characters linked to Instagram`}
-                onPress={() => goTab('characters')} style={[styles.statCard, { borderColor: importErrors.length ? theme.danger : theme.border, backgroundColor: theme.surface }]}>
-                <Text style={[styles.statValue, { color: importErrors.length ? theme.danger : theme.text }]}>{importErrors.length ? importErrors.length : linkedCount}</Text>
-                <Text style={[styles.statLabel, { color: theme.text }]}>{importErrors.length ? 'Import issues' : 'Instagram linked'}</Text>
-                <Text style={[styles.statSub, { color: importErrors.length ? theme.danger : theme.textMuted }]}>
-                  {importErrors.length ? 'Check credits or cookies' : `${managed.length} characters`}
-                </Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={importErrors.length ? `${importErrors.length} characters need Instagram sync attention` : `${linkedCount} characters linked to Instagram`} onPress={() => goTab('characters')} style={[styles.statCard, styles.dashboardStatCard, { borderColor: importErrors.length ? '#B45353' : '#27644D', backgroundColor: importErrors.length ? '#4A252D' : '#173E32' }]}>
+                <View style={[styles.dashboardStatIcon, { backgroundColor: importErrors.length ? '#FDA4AF' : '#86EFAC' }]}><Ionicons name={importErrors.length ? 'alert-circle' : 'link'} size={17} color="#173E32" /></View>
+                <Text style={[styles.statValue, { color: importErrors.length ? '#FECDD3' : '#BBF7D0' }]}>{importErrors.length ? importErrors.length : linkedCount}</Text><Text style={[styles.statLabel, { color: '#FFFFFF' }]}>{importErrors.length ? 'Import issues' : 'Instagram linked'}</Text><Text style={[styles.statSub, { color: '#C8E7D7' }]}>{importErrors.length ? 'Check credits or cookies' : `${managed.length} characters`}</Text>
               </Pressable>
             </View>
 
@@ -921,11 +1111,35 @@ export default function AiCharactersScreen() {
 
         {effectiveTab === 'characters' && managed !== null && (
           <>
-            <Text style={[styles.heading, { color: theme.text }]}>Character profiles</Text>
-            {input('Search character profiles', characterSearch, (value) => {
+            <View style={styles.row}>
+              <View style={styles.grow}>
+                <Text style={[styles.heading, { color: theme.text }]}>Your characters</Text>
+                <Text style={{ color: theme.textMuted }}>Manage profiles, publishing and Instagram connections.</Text>
+              </View>
+              <Text style={{ color: theme.ai, fontWeight: '800' }}>{managed.length} total</Text>
+            </View>
+            <View style={styles.statsGrid}>
+              <View style={[styles.statCard, { borderColor: theme.border, backgroundColor: theme.surface }]}>
+                <Text style={[styles.statValue, { color: theme.ai }]}>{activeCount}</Text>
+                <Text style={[styles.statLabel, { color: theme.text }]}>Active</Text>
+              </View>
+              <View style={[styles.statCard, { borderColor: theme.border, backgroundColor: theme.surface }]}>
+                <Text style={[styles.statValue, { color: theme.text }]}>{pausedCount}</Text>
+                <Text style={[styles.statLabel, { color: theme.text }]}>Paused</Text>
+              </View>
+              <View style={[styles.statCard, { borderColor: theme.border, backgroundColor: theme.surface }]}>
+                <Text style={[styles.statValue, { color: theme.text }]}>{linkedCount}</Text>
+                <Text style={[styles.statLabel, { color: theme.text }]}>Instagram linked</Text>
+              </View>
+              <View style={[styles.statCard, { borderColor: importErrors.length ? theme.danger : theme.border, backgroundColor: theme.surface }]}>
+                <Text style={[styles.statValue, { color: importErrors.length ? theme.danger : theme.text }]}>{importErrors.length}</Text>
+                <Text style={[styles.statLabel, { color: theme.text }]}>Needs attention</Text>
+              </View>
+            </View>
+            {input('Search by name or username', characterSearch, (value) => {
               setCharacterSearch(value);
               setClosedSearchLetters({});
-            }, 100)}
+            }, 100, false, 'Search character profiles')}
             {!managed.length ? <Text style={{ color: theme.textMuted }}>No characters yet. Open Create to add one or import an Instagram profile.</Text> : null}
             {managed.length > 0 && !characterFolders.length ? <Text style={{ color: theme.textMuted }}>No character profiles match your search.</Text> : null}
             {characterFolders.map((folder) => {
@@ -953,7 +1167,7 @@ export default function AiCharactersScreen() {
                     const detailsOpen = Boolean(openDetails[character.id]);
                     const instagramLinked = Boolean(character.instagram_username);
                     return (
-                      <View key={character.id} style={[box, styles.profileCard]}>
+                      <View key={character.id} style={[box, styles.profileCard, { borderColor: theme.border, backgroundColor: theme.surface }]}>
                         <View style={styles.profileHead}>
                           {character.avatar_url
                             ? <Image source={{ uri: character.avatar_url }} accessibilityLabel={`${character.name} profile photo`} style={styles.avatar} />
@@ -1083,7 +1297,7 @@ export default function AiCharactersScreen() {
                                     message: 'Confirm that you own this profile or have permission to connect its public content. Esogram will fetch new public posts and schedule them automatically, one post per day.',
                                     confirmLabel: 'Connect',
                                   })) return;
-                                  const result = await aiCharacters.connectInstagram(character.id, (connectUrls[character.id] ?? '').trim());
+                                  const result = await aiCharacters.connectInstagram(character.id, (connectUrls[character.id] ?? '').trim(), true);
                                   setConnectUrls((current) => { const next = { ...current }; delete next[character.id]; return next; });
                                   await load(filter);
                                   setNotice(`${character.name} is connected to @${result.profile?.username ?? character.instagram_username}. New public posts will schedule automatically, one post per day.`);
@@ -1104,11 +1318,140 @@ export default function AiCharactersScreen() {
 
         {effectiveTab === 'create' && managed !== null && (
           <>
+            {createSection === 'import-progress' && (
+              <View style={{ flex: 1, minHeight: 650, marginHorizontal: -gutter, marginTop: -gutter, paddingHorizontal: gutter + 4, paddingTop: 12, paddingBottom: 28, backgroundColor: '#070511', gap: 18 }}>
+                <View style={styles.row}>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Back to import form" onPress={() => goCreate('character')} style={{ width: 42, height: 42, justifyContent: 'center' }}>
+                    <Ionicons name="chevron-back" size={28} color="#FFFFFF" />
+                  </Pressable>
+                  <Text style={{ color: '#FFFFFF', fontSize: 20, fontWeight: '800', flex: 1, textAlign: 'center', marginRight: 42 }}>Import Progress</Text>
+                </View>
+                <View style={{ height: 190, justifyContent: 'center', alignItems: 'center', overflow: 'hidden' }}>
+                  <View style={{ position: 'absolute', width: '130%', height: 90, borderRadius: 100, backgroundColor: '#24105A', opacity: 0.75, transform: [{ rotate: '-8deg' }] }} />
+                  <View style={{ width: 142, height: 142, borderRadius: 71, borderWidth: 9, borderColor: '#3A176D', borderTopColor: '#E13BFF', borderRightColor: '#A52BEE', alignItems: 'center', justifyContent: 'center', backgroundColor: '#0C0820' }}>
+                    {busy ? <ActivityIndicator size="large" color="#E13BFF" /> : <Ionicons name="cloud-download-outline" size={48} color="#E13BFF" />}
+                    <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '700', marginTop: 5 }}>{importJob ? `Page ${importJob.page}` : 'Preparing'}</Text>
+                  </View>
+                </View>
+                <View style={{ alignItems: 'center', gap: 6 }}>
+                  <Text style={{ color: '#FFFFFF', fontSize: 20, fontWeight: '800' }}>
+                    {busy ? 'Importing Instagram media…' : 'Import paused'}
+                  </Text>
+                  <Text style={{ color: '#C8B8E9', fontSize: 14, textAlign: 'center' }}>
+                    {importJob ? `@${importJob.username} · ${importJob.imported} imported` : 'Connecting to the public profile'}
+                  </Text>
+                </View>
+                <View style={{ backgroundColor: '#130D2B', borderColor: '#3A2365', borderWidth: 1, borderRadius: 18, padding: 16, gap: 12 }}>
+                  <View style={styles.row}>
+                    <Ionicons name="logo-instagram" size={21} color="#D94BFF" />
+                    <Text style={{ color: '#FFFFFF', fontWeight: '700', flex: 1 }}>Importing from Instagram</Text>
+                    <Text style={{ color: '#C9B5FF', fontSize: 12 }}>{importJob?.status ?? 'starting'}</Text>
+                  </View>
+                  {importJob ? (
+                    <>
+                      <View style={styles.row}>
+                        <Text style={{ color: '#FFFFFF', fontSize: 27, fontWeight: '900' }}>{importJob.imported}</Text>
+                        <Text style={{ color: '#B9A9D6', flex: 1 }}>posts imported</Text>
+                        <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{importJob.seen} reviewed</Text>
+                      </View>
+                      <View style={{ height: 7, borderRadius: 5, backgroundColor: '#30204E', overflow: 'hidden' }}>
+                        <View style={{ height: 7, width: `${Math.min(100, importJob.seen ? (importJob.imported / importJob.seen) * 100 : 0)}%`, backgroundColor: '#C23BFF', borderRadius: 5 }} />
+                      </View>
+                      <Text style={{ color: '#C9B8E6', fontSize: 13, lineHeight: 20 }}>
+                        {`${importJob.photos} photos · ${importJob.carousels} carousels\n${importJob.videos} videos · ${importJob.reels} Reels\nProfile picture: ${importJob.avatarImported ? 'saved' : 'not available'} · ${importJob.skipped} unavailable · ${importJob.failed} failed`}
+                      </Text>
+                    </>
+                  ) : <Text style={{ color: '#C9B8E6' }}>Starting your import…</Text>}
+                </View>
+                {importBatch && importBatch.length > 1 ? (
+                  <View style={{ backgroundColor: '#130D2B', borderColor: '#3A2365', borderWidth: 1, borderRadius: 18, padding: 14, gap: 8 }}>
+                    <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{`Profiles · ${importBatch.filter((item) => item.status === 'completed').length} of ${importBatch.length} complete`}</Text>
+                    {importBatch.map((item, index) => (
+                      <View key={`${item.username}-progress-${index}`} style={styles.row}>
+                        <Ionicons name={item.status === 'completed' ? 'checkmark-circle' : item.status === 'failed' ? 'alert-circle' : 'ellipse-outline'} size={18} color={item.status === 'completed' ? '#35E68B' : item.status === 'failed' ? '#FF6B8A' : '#C13BFF'} />
+                        <Text style={{ color: '#E9DFFF', flex: 1 }}>{`@${item.username}`}</Text>
+                        <Text style={{ color: item.status === 'failed' ? '#FF8DA5' : '#BDA9DA', fontSize: 12 }}>{item.status}</Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+                {importJob?.resolverError ? <Text style={{ color: '#FF8DA5', textAlign: 'center' }}>{importJob.resolverError}</Text> : null}
+                {importJob?.unavailable?.length ? <Text style={{ color: '#C9B8E6', fontSize: 12, textAlign: 'center' }}>{`${importJob.unavailable.length} items unavailable: ${importJob.unavailable.slice(0, 3).map((item) => item.reason.replace(/_/g, ' ')).join(', ')}`}</Text> : null}
+                <View style={{ marginTop: 'auto', gap: 10 }}>
+                  {!busy ? (
+                    <Pressable accessibilityRole="button" disabled={!(importJob?.status === 'running' || importBatch?.some((item) => item.status === 'running' || item.status === 'pending'))} onPress={() => void perform(importInstagramProfile)} style={{ minHeight: 54, borderRadius: 16, backgroundColor: '#6E20E8', alignItems: 'center', justifyContent: 'center', opacity: importJob?.status === 'running' || importBatch?.some((item) => item.status === 'running' || item.status === 'pending') ? 1 : 0.45 }}>
+                      <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '800' }}>Continue Import</Text>
+                    </Pressable>
+                  ) : <Text style={{ color: '#BDA9DA', textAlign: 'center' }}>Keep Esogram open while this import is running.</Text>}
+                  <Pressable accessibilityRole="button" onPress={() => goCreate('character')} style={{ minHeight: 52, borderRadius: 16, borderWidth: 1.5, borderColor: '#8E32E9', alignItems: 'center', justifyContent: 'center' }}>
+                    <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Back to Import</Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
+            {createSection === 'import-success' && (
+              <View style={{ flex: 1, minHeight: 650, marginHorizontal: -gutter, marginTop: -gutter, paddingHorizontal: gutter + 4, paddingTop: 34, paddingBottom: 28, backgroundColor: '#070511', alignItems: 'center', justifyContent: 'center', gap: 18 }}>
+                <View style={{ width: 142, height: 142, borderRadius: 71, borderWidth: 8, borderColor: '#28E88B', backgroundColor: '#0B2C27', alignItems: 'center', justifyContent: 'center', shadowColor: '#21F58B', shadowOpacity: 0.35, shadowRadius: 22 }}>
+                  <Ionicons name="checkmark" size={76} color="#48F49D" />
+                </View>
+                <Text style={{ color: '#FFFFFF', fontSize: 25, fontWeight: '900', textAlign: 'center' }}>Import Successful!</Text>
+                <Text style={{ color: '#CBBCE7', textAlign: 'center', fontSize: 15, lineHeight: 23, maxWidth: 310 }}>
+                  {importBatch && importBatch.length > 1
+                    ? `${importBatch.filter((item) => item.status === 'completed').length} of ${importBatch.length} profiles were imported. Their available content has been added to Esogram.`
+                    : `Public content from @${importJob?.username ?? instagramProfile?.username ?? 'Instagram'} has been added to Esogram.`}
+                </Text>
+                <View style={{ width: '100%', backgroundColor: '#130D2B', borderColor: '#3A2365', borderWidth: 1, borderRadius: 18, padding: 12, gap: 10 }}>
+                  <View style={styles.row}>
+                    {instagramProfile?.avatar
+                      ? <Image source={{ uri: instagramProfile.avatar }} accessibilityLabel="Imported Instagram profile" style={{ width: 72, height: 72, borderRadius: 14 }} />
+                      : <View style={{ width: 72, height: 72, borderRadius: 14, backgroundColor: '#2A1650', alignItems: 'center', justifyContent: 'center' }}><Ionicons name="logo-instagram" size={28} color="#D94BFF" /></View>}
+                    <View style={styles.grow}>
+                      <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 16 }}>{instagramProfile?.fullName || instagramProfile?.username || importJob?.username || 'Imported profile'}</Text>
+                      <Text style={{ color: '#BBA9D9', marginTop: 4 }}>{`@${instagramProfile?.username || importJob?.username || 'Instagram'}`}</Text>
+                      <Text style={{ color: '#BBA9D9', fontSize: 12, marginTop: 5 }}>Saved to Esogram</Text>
+                    </View>
+                  </View>
+                  {importJob ? (
+                    <View style={{ borderTopWidth: 1, borderTopColor: '#3A2365', paddingTop: 10, gap: 7 }}>
+                      <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Imported content</Text>
+                      <Text style={{ color: '#CBBCE7', fontSize: 13 }}>{`${importJob.photos} photos · ${importJob.carousels} carousels · ${importJob.videos} videos · ${importJob.reels} Reels`}</Text>
+                      <Text style={{ color: '#CBBCE7', fontSize: 13 }}>{`${importJob.skipped} unavailable · ${importJob.failed} failed`}</Text>
+                    </View>
+                  ) : null}
+                </View>
+                {importResolver && !importResolver.apify && !importResolver.galleryDl && !importResolver.instaloader ? (
+                  <Text style={{ color: '#CBBCE7', fontSize: 12, textAlign: 'center' }}>Some video files and full carousel slides may not be available with the configured import provider.</Text>
+                ) : null}
+                <View style={{ width: '100%', gap: 10, marginTop: 8 }}>
+                  <Pressable accessibilityRole="button" onPress={() => goPosts('posts')} style={{ minHeight: 54, borderRadius: 16, backgroundColor: '#8C1DEB', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 9 }}>
+                    <Ionicons name="albums-outline" size={20} color="#FFFFFF" />
+                    <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '800' }}>View Posts</Text>
+                  </Pressable>
+                  <Pressable accessibilityRole="button" onPress={() => goCreate('character')} style={{ minHeight: 52, borderRadius: 16, borderWidth: 1.5, borderColor: '#8E32E9', alignItems: 'center', justifyContent: 'center' }}>
+                    <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Done</Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
             {createSection === 'character' && (
               <>
-                <View style={box}>
-                  <Text style={[styles.heading, { color: theme.text }]}>Create a character</Text>
-                  <Text style={{ color: theme.textMuted }}>Create up to 50 characters. Review each draft before publishing.</Text>
+                <LinearGradient colors={[theme.gradientPurple, theme.gradientPink, theme.gradientOrange]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.heroCard}>
+                  <View style={[styles.heroChip, { backgroundColor: theme.overlayFill }]}>
+                    <Ionicons name="sparkles" size={13} color={theme.overlayText} />
+                    <Text style={[styles.heroChipText, { color: theme.overlayText }]}>AI STUDIO · CREATE</Text>
+                  </View>
+                  <Text style={[styles.heroTitle, { color: theme.overlayText }]}>Create & Import</Text>
+                  <Text style={[styles.heroCopy, { color: theme.overlayText }]}>Build a character, import a public Instagram profile, or schedule a batch of posts.</Text>
+                </LinearGradient>
+
+                <View style={[styles.colorCard, { backgroundColor: theme.aiSurface, borderColor: theme.ai }]}>
+                  <View style={styles.row}>
+                    <IconTile name="person-add-outline" colors={[theme.gradientPurple, theme.gradientPink]} />
+                    <View style={styles.grow}>
+                      <Text style={[styles.heading, { color: theme.text }]}>Create a character</Text>
+                      <Text style={{ color: theme.textMuted }}>Create up to 50 characters. Review each draft before publishing.</Text>
+                    </View>
+                  </View>
                   {input('Character name', name, setName, 60)}
                   {input('Character handle', handle, setHandle, 30)}
                   {input('Describe the character', concept, setConcept, 3000, true)}
@@ -1132,25 +1475,26 @@ export default function AiCharactersScreen() {
                   }), !name.trim() || !handle.trim() || !bio.trim()) : <Text style={{ color: theme.text }}>{importBatch && importBatch.length > 1 ? 'These characters were created by the profile import. Their imported posts are listed in Posts.' : 'This character was created by the profile import. Its imported posts are listed in Posts.'}</Text>}
                 </View>
 
-                <View style={box}>
+                <View style={[styles.colorCard, { backgroundColor: theme.earnSurface, borderColor: theme.checkInOrange }]}>
                   <Pressable accessibilityRole="button" accessibilityState={{ expanded: importOpen }}
                     accessibilityLabel="Import Instagram profiles"
                     onPress={() => setImportOpen((value) => !value)}
-                    style={[styles.accordionHead, { minHeight: 48 }]}>
+                    style={styles.row}>
+                    <IconTile name="logo-instagram" colors={[theme.gradientOrange, theme.checkInOrange]} />
                     <View style={styles.grow}>
                       <Text style={[styles.heading, { color: theme.text }]}>Import Instagram profiles</Text>
                       <Text style={{ color: theme.textMuted }}>
-                        {importJob?.status === 'running' ? `Importing @${importJob.username}…` : 'Up to 5 public profiles · advanced option'}
+                        {importJob?.status === 'running' ? `Importing @${importJob.username}…` : 'Up to 5 public profiles'}
                       </Text>
                     </View>
                     <Ionicons name={importOpen ? 'chevron-down' : 'chevron-forward'} size={20} color={theme.textMuted} />
                   </Pressable>
                   {importOpen ? (
-                    <>
+                    <View style={{ gap: 12, paddingTop: 12 }}>
                       <Text style={{ color: theme.textMuted }}>Import up to 5 public Instagram profiles at once. Put one link per line. Each profile imports up to 30 recent public posts total: profile picture, photos, carousels, videos and Reels. They are downloaded into Esogram storage and shown on the character profile and Home. Each character stays connected to its profile and new public posts are fetched automatically and scheduled one post per day. Character stories never auto-update with post captions — only text written directly on a story is allowed. Unavailable, deleted or private media is skipped and reported; nothing is generated as a substitute.</Text>
                       {input('Instagram profile links (up to 5)', instagramUrl, (value) => { setInstagramUrl(value); setInstagramProfile(null); setImportJob(null); setImportBatch(null); setImportResolver(null); setImportedCharacterId(''); }, 1500, true)}
                       <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: instagramOwnershipConfirmed }} onPress={() => setInstagramOwnershipConfirmed((value) => !value)} style={styles.row}>
-                        <Text style={{ color: theme.text, fontSize: 20 }}>{instagramOwnershipConfirmed ? '☑' : '☐'}</Text>
+                        <Text style={{ color: theme.ai, fontSize: 20 }}>{instagramOwnershipConfirmed ? '☑' : '☐'}</Text>
                         <Text style={[styles.grow, { color: theme.textMuted }]}>I own these accounts or have permission to create their AI representations.</Text>
                       </Pressable>
                       {button(importJob?.status === 'running' || importBatch?.some((item) => item.status === 'running' || item.status === 'pending') ? (busy ? 'Importing…' : 'Continue import') : 'Import public profile', () => void perform(importInstagramProfile), !instagramUrl.trim() || !instagramOwnershipConfirmed)}
@@ -1178,9 +1522,79 @@ export default function AiCharactersScreen() {
                         </View>
                       ) : null}
                       {instagramProfile && (!importBatch || importBatch.length === 1) ? <Text style={{ color: theme.textMuted }}>{importJob?.status === 'completed' ? `Imported @${instagramProfile.username}.` : `Previewing @${instagramProfile.username}.`}</Text> : null}
-                    </>
+                    </View>
                   ) : null}
                 </View>
+
+                <View style={[styles.colorCard, { backgroundColor: theme.successSoft, borderColor: theme.success }]}>
+                  <View style={styles.row}>
+                    <IconTile name="logo-google" colors={[theme.success, theme.closeFriend]} />
+                    <View style={styles.grow}>
+                      <Text style={[styles.heading, { color: theme.text }]}>Google Drive</Text>
+                      <Text style={{ color: theme.textMuted }}>
+                        {googleDrive.connected ? `Connected · ${googleDrive.email || 'Google account'}` : 'Connect a Drive account to browse character media folders.'}
+                      </Text>
+                    </View>
+                  </View>
+                  {googleDrive.connected ? (
+                    <>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        {googleDriveParent ? (
+                          <Pressable onPress={() => void loadGoogleDriveFolders()} style={{ paddingVertical: 8 }}>
+                            <Text style={{ color: theme.ai, fontWeight: '700' }}>‹ All folders</Text>
+                          </Pressable>
+                        ) : <Text style={{ color: theme.text, fontWeight: '700' }}>My Drive folders</Text>}
+                        {googleDriveParent ? <Text style={{ color: theme.textMuted }}> / {googleDriveParent.name}</Text> : null}
+                      </View>
+                      {googleDriveLoading ? <ActivityIndicator color={theme.ai} /> : (
+                        <>
+                          {googleDriveFolders.map((folder) => (
+                            <Pressable key={folder.id} onPress={() => void loadGoogleDriveFolders(folder.id, folder.name)} style={[styles.row, { minHeight: 44, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}>
+                              <Ionicons name="folder-outline" size={20} color={theme.ai} />
+                              <Text style={[styles.grow, { color: theme.text }]}>{folder.name}</Text>
+                              <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
+                            </Pressable>
+                          ))}
+                          {googleDriveFiles.map((file) => {
+                            const isVideo = file.mimeType.startsWith('video/');
+                            const isMedia = isVideo || ['image/jpeg', 'image/png', 'image/webp'].includes(file.mimeType.toLowerCase());
+                            const isPhotoFile = isMedia && !isVideo;
+                            return (
+                              <Pressable key={file.id} accessibilityRole={isMedia ? 'button' : undefined} disabled={!isMedia || (googleDriveSelectMode && !isPhotoFile)}
+                                accessibilityLabel={isMedia ? (googleDriveSelectMode ? `Select ${file.name}` : `Preview ${file.name}`) : file.name}
+                                onPress={() => { if (googleDriveSelectMode) { toggleGoogleDriveSelected(file); return; } setGoogleDrivePreview(file); setGoogleDriveChoosingCharacter(false); }}
+                                style={[styles.row, { minHeight: 56, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }]}>
+                                <Ionicons name={isVideo ? 'videocam-outline' : 'image-outline'} size={22} color={theme.textMuted} />
+                                <View style={styles.grow}>
+                                  <Text style={{ color: theme.text }} numberOfLines={1}>{file.name}</Text>
+                                  <Text style={{ color: theme.textMuted, fontSize: 12 }}>{isVideo ? 'Video · Tap to preview and attach' : isMedia ? 'Photo · Tap to preview and attach' : 'Unsupported file'}{file.size ? ` · ${(Number(file.size) / (1024 * 1024)).toFixed(1)} MB` : ''}</Text>
+                                </View>
+                                {googleDriveSelectMode ? (isPhotoFile ? <Ionicons name={googleDriveSelected.some((item) => item.id === file.id) ? 'checkbox' : 'square-outline'} size={22} color={theme.ai} /> : null) : googleDriveCompletedFileIds.includes(file.id) ? <Ionicons name="checkmark-circle" size={20} color="#16A34A" /> : <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />}
+                              </Pressable>
+                            );
+                          })}
+                          {!googleDriveFolders.length && !googleDriveFiles.length ? <Text style={{ color: theme.textMuted }}>No folders, photos or videos found here.</Text> : null}
+                        </>
+                      )}
+                      {button(googleDriveSelectMode ? 'Cancel photo selection' : 'Select multiple photos', () => { setGoogleDriveSelectMode((on) => !on); setGoogleDriveSelected([]); })}
+                      {googleDriveSelectMode ? <>
+                        <Text style={{ color: theme.textMuted }}>{googleDriveSelected.length} of 10 photos selected. Videos can’t join a carousel.</Text>
+                        {button(`Make carousel from ${googleDriveSelected.length} photos`, openGoogleDriveCarousel, googleDriveSelected.length < 2)}
+                      </> : null}
+                      {button('Refresh', () => void perform(async () => { await loadGoogleDriveFolders(googleDriveParent?.id, googleDriveParent?.name); }))}
+                      {button('Disconnect Google Drive', () => void perform(async () => {
+                        await aiCharacters.googleDriveDisconnect();
+                        await refreshGoogleDrive();
+                      }))}
+                    </>
+                  ) : button('Connect Google Drive', () => void perform(connectGoogleDrive))}
+                </View>
+
+                {bulkCharacters.length ? (
+                  <View style={[styles.colorCard, { backgroundColor: theme.accentSoft, borderColor: theme.accent }]}>
+                    <BulkScheduleCard characters={bulkCharacters} onQueued={refresh} />
+                  </View>
+                ) : null}
               </>
             )}
 
@@ -1464,22 +1878,49 @@ export default function AiCharactersScreen() {
 
         {effectiveTab === 'posts' && postsSection === 'schedule' && managed !== null && (
           <>
-            <Text style={[styles.heading, { color: theme.text }]}>Scheduled queue</Text>
-            <Text style={{ color: theme.textMuted }}>AI-fetched posts schedule themselves automatically. One post publishes per day per AI character, picture or reel. Admin approval is not needed.</Text>
+            <View style={{ gap: 6, paddingHorizontal: 2, paddingBottom: 4 }}>
+              <Text style={[styles.title, { color: theme.text }]}>Scheduled Content</Text>
+              <Text style={{ color: theme.textMuted }}>Manage upcoming posts across your AI characters.</Text>
+            </View>
+            <View style={styles.statsGrid}>
+              <View style={[styles.statCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+                <Ionicons name="calendar-outline" size={20} color={theme.ai} />
+                <Text style={[styles.statValue, { color: theme.text }]}>{scheduled.length}</Text>
+                <Text style={[styles.statLabel, { color: theme.text }]}>Scheduled posts</Text>
+              </View>
+              <View style={[styles.statCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+                <Ionicons name="people-outline" size={20} color={theme.ai} />
+                <Text style={[styles.statValue, { color: theme.text }]}>{scheduledFolders.reduce((total, folder) => total + folder.character_count, 0)}</Text>
+                <Text style={[styles.statLabel, { color: theme.text }]}>Characters</Text>
+              </View>
+            </View>
+            <View style={[box, { borderRadius: 20 }]}>
+              <View style={styles.row}>
+                <Ionicons name="information-circle-outline" size={20} color={theme.ai} />
+                <Text style={[styles.heading, { color: theme.text }]}>Automatic publishing</Text>
+              </View>
+              <Text style={{ color: theme.textMuted }}>AI-fetched posts schedule themselves automatically. One post publishes per day per AI character, picture or reel. Admin approval is not needed.</Text>
+            </View>
             {scheduleError ? <Text accessibilityRole="alert" style={{ color: theme.textMuted }}>{scheduleError}</Text> : null}
-            {!scheduledFolders.length && !scheduleError ? <Text style={{ color: theme.textMuted }}>No scheduled posts.</Text> : null}
-            {scheduledFolders.map((folder) => <View key={folder.letter} style={box}>
+            {!scheduledFolders.length && !scheduleError ? (
+              <View style={[box, { borderRadius: 20, padding: 22, alignItems: 'center' }]}>
+                <Ionicons name="calendar-clear-outline" size={36} color={theme.textMuted} />
+                <Text style={[styles.heading, { color: theme.text, textAlign: 'center' }]}>Nothing scheduled yet</Text>
+                <Text style={{ color: theme.textMuted, textAlign: 'center' }}>New scheduled posts will appear here, grouped by character.</Text>
+              </View>
+            ) : null}
+            {scheduledFolders.map((folder) => <View key={folder.letter} style={[box, { borderRadius: 20, padding: 14 }]}>
               <View style={styles.row}>
                 <Text style={[styles.heading, { color: theme.ai }]}>{folder.letter}</Text>
                 <Text style={{ color: theme.textMuted }}>{folder.character_count} {folder.character_count === 1 ? 'character' : 'characters'} · {folder.post_count} queued</Text>
               </View>
-              {folder.characters.map((character) => <View key={character.id} style={[box, styles.profileCard]}>
+              {folder.characters.map((character) => <View key={character.id} style={[box, styles.profileCard, { borderRadius: 16, backgroundColor: theme.background }]}>
                 <Text style={[styles.heading, { color: theme.text }]}>{character.name}</Text>
                 <Text style={{ color: theme.textMuted }}>@{character.handle} · {character.post_count} queued · {character.active ? 'Active' : 'Paused'}</Text>
                 {character.posts.map((post) => {
                   const exactDate = post.scheduled_date ?? post.scheduled_at.slice(0, 10);
                   const editing = scheduleEditId === post.id;
-                  return <View key={post.id} style={[box, { backgroundColor: theme.background }]}>
+                  return <View key={post.id} style={[box, { borderRadius: 14, backgroundColor: theme.surface }]}>
                     <Text style={{ color: theme.text, fontWeight: '700' }}>{`Publishes ${exactDate} · ${post.scheduled_at.slice(11, 16)} UTC`}</Text>
                     <Text style={{ color: theme.textMuted }}>{post.media_type === 'video' ? 'Reel / video' : 'Photo'} · {post.media_count} {post.media_count === 1 ? 'file' : 'files'}{post.character_active ? '' : ' · Character paused'}</Text>
                     {editing ? <>
@@ -1522,30 +1963,120 @@ export default function AiCharactersScreen() {
           </>
         )}
       </ScrollView> : null}
-      {managed !== null ? (
+      {managed !== null && !isImportScreen ? (
         <View style={[styles.quickBar, { backgroundColor: theme.surface, borderTopColor: theme.border, paddingBottom: Math.max(safeBottom, 8), paddingHorizontal: gutter }]}>
           <View style={[styles.quickBarInner, { maxWidth: contentMax }]}>
-            <Pressable accessibilityRole="button" accessibilityLabel="New character" disabled={busy}
-              onPress={() => goCreate('character')}
-              style={[styles.quickButton, { backgroundColor: theme.aiSurface, borderColor: theme.border, opacity: busy ? 0.5 : 1 }]}>
-              <Ionicons name="person-add-outline" size={18} color={theme.ai} />
-              <Text style={[styles.quickLabel, { color: theme.ai }]} numberOfLines={1}>New Character</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="New post" disabled={busy}
-              onPress={() => goCreate('compose')}
-              style={[styles.quickButton, { backgroundColor: theme.background, borderColor: theme.border, opacity: busy ? 0.5 : 1 }]}>
-              <Ionicons name="create-outline" size={18} color={theme.text} />
-              <Text style={[styles.quickLabel, { color: theme.text }]} numberOfLines={1}>New Post</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="Sync all Instagram characters" disabled={busy || !syncable.length}
-              onPress={syncAllInstagram}
-              style={[styles.quickButton, { backgroundColor: theme.background, borderColor: theme.border, opacity: busy || !syncable.length ? 0.5 : 1 }]}>
-              <Ionicons name="sync-outline" size={18} color={theme.text} />
-              <Text style={[styles.quickLabel, { color: theme.text }]} numberOfLines={1}>Sync All</Text>
-            </Pressable>
+            {([
+              { key: 'home' as CenterTab, label: 'Home', icon: 'grid-outline' as const },
+              { key: 'characters' as CenterTab, label: 'Characters', icon: 'people-outline' as const },
+              { key: 'posts' as CenterTab, label: 'Content', icon: 'albums-outline' as const },
+              { key: 'create' as CenterTab, label: 'Create', icon: 'add-circle-outline' as const },
+            ]).map((item) => {
+              const chosen = effectiveTab === item.key;
+              return (
+                <Pressable key={item.key} accessibilityRole="tab" accessibilityState={{ selected: chosen }}
+                  accessibilityLabel={item.label}
+                  disabled={busy}
+                  onPress={() => {
+                    if (item.key === 'create') goCreate(createSection);
+                    else if (item.key === 'posts') goPosts(postsSection);
+                    else goTab(item.key);
+                  }}
+                  style={[styles.navItem, { opacity: busy ? 0.55 : 1 }]}
+                >
+                  <Ionicons name={item.icon} size={21} color={chosen ? theme.ai : theme.textMuted} />
+                  <Text style={[styles.quickLabel, { color: chosen ? theme.ai : theme.textMuted }]} numberOfLines={1}>{item.label}</Text>
+                  {chosen ? <View style={[styles.navIndicator, { backgroundColor: theme.ai }]} /> : null}
+                </Pressable>
+              );
+            })}
           </View>
         </View>
       ) : null}
+      <Modal visible={Boolean(googleDrivePreview)} transparent animationType="slide" onRequestClose={() => {
+        setGoogleDrivePreview(null);
+        setGoogleDriveChoosingCharacter(false);
+        setGoogleDriveAttached(null);
+      }}>
+        <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: '#0009' }}>
+          <View style={{ maxHeight: '88%', minHeight: '48%', borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 18, paddingTop: 18, paddingBottom: Math.max(insets.bottom, 12) + 18, gap: 14, backgroundColor: theme.surface }}>
+            <View style={styles.row}>
+              <Text style={[styles.heading, styles.grow, { color: theme.text }]} numberOfLines={2}>
+                {googleDriveAttached ? 'Review and publish' : googleDriveChoosingCharacter ? 'Choose an AI character' : 'Google Drive preview'}
+              </Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Close preview" onPress={() => {
+                setGoogleDrivePreview(null);
+                setGoogleDriveChoosingCharacter(false);
+                setGoogleDriveAttached(null);
+              }} style={styles.button}>
+                <Ionicons name="close" size={22} color={theme.text} />
+              </Pressable>
+            </View>
+            {googleDrivePreview ? (
+              <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: 14 }} keyboardShouldPersistTaps="handled">
+                {googleDriveAttached ? (
+                  <View style={{ gap: 12 }}>
+                    <View style={styles.row}>
+                      <Ionicons name="checkmark-circle" size={26} color="#16A34A" />
+                      <View style={styles.grow}><Text style={{ color: theme.text, fontWeight: '800' }}>Saved to Esogram</Text><Text style={{ color: theme.textMuted }}>{googleDriveAttached.fileName} · {googleDriveAttached.characterName}</Text><Text style={{ color: theme.textMuted }}>Compressed {(googleDriveAttached.originalSize / (1024 * 1024)).toFixed(1)} MB to {(googleDriveAttached.size / (1024 * 1024)).toFixed(1)} MB</Text></View>
+                    </View>
+                    <Text style={{ color: theme.text, fontWeight: '700' }}>Auto-generated caption · Edit before publishing</Text>
+                    {input('Caption', googleDriveCaption, setGoogleDriveCaption, 2200, true)}
+                    <View style={styles.actions}>
+                      <Pressable accessibilityRole="button" onPress={() => setGoogleDriveScheduleEnabled(false)} style={[styles.button, { borderColor: theme.border, backgroundColor: !googleDriveScheduleEnabled ? theme.aiSurface : theme.background }]}><Text style={{ color: theme.text, fontWeight: '700' }}>Publish now</Text></Pressable>
+                      <Pressable accessibilityRole="button" onPress={() => setGoogleDriveScheduleEnabled(true)} style={[styles.button, { borderColor: theme.border, backgroundColor: googleDriveScheduleEnabled ? theme.aiSurface : theme.background }]}><Text style={{ color: theme.text, fontWeight: '700' }}>Schedule</Text></Pressable>
+                    </View>
+                    {googleDriveScheduleEnabled ? <View style={{ gap: 8 }}>
+                      {input('Date (YYYY-MM-DD)', scheduleDate, setScheduleDate, 10)}
+                      {input('Time (HH:MM)', scheduleTime, setScheduleTime, 5)}
+                      <Text style={{ color: theme.textMuted }}>Uses your device local time. The post appears in Scheduled.</Text>
+                    </View> : null}
+                    <Pressable accessibilityRole="button" disabled={googleDriveAttaching || !googleDriveCaption.trim()} onPress={() => void perform(publishGoogleDrivePost)} style={[styles.button, { minHeight: 48, borderColor: theme.ai, backgroundColor: theme.aiSurface }]}><Text style={{ color: theme.text, fontWeight: '800', textAlign: 'center' }}>{googleDriveScheduleEnabled ? 'Schedule post' : 'Publish post'}</Text></Pressable>
+                  </View>
+                ) : !googleDriveChoosingCharacter ? (
+                  <>
+                    <View style={{ minHeight: 180, maxHeight: 320, borderRadius: 14, overflow: 'hidden', backgroundColor: theme.background, alignItems: 'center', justifyContent: 'center' }}>
+                      {googleDrivePreview.thumbnailLink ? (
+                        <Image source={{ uri: googleDrivePreview.thumbnailLink }} resizeMode="contain" style={{ width: '100%', height: 260 }} />
+                      ) : (
+                        <Ionicons name={googleDrivePreview.mimeType.startsWith('video/') ? 'videocam' : 'image'} size={64} color={theme.ai} />
+                      )}
+                    </View>
+                    <Text style={{ color: theme.text, fontWeight: '700' }} numberOfLines={2}>{googleDriveBatch.length > 1 ? `${googleDriveBatch.length} photos selected` : googleDrivePreview.name}</Text>
+                    <Text style={{ color: theme.textMuted }}>{googleDriveBatch.length > 1 ? 'They will post together as one carousel.' : `${googleDrivePreview.mimeType.startsWith('video/') ? 'Video' : 'Photo'}${googleDrivePreview.size ? ` · ${(Number(googleDrivePreview.size) / (1024 * 1024)).toFixed(1)} MB` : ''}`}</Text>
+                    <View style={styles.actions}>
+                      <Pressable accessibilityRole="button" onPress={() => {
+                        if (googleDrivePreview.webViewLink) void Linking.openURL(googleDrivePreview.webViewLink);
+                        else void Linking.openURL(`https://drive.google.com/file/d/${encodeURIComponent(googleDrivePreview.id)}/view`);
+                      }} style={[styles.button, { borderColor: theme.border }]}><Text style={{ color: theme.text }}>Open in Google Drive</Text></Pressable>
+                      <Pressable accessibilityRole="button" onPress={() => setGoogleDriveChoosingCharacter(true)} style={[styles.button, { borderColor: theme.ai, backgroundColor: theme.aiSurface }]}><Text style={{ color: theme.text, fontWeight: '700' }}>{googleDriveBatch.length > 1 ? `Attach ${googleDriveBatch.length} photos to Character` : 'Attach to Character'}</Text></Pressable>
+                    </View>
+                  </>
+                ) : (
+                  <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 8 }}>
+                    {(managed ?? []).map((character) => (
+                      <Pressable key={character.id} accessibilityRole="button" disabled={googleDriveAttaching}
+                        onPress={() => void attachGoogleDriveFile(character)}
+                        style={[styles.row, styles.button, { justifyContent: 'flex-start', borderColor: theme.border, opacity: googleDriveAttaching ? 0.5 : 1 }]}>
+                        <Ionicons name="person-circle-outline" size={24} color={theme.ai} />
+                        <Text style={{ color: theme.text, fontWeight: '600', flex: 1 }}>{character.name}</Text>
+                        {googleDriveAttaching && googleDriveAttachingCharacterId === character.id ? <ActivityIndicator color={theme.ai} /> : <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />}
+                      </Pressable>
+                    ))}
+                    {googleDriveAttaching ? <Text accessibilityLiveRegion="polite" style={{ color: theme.textMuted }}>Downloading {googleDriveBatch.length > 1 ? `${googleDriveBatch.length} photos` : googleDrivePreview.name} from Google Drive and saving to Esogram for {managed?.find((item) => item.id === googleDriveAttachingCharacterId)?.name || 'the selected character'}. Keep this screen open.</Text> : null}
+                    {!(managed ?? []).length ? (
+                      <Text style={{ color: theme.textMuted }}>There are no active AI characters to attach this media to.</Text>
+                    ) : null}
+                    <Pressable accessibilityRole="button" disabled={googleDriveAttaching} onPress={() => setGoogleDriveChoosingCharacter(false)} style={styles.button}>
+                      <Text style={{ color: theme.text }}>Back to video</Text>
+                    </Pressable>
+                  </ScrollView>
+                )}
+              </ScrollView>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -1572,6 +2103,30 @@ function CharacterPhotos({ post, color, border }: { post: AiCharacterEntry; colo
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  dashboardHero: { position: 'relative', overflow: 'hidden', borderRadius: 26, padding: 22, gap: 7, backgroundColor: '#21143D', minHeight: 248 },
+  dashboardHeroTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 },
+  dashboardEyebrow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  dashboardEyebrowText: { color: '#E9D5FF', fontSize: 10, fontWeight: '900', letterSpacing: 1.5 },
+  dashboardLive: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 6, backgroundColor: '#38245A' },
+  dashboardLiveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#6EE7B7' },
+  dashboardLiveText: { color: '#D9C8F3', fontSize: 9, fontWeight: '800', letterSpacing: 0.8 },
+  dashboardHeroTitle: { color: '#FFFFFF', fontSize: 25, lineHeight: 30, fontWeight: '900' },
+  dashboardHeroTitleAccent: { color: '#D8B4FE', fontSize: 25, lineHeight: 30, fontWeight: '900' },
+  dashboardHeroCopy: { color: '#D6C8E8', fontSize: 13, lineHeight: 19, maxWidth: 270, marginTop: 2 },
+  dashboardPrimaryAction: { alignSelf: 'flex-start', minHeight: 46, marginTop: 10, paddingHorizontal: 14, borderRadius: 14, backgroundColor: '#F0ABFC', flexDirection: 'row', alignItems: 'center', gap: 8 },
+  dashboardPrimaryActionText: { color: '#25133F', fontWeight: '900', fontSize: 13 },
+  dashboardOrbOne: { position: 'absolute', width: 180, height: 180, borderRadius: 90, right: -65, top: 45, backgroundColor: '#7139A6', opacity: 0.28 },
+  dashboardOrbTwo: { position: 'absolute', width: 95, height: 95, borderRadius: 48, right: 45, bottom: -55, backgroundColor: '#D946EF', opacity: 0.2 },
+  dashboardQuickActions: { flexDirection: 'row', gap: 10 },
+  dashboardQuickCard: { flex: 1, minWidth: 0, borderRadius: 18, padding: 14, minHeight: 112, justifyContent: 'space-between', gap: 7 },
+  dashboardQuickIcon: { width: 34, height: 34, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
+  dashboardQuickTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+  dashboardQuickCopy: { color: '#D8D2E5', fontSize: 11, fontWeight: '600' },
+  dashboardSectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 },
+  dashboardSectionTitle: { fontSize: 17, fontWeight: '900' },
+  dashboardSectionCaption: { color: '#A78BFA', fontSize: 9, fontWeight: '900', letterSpacing: 1.2 },
+  dashboardStatCard: { minHeight: 148, justifyContent: 'flex-start', borderRadius: 20, borderWidth: 1, padding: 14 },
+  dashboardStatIcon: { width: 30, height: 30, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
   content: { width: '100%', alignSelf: 'center', gap: 12 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, flexWrap: 'wrap' },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -1579,7 +2134,7 @@ const styles = StyleSheet.create({
   back: { minHeight: 48, minWidth: 48, justifyContent: 'center' },
   title: { fontSize: 22, fontWeight: '800', flexShrink: 1 },
   heading: { fontSize: 17, fontWeight: '700' },
-  card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, padding: 12, gap: 8 },
+  card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 14, gap: 10 },
   input: { borderWidth: 1, borderRadius: 8, minHeight: 48, padding: 12 },
   multiline: { minHeight: 72, textAlignVertical: 'top' },
   avatarPreview: { width: 72, height: 72, borderRadius: 36 },
@@ -1597,7 +2152,7 @@ const styles = StyleSheet.create({
   subTabs: { paddingTop: 0, paddingBottom: 2 },
   subTab: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
   statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  statCard: { flexGrow: 1, flexBasis: '47%', minWidth: 0, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, padding: 14, gap: 2, minHeight: 96, justifyContent: 'center' },
+  statCard: { flexGrow: 1, flexBasis: '47%', minWidth: 0, borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 16, gap: 3, minHeight: 104, justifyContent: 'center' },
   statValue: { fontSize: 24, fontWeight: '900' },
   statLabel: { fontSize: 14, fontWeight: '700' },
   statSub: { fontSize: 12, fontWeight: '500' },
@@ -1605,9 +2160,10 @@ const styles = StyleSheet.create({
   accordionHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   details: { gap: 10, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 10 },
   quickBar: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 8 },
-  quickBarInner: { width: '100%', alignSelf: 'center', flexDirection: 'row', gap: 8 },
-  quickButton: { flex: 1, minWidth: 0, minHeight: 48, borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 8 },
-  quickLabel: { fontSize: 12, fontWeight: '700' },
+  quickBarInner: { width: '100%', alignSelf: 'center', flexDirection: 'row', justifyContent: 'space-around', gap: 4 },
+  navItem: { flex: 1, minWidth: 0, minHeight: 56, alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 4 },
+  navIndicator: { position: 'absolute', top: 0, width: 22, height: 3, borderRadius: 2 },
+  quickLabel: { fontSize: 11, fontWeight: '700' },
   selectedPhoto: { marginRight: 8, alignItems: 'center', gap: 4 },
   photoControls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   postPhoto: { width: '100%', aspectRatio: 1 },
@@ -1616,4 +2172,11 @@ const styles = StyleSheet.create({
   progressTrack: { height: 6, borderRadius: 3, overflow: 'hidden', marginTop: 4 },
   progressFill: { height: 6, borderRadius: 3 },
   button: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 8, minHeight: 48, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center' },
+  colorCard: { borderWidth: 1, borderRadius: 22, padding: 16, gap: 12 },
+  iconTile: { width: 46, height: 46, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  heroCard: { borderRadius: 26, padding: 20, gap: 8, overflow: 'hidden' },
+  heroChip: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
+  heroChipText: { fontSize: 10, fontWeight: '900', letterSpacing: 1.2 },
+  heroTitle: { fontSize: 26, lineHeight: 31, fontWeight: '900' },
+  heroCopy: { fontSize: 13, lineHeight: 19, opacity: 0.92 },
 });

@@ -54,8 +54,8 @@ export function timelineRulerSteps(pixelsPerSecond: number): { major: number; mi
 }
 
 export function previewSize(width: number, height: number, top: number, bottom: number, expanded: boolean, extraLaneHeight = 0) {
-  const controls = height < 450 ? 252 : 292;
-  const available = Math.max(0, Math.min(height * (expanded ? 0.47 : 0.37), height - top - Math.max(bottom, 12) - controls - extraLaneHeight));
-  const previewHeight = Math.max(0, Math.min(available, Math.max(0, width - 48) * 4 / 3));
-  return { width: previewHeight * 3 / 4, height: previewHeight };
+  const controls = height < 450 ? 278 : 310;
+  const available = Math.max(0, Math.min(height * (expanded ? 0.57 : 0.44), height - top - Math.max(bottom, 12) - controls - extraLaneHeight));
+  const previewHeight = Math.max(0, Math.min(available, Math.max(0, width - 24) * 16 / 9));
+  return { width: Math.min(Math.max(0, width - 24), previewHeight * 9 / 16), height: previewHeight };
 }

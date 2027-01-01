@@ -78,32 +78,6 @@ export function recordAdClick(input: {
     .catch(() => false);
 }
 
-export type RewardClaim = {
-  granted: boolean;
-  rewardType: 'COINS' | 'AI_GENERATION';
-  rewardAmount: number;
-  balance: number;
-  aiCredits: number;
-  alreadyClaimed: boolean;
-  message?: string;
-};
-
-/** POST /api/ads/reward/claim */
-export async function claimAdReward(input: {
-  adUnitId: string;
-  placement: AdPlacement;
-  rewardType: 'COINS' | 'AI_GENERATION';
-}): Promise<RewardClaim | null> {
-  try {
-    return await apiRequest<RewardClaim>('/api/ads/reward/claim', {
-      method: 'POST',
-      body: JSON.stringify(input),
-    });
-  } catch {
-    return null;
-  }
-}
-
 /** GET /api/ads/earnings */
 export async function fetchAdEarnings(): Promise<AdEarnings | null> {
   try {
@@ -174,4 +148,62 @@ export async function reportAdRemote(input: {
   })
     .then(() => true)
     .catch(() => false);
+}
+
+
+export type AdRewardSession = {
+  sessionId: string;
+  customData: string;
+  userId: string;
+  adUnitId: string;
+  rewardAmount: 2;
+  rewardItem: 'AI_CREDITS';
+  expiresAt: string;
+};
+
+export async function createAdRewardSession(): Promise<AdRewardSession | null> {
+  try {
+    return await apiRequest<AdRewardSession>(
+      '/api/ads/reward/sessions',
+      { method: 'POST' },
+      20000,
+      false,
+      true
+    );
+  } catch {
+    return null;
+  }
+}
+
+export type AdRewardSessionStatus = {
+  status: 'pending' | 'completed' | 'expired';
+  rewardedAt: string | null;
+  aiCredits: number;
+};
+
+export async function fetchAdRewardSession(
+  sessionId: string
+): Promise<AdRewardSessionStatus | null> {
+  try {
+    return await apiRequest<AdRewardSessionStatus>(
+      `/api/ads/reward/sessions/${encodeURIComponent(sessionId)}`,
+      undefined,
+      10000,
+      false,
+      true
+    );
+  } catch {
+    return null;
+  }
+}
+
+
+export async function cancelAdRewardSession(sessionId: string): Promise<void> {
+  await apiRequest(
+    `/api/ads/reward/sessions/${encodeURIComponent(sessionId)}/cancel`,
+    { method: 'POST' },
+    10000,
+    false,
+    true
+  ).catch(() => undefined);
 }

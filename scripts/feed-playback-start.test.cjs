@@ -16,12 +16,15 @@ function load(path, modules = {}) {
 
 const quality = load('lib/mockFeedVideo.ts');
 const { feedPostFromRow } = load('lib/feed.ts', {
-  './config': { API_BASE_URL: 'https://api.example.test', isApiConfigured: true },
+  './config': { API_BASE_URL: 'https://api.example.test', MEDIA_CDN_URL: '', isApiConfigured: true },
+  './abortable': { abortable: (work) => work },
+  './postPrivacy': { postPrivacyLabels: () => [] },
+  './postDescription': { postDescription: (caption) => caption ?? '' },
   './session': { loadSession: async () => null },
   './media-auth': { getMediaAuthHeaders: () => undefined, setMediaAuthToken: () => {} },
 });
 const mappedPost = feedPostFromRow({ id: 'post', user_id: 'owner', username: 'owner', media_type: 'video', image_url: 'https://example.test/video.mp4', poster_url: 'https://example.test/video.mp4', created_at: '2026-01-01', carousel: [
-  { media_type: 'video', image_url: 'https://example.test/second.mp4', poster_url: 'https://example.test/second.mp4' },
+  { media_type: 'video', image_key: 'second.mp4', poster_key: 'second.mp4' },
   { media_type: 'video', image_url: 'https://example.test/third.mp4', poster_url: 'https://example.test/poster.jpg' },
 ] });
 assert.equal(mappedPost.media[0].thumbnail, undefined, 'a video URL is not used as its poster');

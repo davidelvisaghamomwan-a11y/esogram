@@ -256,3 +256,15 @@ export async function reportAudioRemote(audioId: string, reason = 'audio'): Prom
     body: JSON.stringify({ reason }),
   });
 }
+
+export async function renameOriginalAudioRemote(
+  audioId: string,
+  title: string,
+  artist?: string
+): Promise<{ id: string; name: string; title: string; artist: string; is_original: boolean } | null> {
+  if (!isApiConfigured) return null;
+  return apiRequest(`/api/reels/audio/${encodeURIComponent(audioId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ title, ...(artist !== undefined ? { artist } : {}) }),
+  });
+}

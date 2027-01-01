@@ -1033,6 +1033,38 @@ CREATE TABLE IF NOT EXISTS ad_rewards (
   reward_type TEXT NOT NULL, reward_amount INTEGER NOT NULL, day TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ad_rewards_user_day ON ad_rewards(user_id, day);
+
+-- Rewarded AI ads: one verified AdMob transaction creates one user credit and
+-- one matching Admin AI budget credit (50/50 allocation).
+CREATE TABLE IF NOT EXISTS ad_reward_sessions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  ad_unit_id TEXT NOT NULL,
+  placement TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  transaction_id TEXT UNIQUE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  rewarded_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ad_reward_sessions_user
+  ON ad_reward_sessions(user_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ad_reward_sessions_one_pending
+  ON ad_reward_sessions(user_id) WHERE status = 'pending';
+CREATE TABLE IF NOT EXISTS admin_ai_credit_budget (
+  id INTEGER PRIMARY KEY CHECK(id = 1),
+  ai_credits INTEGER NOT NULL DEFAULT 0,
+  total_earned INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ad_reward_ledger (
+  transaction_id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL UNIQUE,
+  user_id TEXT NOT NULL,
+  user_credits INTEGER NOT NULL,
+  admin_credits INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS admob_reports (
   id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL,
   reason TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL
@@ -1234,6 +1266,14 @@ CREATE TABLE IF NOT EXISTS live_trivia_votes (
 );
 
 -- AI Characters: separate from the authenticated users and home feed.
+CREATE TABLE IF NOT EXISTS ai_character_google_drive_connections (
+  user_id TEXT PRIMARY KEY, encrypted_refresh_token TEXT NOT NULL, google_email TEXT,
+  connected_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ai_character_google_drive_oauth_states (
+  state_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_character_drive_oauth_expiry ON ai_character_google_drive_oauth_states(expires_at);
 CREATE TABLE IF NOT EXISTS ai_characters (
     id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, name TEXT NOT NULL, bio TEXT NOT NULL, avatar_key TEXT,
     active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL,
@@ -1294,6 +1334,11 @@ CREATE TABLE IF NOT EXISTS post_views (
     PRIMARY KEY (post_id, user_id)
   );
 CREATE INDEX IF NOT EXISTS idx_post_views_post ON post_views(post_id, viewed_at DESC);
+CREATE TABLE IF NOT EXISTS ai_character_auto_likes (
+    post_id TEXT NOT NULL, user_id TEXT NOT NULL, scheduled_at TEXT NOT NULL, created_at TEXT NOT NULL,
+    PRIMARY KEY (post_id, user_id)
+  );
+CREATE INDEX IF NOT EXISTS idx_ai_character_auto_likes_due ON ai_character_auto_likes(scheduled_at);
 
 CREATE TABLE IF NOT EXISTS voice_messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT NOT NULL, media_key TEXT NOT NULL, duration_ms INTEGER NOT NULL DEFAULT 0, waveform_json TEXT, created_at TEXT NOT NULL, deleted_at TEXT);
 CREATE TABLE IF NOT EXISTS voice_transcription_limits (user_id TEXT PRIMARY KEY, day TEXT NOT NULL, requests INTEGER NOT NULL);

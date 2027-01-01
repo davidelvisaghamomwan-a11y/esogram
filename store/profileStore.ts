@@ -839,6 +839,7 @@ const canPersist = typeof window !== 'undefined';
 let hydrated = false;
 let hydratedUid: string | null = null;
 let hydrationGeneration = 0;
+let hydrationTask: Promise<void> = Promise.resolve();
 
 async function hydrate(uid: string | null): Promise<void> {
   const generation = ++hydrationGeneration;
@@ -858,7 +859,9 @@ async function hydrate(uid: string | null): Promise<void> {
     if (raw) {
       const saved = JSON.parse(raw) as Partial<ProfileState>;
       useProfileStore.setState({ ...initialState(), ...saved });
-    } else {
+    } else if (!useProfileStore.getState().me) {
+      // No saved cache yet. Keep an authenticated profile that was just set
+      // while this read was in flight; wiping it loses the fresh sign-in.
       useProfileStore.setState(initialState());
     }
   } catch {
@@ -874,6 +877,12 @@ async function hydrate(uid: string | null): Promise<void> {
   }
 }
 
+function startHydration(uid: string | null): Promise<void> {
+  const task = hydrate(uid);
+  hydrationTask = task.catch(() => {});
+  return task;
+}
+
 // Consumers applying authenticated server data wait until Firebase has
 // restored the session and the matching account cache has finished loading.
 let initialHydrationComplete = false;
@@ -881,11 +890,22 @@ const firebaseAuth = auth;
 export const profileStoreReady = canPersist
   ? (firebaseAuth
     ? firebaseAuth.authStateReady().then(async () => {
-        await hydrate(firebaseAuth.currentUser?.uid ?? null);
+        await startHydration(firebaseAuth.currentUser?.uid ?? null);
         initialHydrationComplete = true;
       })
-    : hydrate(null).then(() => { initialHydrationComplete = true; }))
+    : startHydration(null).then(() => { initialHydrationComplete = true; }))
   : Promise.resolve();
+
+/** Waits for the signed-in account's cache restore (including a fresh login). */
+export async function profileSessionReady(): Promise<void> {
+  await profileStoreReady;
+  if (!canPersist || !auth) return;
+  const uid = auth.currentUser?.uid ?? null;
+  await hydrationTask;
+  if (uid && (hydratedUid !== uid || !hydrated)) {
+    await startHydration(uid).catch(() => {});
+  }
+}
 
 if (canPersist && auth) {
   onAuthStateChanged(auth, (user) => {
@@ -896,7 +916,7 @@ if (canPersist && auth) {
     const uid = user?.uid ?? null;
     if (uid === hydratedUid && hydrated) return;
     useProfileStore.setState(initialState());
-    void hydrate(uid);
+    void startHydration(uid);
   });
 }
 

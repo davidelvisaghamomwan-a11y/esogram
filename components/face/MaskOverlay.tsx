@@ -26,7 +26,7 @@ export function MaskOverlay({
   if (!selectedMask || faces.length === 0) return null;
 
   // Determine which faces to render masks on
-  const facesToRender = faceIndex >= 0 
+  const facesToRender = faceIndex >= 0
     ? [faces[faceIndex]].filter(Boolean)
     : faces;
 

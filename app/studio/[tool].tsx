@@ -1,3 +1,4 @@
+import { useAndroidBackFallback } from '@/hooks/useAndroidBackFallback';
 /**
  * One AI tool: input, "AI is thinking…" progress, then three results.
  *
@@ -21,6 +22,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { goBack } from '@/utils/navigation';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { pickMedia, uploadMedia } from '@/lib/uploads';
@@ -79,6 +81,7 @@ function flash(text: string) {
 }
 
 export default function AiToolScreen() {
+  useAndroidBackFallback('/studio');
   const { tool } = useLocalSearchParams<{ tool: string }>();
   const config = useMemo(() => CONFIG[String(tool)], [tool]);
   const theme = useTheme();
@@ -147,7 +150,7 @@ export default function AiToolScreen() {
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top', 'left', 'right']}>
       <ScrollView contentContainerStyle={{ padding: gutter, paddingBottom: safeBottom + 48, maxWidth: contentMax, width: '100%', alignSelf: 'center' }}>
         <View style={styles.header}>
-          <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Go back" style={styles.back}>
+          <Pressable onPress={() => goBack('/studio')} accessibilityRole="button" accessibilityLabel="Go back" style={styles.back}>
             <Ionicons name="chevron-back" size={26} color={theme.text} />
           </Pressable>
           <Text style={[styles.title, { color: theme.text }]}>{config.title}</Text>

@@ -3,7 +3,6 @@ import type { EditorClip, FilterName, StickerOverlay, TextOverlay, VideoOverlay 
 import type { VideoAdjustments } from '@/lib/media/videoAdjustments';
 import type { PhotoRetouch } from '@/lib/media/photoRetouch';
 import type { TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
-import type { TransitionId } from '@/lib/effects/transitions';
 import type { AutoCutPlan } from '@/lib/media/autoCut';
 import type { CaptionItem, CaptionStyleSettings, DrawStroke, MusicChoice } from './editorData';
 
@@ -44,7 +43,7 @@ export type EditSnapshot = {
   voiceVolume: number;
   keepOriginalSound: boolean;
   strokes: DrawStroke[];
-  transition: TransitionId;
+  transition: 'none' | 'fade' | 'flash' | 'zoom';
 };
 
 export const EDIT_HISTORY_STEPS = 50;

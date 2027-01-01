@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Moderator background mockups</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 28px 22px 46px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: #f4f5f8;
+    color: #121212;
+  }
+  h1 { font-size: 26px; font-weight: 900; margin: 0 0 6px; }
+  .lead { color: #5f6368; font-size: 14px; line-height: 1.5; margin: 0 0 8px; max-width: 880px; }
+  .pick { color: #1877f2; font-weight: 800; font-size: 14px; margin: 0 0 26px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 22px; }
+  .option { background: #ffffff; border: 1px solid #e2e4e9; border-radius: 22px; padding: 16px; }
+  .option h2 { font-size: 16px; font-weight: 900; margin: 0 0 2px; }
+  .option p { color: #737373; font-size: 12px; line-height: 1.5; margin: 0 0 12px; }
+  .pair { display: flex; gap: 12px; }
+  .phone {
+    flex: 1;
+    border-radius: 22px;
+    padding: 16px 13px 18px;
+    min-height: 280px;
+    border: 1px solid rgba(128, 128, 128, 0.25);
+    display: flex; flex-direction: column; gap: 10px;
+    overflow: hidden;
+  }
+  .chip { font-size: 10px; font-weight: 800; letter-spacing: 0.6px; text-transform: uppercase; opacity: 0.6; }
+  .head { display: flex; align-items: center; gap: 10px; }
+  .back {
+    width: 36px; height: 36px; border-radius: 12px; display: flex; align-items: center; justify-content: center;
+    font-size: 20px; font-weight: 900; line-height: 1;
+  }
+  .head strong { font-size: 18px; font-weight: 900; }
+  .sub { font-size: 11px; line-height: 1.5; opacity: 0.72; }
+  .card {
+    border-radius: 14px; padding: 11px; display: flex; gap: 9px; align-items: center;
+  }
+  .dot { width: 34px; height: 34px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 15px; }
+  .card b { display: block; font-size: 12px; font-weight: 900; }
+  .card span { display: block; font-size: 10px; opacity: 0.68; margin-top: 2px; }
+  .field {
+    border-radius: 10px; padding: 10px 11px; font-size: 11px; opacity: 0.8; border: 1px solid;
+  }
+
+  /* Light tokens (from lib/theme.tsx) */
+  .light { background: #ffffff; color: #121212; }
+  .light .back { background: #fafafa; border: 1px solid #dbdbdb; color: #121212; }
+  .light .card { background: #fafafa; border: 1px solid #dbdbdb; }
+  .light .dot { background: #f2f2f2; color: #1877f2; }
+  .light .field { border-color: #dbdbdb; color: #737373; }
+
+  /* Dark tokens (from lib/theme.tsx) */
+  .dark { color: #ffffff; }
+  .dark .back { background: #121212; border: 1px solid #262626; color: #ffffff; }
+  .dark .card { background: #121212; border: 1px solid #262626; }
+  .dark .dot { background: #1a1a1a; color: #0095f6; }
+  .dark .field { border-color: #262626; color: #a8a8a8; }
+
+  /* Option A — Aurora Breeze (default, theme accent + purple) */
+  .aurora.light {
+    background:
+      linear-gradient(135deg, rgba(24, 119, 242, 0.16) 0%, rgba(131, 58, 180, 0.09) 42%, #ffffff 78%, #ffffff 100%),
+      linear-gradient(45deg, rgba(131, 58, 180, 0.09) 0%, rgba(131, 58, 180, 0) 55%, #ffffff 100%);
+  }
+  .aurora.dark {
+    background:
+      linear-gradient(135deg, rgba(0, 149, 246, 0.34) 0%, rgba(182, 91, 221, 0.2) 42%, #000000 78%, #000000 100%),
+      linear-gradient(45deg, rgba(182, 91, 221, 0.2) 0%, rgba(182, 91, 221, 0) 55%, #000000 100%);
+  }
+
+  /* Option B — Lavender Mist (purple + pink) */
+  .lavender.light {
+    background:
+      linear-gradient(135deg, rgba(131, 58, 180, 0.16) 0%, rgba(225, 48, 108, 0.09) 42%, #ffffff 78%, #ffffff 100%),
+      linear-gradient(45deg, rgba(225, 48, 108, 0.09) 0%, rgba(225, 48, 108, 0) 55%, #ffffff 100%);
+  }
+  .lavender.dark {
+    background:
+      linear-gradient(135deg, rgba(182, 91, 221, 0.34) 0%, rgba(225, 48, 108, 0.2) 42%, #000000 78%, #000000 100%),
+      linear-gradient(45deg, rgba(225, 48, 108, 0.2) 0%, rgba(225, 48, 108, 0) 55%, #000000 100%);
+  }
+
+  /* Option C — Mint Trust (success green + accent) */
+  .mint.light {
+    background:
+      linear-gradient(135deg, rgba(26, 127, 55, 0.15) 0%, rgba(24, 119, 242, 0.08) 42%, #ffffff 78%, #ffffff 100%),
+      linear-gradient(45deg, rgba(24, 119, 242, 0.08) 0%, rgba(24, 119, 242, 0) 55%, #ffffff 100%);
+  }
+  .mint.dark {
+    background:
+      linear-gradient(135deg, rgba(74, 222, 128, 0.28) 0%, rgba(0, 149, 246, 0.2) 42%, #000000 78%, #000000 100%),
+      linear-gradient(45deg, rgba(0, 149, 246, 0.2) 0%, rgba(0, 149, 246, 0) 55%, #000000 100%);
+  }
+
+  /* Option D — Sunset Signal (orange + pink) */
+  .sunset.light {
+    background:
+      linear-gradient(135deg, rgba(247, 119, 55, 0.17) 0%, rgba(225, 48, 108, 0.09) 42%, #ffffff 78%, #ffffff 100%),
+      linear-gradient(45deg, rgba(225, 48, 108, 0.09) 0%, rgba(225, 48, 108, 0) 55%, #ffffff 100%);
+  }
+  .sunset.dark {
+    background:
+      linear-gradient(135deg, rgba(247, 119, 55, 0.32) 0%, rgba(225, 48, 108, 0.2) 42%, #000000 78%, #000000 100%),
+      linear-gradient(45deg, rgba(225, 48, 108, 0.2) 0%, rgba(225, 48, 108, 0) 55%, #000000 100%);
+  }
+</style>
+</head>
+<body>
+  <h1>Moderator background — 4 choices</h1>
+  <p class="lead">Every option uses the saved account theme colours only. It switches with Light and Dark automatically, and every moderator screen uses the same shared background and back button.</p>
+  <p class="pick">Option A (Aurora Breeze) is applied now. To choose another, change MODERATOR_BACKGROUND in components/ModeratorBackground.tsx to aurora, lavender, mint or sunset.</p>
+
+  <div class="grid">
+    <section class="option">
+      <h2>A · Aurora Breeze</h2>
+      <p>Soft blue to violet. Brand accent, calm and clear. Applied now.</p>
+      <div class="pair">
+        <div class="phone aurora light">
+          <span class="chip">Light</span>
+          <div class="head"><div class="back">‹</div><strong>Manage moderators</strong></div>
+          <div class="sub">Only the administrator can add or remove moderators.</div>
+          <div class="card"><div class="dot">✚</div><div><b>Add moderator by email</b><span>Email checked on every request</span></div></div>
+          <div class="field">Email address</div>
+        </div>
+        <div class="phone aurora dark">
+          <span class="chip">Dark</span>
+          <div class="head"><div class="back">‹</div><strong>Manage moderators</strong></div>
+          <div class="sub">Only the administrator can add or remove moderators.</div>
+          <div class="card"><div class="dot">✚</div><div><b>Add moderator by email</b><span>Email checked on every request</span></div></div>
+          <div class="field">Email address</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="option">
+      <h2>B · Lavender Mist</h2>
+      <p>Soft violet to rose. Warm and gentle, close to the Story ring.</p>
+      <div class="pair">
+        <div class="phone lavender light">
+          <span class="chip">Light</span>
+          <div class="head"><div class="back">‹</div><strong>Account appeals</strong></div>
+          <div class="sub">Review identity documents and the submitted explanation.</div>
+          <div class="card"><div class="dot">⚖</div><div><b>Pending appeal</b><span>@username · Today</span></div></div>
+          <div class="field">Moderator review note</div>
+        </div>
+        <div class="phone lavender dark">
+          <span class="chip">Dark</span>
+          <div class="head"><div class="back">‹</div><strong>Account appeals</strong></div>
+          <div class="sub">Review identity documents and the submitted explanation.</div>
+          <div class="card"><div class="dot">⚖</div><div><b>Pending appeal</b><span>@username · Today</span></div></div>
+          <div class="field">Moderator review note</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="option">
+      <h2>C · Mint Trust</h2>
+      <p>Soft green to blue. Calm, fresh and safety-focused.</p>
+      <div class="pair">
+        <div class="phone mint light">
+          <span class="chip">Light</span>
+          <div class="head"><div class="back">‹</div><strong>Verified requests</strong></div>
+          <div class="sub">Review applications and grant or remove the blue tick.</div>
+          <div class="card"><div class="dot">✓</div><div><b>Gift blue tick</b><span>Grant or remove by username</span></div></div>
+          <div class="field">@username</div>
+        </div>
+        <div class="phone mint dark">
+          <span class="chip">Dark</span>
+          <div class="head"><div class="back">‹</div><strong>Verified requests</strong></div>
+          <div class="sub">Review applications and grant or remove the blue tick.</div>
+          <div class="card"><div class="dot">✓</div><div><b>Gift blue tick</b><span>Grant or remove by username</span></div></div>
+          <div class="field">@username</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="option">
+      <h2>D · Sunset Signal</h2>
+      <p>Soft orange to pink. Energetic, with a stronger top glow.</p>
+      <div class="pair">
+        <div class="phone sunset light">
+          <span class="chip">Light</span>
+          <div class="head"><div class="back">‹</div><strong>Moderation audit log</strong></div>
+          <div class="sub">Recorded report decisions and account actions.</div>
+          <div class="card"><div class="dot">▤</div><div><b>post_deleted</b><span>Moderator @name · Today</span></div></div>
+          <div class="card"><div class="dot">▤</div><div><b>story_deleted</b><span>Moderator @name · Today</span></div></div>
+        </div>
+        <div class="phone sunset dark">
+          <span class="chip">Dark</span>
+          <div class="head"><div class="back">‹</div><strong>Moderation audit log</strong></div>
+          <div class="sub">Recorded report decisions and account actions.</div>
+          <div class="card"><div class="dot">▤</div><div><b>post_deleted</b><span>Moderator @name · Today</span></div></div>
+          <div class="card"><div class="dot">▤</div><div><b>story_deleted</b><span>Moderator @name · Today</span></div></div>
+        </div>
+      </div>
+    </section>
+  </div>
+</body>
+</html>

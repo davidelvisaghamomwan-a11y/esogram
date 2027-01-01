@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { ModeratorBackground } from '@/components/ModeratorBackground';
 import { ModeratorHeader } from '@/components/ModeratorHeader';
 import { loadD1Overview } from '@/lib/cloudflareDatabaseCache';
 import { countLabel, groupD1Tables } from '@/lib/cloudflareDatabase';
@@ -37,6 +38,7 @@ export default function DatabaseLetterPage() {
 
   return (
     <SafeAreaView style={[s.root, { backgroundColor: t.background }]}>
+      <ModeratorBackground />
       <ScrollView contentContainerStyle={s.body}>
         <ModeratorHeader title={letter === '#' ? 'Other tables' : `${letter} tables`} fallback="/moderator/database" />
         {loading && !overview ? <ActivityIndicator color={t.accent} style={{ margin: 24 }} /> : null}
