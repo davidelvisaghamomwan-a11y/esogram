@@ -2,8 +2,8 @@
 
 **Purpose:** onboarding and technical map for an agent with no prior Esogram context.  
 **Repository:** `davidelvisaghamomwan-a11y/esogram`  
-**Branch inspected:** `feat/beauty-ar-camera` (7 commits ahead, 70 commits behind `origin/main`)  
-**Source snapshot:** `51b7e236f7f69976f4c2b9d8c30ec4bdb6dbe824` (2026-12-31; verified locally on 2027-01-01)
+**Branch inspected:** `feat/beauty-ar-camera` (2 commits ahead, 0 commits behind `origin/main`)  
+**Source snapshot:** `73f32942da164bce44c04dc1e58e8f9d3db7e5ee` (merge of `origin/main` into `feat/beauty-ar-camera`, 2027-01-01)
 
 > This document describes the inspected branch, not an assertion that every feature has been tested on a physical device. Treat every item marked NOT TESTED as unverified. Read `AGENTS.md` before changing anything.
 
@@ -307,24 +307,16 @@ Additional operational rules from the project owner:
 ## 9. Git status at inspection time
 
 - **Branch:** `feat/beauty-ar-camera` (tracking `origin/feat/beauty-ar-camera`)
-- **Branch HEAD / last commit:** `51b7e236f7f69976f4c2b9d8c30ec4bdb6dbe824`
-- **Last commit message:** `feat(beauty-ar): wire live MediaPipe + Skia frame processor with VisionCamera 4.6.4`
-- **Parent commit:** `45f00cda97ec34bdeb5eb84008ef35e96321f331`
-- **Comparison with `main`:**
-  - `origin/main` is at `989f76d1b45e1771d8e115fd2396912f0c40aa4c`: `feat/beauty-ar-camera` is **7 commits ahead and 70 commits behind `origin/main`**.
-  - Local `main` is at `bf6237e759c2aa4e0ee5d0fde49d2f1647306203` (itself 70 commits behind `origin/main`).
-- **Uncommitted files (from `git status`):**
-  - Modified (unstaged):
-    - `lib/aiCharactersApi.ts`
-    - `src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx`
-    - `src/types/create.ts`
-    - `worker/src/ai-characters.js`
-  - Untracked:
-    - `instagram_2026_dm.html`
-    - `instagram_2026_dm_mockup.html`
-    - `instagram_dm_preview.html`
-    - `HANDOVER.md` (added by this handover task)
-- **Do not commit or discard anything as part of this handover task.**
+- **Merge commit:** `73f32942da164bce44c04dc1e58e8f9d3db7e5ee` (`Merge remote-tracking branch 'origin/main' into feat/beauty-ar-camera`)
+- **Comparison with `origin/main`:** **2 commits ahead, 0 commits behind `origin/main`**.
+- **Merge conflicts resolved (both sides kept):**
+  - `lib/aiCharactersApi.ts` — kept `googleDrive*` methods from `origin/main` and kept `startInstagramImport(profileUrl, ownershipConfirmed, resumeExisting = false)` to match `app/studio/characters.tsx`.
+  - `src/screens/TikTokStyleEditor/TikTokStyleEditor.tsx` — kept `TRANSITIONS` / `TIME_EFFECTS` imports from `HEAD`.
+- **Verification after merge:**
+  - `npx tsc --noEmit`: **not passed** (hit JavaScript heap out of memory on Termux default heap).
+  - `npm run lint`: **not run**.
+  - Camera / editor on device: **NOT TESTED** after merge.
+- **Uncommitted files left untouched:** untracked `instagram_2026_dm.html`, `instagram_2026_dm_mockup.html`, `instagram_dm_preview.html`.
 
 ## 10. Secrets and environment variable names only
 
