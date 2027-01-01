@@ -208,8 +208,13 @@ export default function StoryViewerScreen() {
   const stories = sortStoriesChronologically(ownerQueueStories.length ? ownerQueueStories : ownerStories);
   const currentUser = { id: users[me]?.id ?? '', username: me };
   const activeStory: Story | undefined = currentEntry?.story ?? (queueIndex < 0 ? (direct ?? (normalizeId(queueOwner) === normalizeId(me) ? ownerStories[0] : undefined)) : undefined);
-  // Ownership is recomputed from the active story on every change.
-  const isOwner = Boolean(activeStory && currentUser.id) && normalizeId(activeStory?.userId) === normalizeId(currentUser.id);
+  // Ownership is recomputed from the active story on every change. A local
+  // story can be saved before the profile id exists, so the owner username is
+  // also a reliable owner check.
+  const isOwner = Boolean(activeStory) && (
+    (Boolean(currentUser.id) && normalizeId(activeStory?.userId) === normalizeId(currentUser.id)) ||
+    (Boolean(me) && normalizeId(activeStory?.username) === normalizeId(me))
+  );
   const isMine = isOwner;
   const owner = activeStory?.username ?? queueOwner;
   const canModerate = staffAccess === true && !isOwner;
@@ -1393,6 +1398,7 @@ function StoryPage(props: StoryPageProps) {
     overlaysPaused,
     muted,
     holding,
+    isMine,
     canReply,
     viewCount,
     reply,
@@ -1410,12 +1416,9 @@ function StoryPage(props: StoryPageProps) {
   const me = useProfileStore((state) => state.me);
   const liked = useStoryStore((state) => state.liked);
   // Bind the page to the active story itself, not to the previous person's
-  // render state. Ownership is recomputed on every story change.
+  // render state. Ownership comes from the viewer, recomputed per story.
   const storyOwner = story.username || owner;
-  const currentUserId = users[me]?.id ?? '';
-  const isOwner = Boolean(currentUserId) && normalizeId(story.userId) === normalizeId(currentUserId);
-  const isMine = isOwner;
-  const user = isOwner ? users[me] : users[storyOwner];
+  const user = isMine ? users[me] : users[storyOwner];
   const isPaused = paused || holding;
   const typingReply = reply.trim().length > 0;
   const locationSticker = story.stickers.find((item) => item.type === 'location');
