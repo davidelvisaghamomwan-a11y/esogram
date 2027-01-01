@@ -4,6 +4,7 @@
  * Every call is fire-and-forget: a device without a vibration motor, the web
  * build or a denied permission must never throw or block the tap.
  */
+import { Platform, Vibration } from 'react-native';
 import * as Haptics from 'expo-haptics';
 
 export type HapticKind = 'none' | 'light' | 'selection' | 'success';
@@ -37,4 +38,18 @@ export function playHaptic(kind?: HapticKind): void {
   if (kind === 'light') lightHaptic();
   else if (kind === 'selection') selectionHaptic();
   else successHaptic();
+}
+
+/**
+ * Buzz the phone for `durationMs` (Android honours the length; iOS plays its own
+ * short buzz). Uses the core Vibration API, so no native module is needed.
+ * Silent no-op on web, on devices without a vibrator, or if the call throws.
+ */
+export function vibrateFor(durationMs: number): void {
+  if (Platform.OS === 'web') return;
+  try {
+    Vibration.vibrate(durationMs);
+  } catch {
+    // No vibrator or haptics blocked: fail silently.
+  }
 }
