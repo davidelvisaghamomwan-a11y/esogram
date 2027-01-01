@@ -513,35 +513,44 @@ export function BeautyCameraScreen({
           }
         }
       }
-      // With two to four faces, target the untouched camera framing. No
-      // multi-face zoom or auto-centering is calculated.
-      const zoomStep = criticallyDampedStep(
-        zoomVal.value,
-        zoomVelocityVal.value,
-        targetZoom,
-        deltaSeconds,
-        12,
-      );
-      zoomVal.value = zoomStep.position;
-      zoomVelocityVal.value = zoomStep.velocity;
-      const panXStep = criticallyDampedStep(
-        panXVal.value,
-        panXVelocityVal.value,
-        targetPanX,
-        deltaSeconds,
-        9,
-      );
-      panXVal.value = panXStep.position;
-      panXVelocityVal.value = panXStep.velocity;
-      const panYStep = criticallyDampedStep(
-        panYVal.value,
-        panYVelocityVal.value,
-        targetPanY,
-        deltaSeconds,
-        9,
-      );
-      panYVal.value = panYStep.position;
-      panYVelocityVal.value = panYStep.velocity;
+      if (faces.length >= 2) {
+        // Multi-face mode is an immediate hard switch to the untouched frame:
+        // no auto zoom, no pan, and no residual single-face spring velocity.
+        zoomVal.value = 1;
+        zoomVelocityVal.value = 0;
+        panXVal.value = 0;
+        panXVelocityVal.value = 0;
+        panYVal.value = 0;
+        panYVelocityVal.value = 0;
+      } else {
+        const zoomStep = criticallyDampedStep(
+          zoomVal.value,
+          zoomVelocityVal.value,
+          targetZoom,
+          deltaSeconds,
+          12,
+        );
+        zoomVal.value = zoomStep.position;
+        zoomVelocityVal.value = zoomStep.velocity;
+        const panXStep = criticallyDampedStep(
+          panXVal.value,
+          panXVelocityVal.value,
+          targetPanX,
+          deltaSeconds,
+          9,
+        );
+        panXVal.value = panXStep.position;
+        panXVelocityVal.value = panXStep.velocity;
+        const panYStep = criticallyDampedStep(
+          panYVal.value,
+          panYVelocityVal.value,
+          targetPanY,
+          deltaSeconds,
+          9,
+        );
+        panYVal.value = panYStep.position;
+        panYVelocityVal.value = panYStep.velocity;
+      }
 
       // One-second rolling processing-rate measurement. This is the camera
       // frame-processing FPS, not the display refresh rate.
