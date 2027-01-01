@@ -10,7 +10,6 @@ const calls = [];
 let rejectCatalogue = false;
 let stallKeyedGateway = false;
 let streamTarget = 'https://cdn.example.test/audio-1';
-let expiredTarget = null;
 const upstream = [{ id: 'track-1', title: 'Song', user: { name: 'Artist' }, duration: 123 }];
 const worker = new Function('fetch', 'HttpError', 'json', 'CORS', `${source.slice(start, end)}
   return { musicTrending, musicTrackSearch, musicTrackStream };`)(
@@ -23,9 +22,7 @@ const worker = new Function('fetch', 'HttpError', 'json', 'CORS', `${source.slic
         init.signal?.addEventListener('abort', () => reject(new Error('gateway timeout')));
       });
     }
-    if (url === expiredTarget) return new Response(null, { status: 403 });
     if (url.startsWith('https://cdn.example.test/')) {
-      if (init?.method === 'HEAD') return new Response(null, { status: 200 });
       return new Response('ab', { status: 206, headers: { 'content-range': 'bytes 0-1/20' } });
     }
     if (url.includes('/tracks/id/stream') || url.includes('/tracks/slow/stream')) return new Response(null, { status: 302, headers: { location: streamTarget } });
@@ -93,17 +90,7 @@ new Function('module', 'exports', 'require', js)(moduleObject, moduleObject.expo
   const replay = await worker.musicTrackStream(stream, env, { id: 'id' });
   assert.equal(replay.status, 302);
   assert.equal(replay.headers.get('location'), streamTarget);
-  assert.equal(calls.length, beforeReplay + 1, 'a replay only probes the audio CDN with HEAD');
-  assert.equal(calls.at(-1).init.method, 'HEAD');
-
-  expiredTarget = streamTarget;
-  streamTarget = 'https://cdn.example.test/audio-2';
-  const beforeRefresh = calls.length;
-  const refreshed = await worker.musicTrackStream(stream, env, { id: 'id' });
-  assert.equal(refreshed.status, 302, 'resolve a new location when the old one expires');
-  assert.equal(refreshed.headers.get('location'), streamTarget);
-  assert.equal(calls.length, beforeRefresh + 2, 'the expired HEAD probe is followed by one gateway call');
-  assert.equal(calls.at(-1).url.href, 'https://api.audius.co/v1/tracks/id/stream');
+  assert.equal(calls.length, beforeReplay, 'a replay answers from cache without any outbound fetch');
 
   // A hanging keyed gateway must not hold playback for several seconds.
   stallKeyedGateway = true;

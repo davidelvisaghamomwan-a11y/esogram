@@ -3524,18 +3524,9 @@ async function musicTrackStream(request, env, params) {
     ...AUDIUS_FALLBACK_BASES.map((base) => ({ url: `${base}/tracks/${encodeURIComponent(trackId)}/stream?app_name=esogram`, key: '' })),
   ];
   const cachedTarget = freshAudiusEntry(audiusStreamTargets, trackId);
-  if (cachedTarget) {
-    try {
-      const probe = await fetchMusicHeaders(cachedTarget, { method: 'HEAD', redirect: 'follow' });
-      const ok = probe.ok;
-      await probe.body?.cancel().catch(() => {});
-      if (ok) return musicStreamRedirect(cachedTarget);
-    } catch {
-      // A CDN URL can expire early. Resolve a fresh one through the gateways.
-    }
-    // An overlapping request may have already cached a replacement.
-    if (freshAudiusEntry(audiusStreamTargets, trackId) === cachedTarget) audiusStreamTargets.delete(trackId);
-  }
+  // Do not contact the CDN on a cache hit. Any outbound fetch from the Worker
+  // can stall for about 7 seconds; the player's own CDN request takes 0.2 s.
+  if (cachedTarget) return musicStreamRedirect(cachedTarget);
   let lastStatus = 0;
   for (const gatewayRequest of gateways) {
     const headers = gatewayRequest.key ? { 'x-api-key': gatewayRequest.key } : {};
@@ -3551,7 +3542,7 @@ async function musicTrackStream(request, env, params) {
         const target = new URL(location, gatewayRequest.url);
         if (target.protocol !== 'https:') throw new Error('Audius returned a non-HTTPS stream');
         await gateway.body?.cancel().catch(() => {});
-        rememberAudiusEntry(audiusStreamTargets, trackId, target.toString(), 5 * 60_000);
+        rememberAudiusEntry(audiusStreamTargets, trackId, target.toString(), 60_000);
         return musicStreamRedirect(target.toString());
       }
       if (gateway.ok) {

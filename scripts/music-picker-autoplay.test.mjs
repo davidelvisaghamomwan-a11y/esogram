@@ -112,5 +112,5 @@ test('worker stream redirects Android and web players to the signed CDN', () => 
   assert.match(worker, /headers\.set\('location', target\)/, 'redirect points to the signed CDN address');
   assert.match(worker, /new Response\(null, \{ status: 302, headers \}\)/, 'stream answers with a 302 redirect');
   assert.match(worker, /if \(target\.protocol !== 'https:'\)/, 'only HTTPS stream addresses are allowed');
-  assert.match(worker, /rememberAudiusEntry\(audiusStreamTargets, trackId, target\.toString\(\), 5 \* 60_000\)/, 'the resolved CDN address is cached');
+  assert.match(worker, /rememberAudiusEntry\(audiusStreamTargets, trackId, target\.toString\(\), 60_000\)/, 'the resolved CDN address is cached');
 });
