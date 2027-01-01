@@ -349,19 +349,55 @@ export default function StoryViewerScreen() {
   const mediaError = errorToken === slideToken;
   const timedSlide = story?.kind !== 'video';
 
-  // Smooth slide when the viewer moves to another person, like Instagram.
-  // The outgoing page slides out, the new slide mounts just off the opposite
-  // edge and slides in, so the change looks like one smooth move with no flip
-  // and no black frame.
+  // 3D cube turn when the viewer moves to another person, like Instagram.
+  // Only a person change turns the page; a slide change inside one person is
+  // an instant cut. The outgoing page turns edge-on, the new slide mounts at
+  // edge-on on the far side and turns in, so no black frame shows. A tap,
+  // auto-advance or swipe-close move takes 650 ms with a soft ease in and out.
+  const TURN_MS = 650;
+  const turnInOut = { duration: TURN_MS / 2, easing: Easing.inOut(Easing.cubic), useNativeDriver: true };
+  // A released swipe settles with a heavy, damped spring: smooth, no bounce,
+  // and never whips past a person.
+  const springTurn = { damping: 28, stiffness: 110, mass: 1.2, overshootClamping: true, useNativeDriver: true };
+  // Fingers flick fast; clamp the fling so one swipe moves at most one person.
+  const clampVelocity = (velocity: number) => Math.max(-1.2, Math.min(1.2, velocity));
+  type DragTurn = { target: 1 | -1; velocity: number };
+
   const turnTo = (direction: 'next' | 'previous' | 'skip', run: () => void) => {
     if (turning.current) return;
     turning.current = true;
     setFlipping(true);
     const out = direction === 'previous' ? -1 : 1;
-    Animated.timing(turn, { toValue: out, duration: 140, easing: Easing.in(Easing.quad), useNativeDriver: true }).start(() => {
+    Animated.timing(turn, { toValue: out, ...turnInOut }).start(({ finished }) => {
+      if (!finished) {
+        turning.current = false;
+        setFlipping(false);
+        return;
+      }
       run();
       turn.setValue(-out);
-      Animated.timing(turn, { toValue: 0, duration: 230, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(() => {
+      Animated.timing(turn, { toValue: 0, ...turnInOut }).start(() => {
+        turning.current = false;
+        setFlipping(false);
+      });
+    });
+  };
+
+  // A released swipe settles from wherever the finger stopped. With `run` the
+  // person changes at the edge-on point and the new slide springs in from the
+  // far side; without `run` the page springs back to rest.
+  const settleTurn = (target: number, velocity: number, run?: () => void) => {
+    turning.current = true;
+    setFlipping(true);
+    Animated.spring(turn, { toValue: target, velocity: clampVelocity(velocity), ...springTurn }).start(({ finished }) => {
+      if (!finished || !run) {
+        turning.current = false;
+        setFlipping(false);
+        return;
+      }
+      run();
+      turn.setValue(-target);
+      Animated.spring(turn, { toValue: 0, velocity: 0, ...springTurn }).start(() => {
         turning.current = false;
         setFlipping(false);
       });
@@ -393,7 +429,7 @@ export default function StoryViewerScreen() {
     setSlideRound((round) => round + 1);
   };
 
-  const applyMove = (move: ViewerMove, direction: 'next' | 'previous' | 'skip' = 'next') => {
+  const applyMove = (move: ViewerMove, direction: 'next' | 'previous' | 'skip' = 'next', drag?: DragTurn) => {
     if (turning.current) return;
     if (direction === 'skip') markOwnerPastSeen();
     else if (direction === 'next') markStorySeen(queue[queueIndex]);
@@ -402,13 +438,20 @@ export default function StoryViewerScreen() {
       return;
     }
     if (move.kind === 'restart') {
-      restartSlide();
+      if (drag) settleTurn(0, drag.velocity);
+      else restartSlide();
       return;
     }
     const fromOwner = queue[queueIndex]?.owner;
     const toOwner = queue[move.index]?.owner;
     if (fromOwner && toOwner && fromOwner !== toOwner) {
-      turnTo(direction, () => setQueueIndex(move.index));
+      if (drag) settleTurn(drag.target, drag.velocity, () => setQueueIndex(move.index));
+      else turnTo(direction, () => setQueueIndex(move.index));
+      return;
+    }
+    if (drag) {
+      settleTurn(0, drag.velocity);
+      setQueueIndex(move.index);
       return;
     }
     setQueueIndex(move.index);
@@ -419,8 +462,8 @@ export default function StoryViewerScreen() {
   // person closes the viewer. Swipe left/right jumps a whole person at a time.
   const next = () => applyMove(tapNext(queue, queueIndex), 'next');
   const previous = () => applyMove(tapPrevious(queue, queueIndex), 'previous');
-  const nextUser = () => applyMove(swipeNextUser(queue, queueIndex), 'skip');
-  const previousUser = () => applyMove(swipePreviousUser(queue, queueIndex), 'previous');
+  const nextUser = (drag?: DragTurn) => applyMove(swipeNextUser(queue, queueIndex), 'skip', drag);
+  const previousUser = (drag?: DragTurn) => applyMove(swipePreviousUser(queue, queueIndex), 'previous', drag);
 
   // Reset the bar when the slide changes. Runs before the timer effect below.
   useEffect(() => {
@@ -488,9 +531,21 @@ export default function StoryViewerScreen() {
     () =>
       PanResponder.create({
         // A tap with a small finger move stays a tap; a real swipe starts here.
+        // Never take over while a person turn is still moving.
         onMoveShouldSetPanResponder: (_event, gesture) =>
-          Math.abs(gesture.dy) > 18 || Math.abs(gesture.dx) > 24,
+          !turning.current && (Math.abs(gesture.dy) > 18 || Math.abs(gesture.dx) > 24),
+        onPanResponderGrant: () => {
+          // Hold the bar and the video while the finger is down.
+          setFlipping(true);
+        },
         onPanResponderMove: (_event, gesture) => {
+          // The cube follows the finger on the UI thread: only the animated
+          // value changes here, so the screen does not re-render mid-swipe.
+          // Dragging left (negative dx) moves toward the next person (turn +1).
+          if (Math.abs(gesture.dx) > Math.abs(gesture.dy)) {
+            turn.setValue(Math.max(-1, Math.min(1, -gesture.dx / width)));
+            return;
+          }
           if (gesture.dy > 0) {
             fade.setValue(Math.max(0.35, 1 - gesture.dy / 320));
           }
@@ -510,13 +565,29 @@ export default function StoryViewerScreen() {
             }
           }
           // Swipe left: the next person, even with stories left. Swipe right:
-          // the person before. applyMove runs the cube turn and the marks.
-          if (Math.abs(gesture.dx) > 70 && Math.abs(gesture.dx) > Math.abs(gesture.dy)) {
-            fade.setValue(1);
-            if (gesture.dx < 0) nextUserRef.current();
-            else previousUserRef.current();
+          // the person before. A long drag or a quick flick commits the turn;
+          // a short drag springs back. The spring speed is clamped.
+          if (Math.abs(gesture.dx) > Math.abs(gesture.dy) && Math.abs(gesture.dx) > 12) {
+            const left = gesture.dx < 0;
+            const fling = left ? gesture.vx < -0.25 : gesture.vx > 0.25;
+            const velocity = -(gesture.vx * 1000) / width;
+            if (Math.abs(gesture.dx) > width * 0.18 || fling) {
+              const target: 1 | -1 = left ? 1 : -1;
+              fade.setValue(1);
+              if (left) nextUserRef.current({ target, velocity });
+              else previousUserRef.current({ target, velocity });
+              return;
+            }
+            Animated.spring(turn, { toValue: 0, velocity: clampVelocity(velocity), ...springTurn }).start(() => setFlipping(false));
+            Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
             return;
           }
+          turn.setValue(0);
+          setFlipping(false);
+          Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
+        },
+        onPanResponderTerminate: () => {
+          Animated.spring(turn, { toValue: 0, ...springTurn }).start(() => setFlipping(false));
           Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
         },
       }),
@@ -800,10 +871,15 @@ export default function StoryViewerScreen() {
     0.9
   );
 
-  // The whole page slides sideways when the viewer moves to another person.
+  // The whole page rides the front face of a cube. Only a person change moves
+  // `turn`; a slide change inside one person leaves it at 0, so those stay
+  // instant cuts. Dragging left (positive turn) turns the page toward the next
+  // person and the new slide arrives from the right.
   const turnTransform = {
     transform: [
-      { translateX: turn.interpolate({ inputRange: [-1, 0, 1], outputRange: [-width, 0, width] }) },
+      { perspective: 1100 },
+      { translateX: turn.interpolate({ inputRange: [-1, 0, 1], outputRange: [width * 0.35, 0, -width * 0.35] }) },
+      { rotateY: turn.interpolate({ inputRange: [-1, 0, 1], outputRange: ['90deg', '0deg', '-90deg'] }) },
     ],
   };
 
