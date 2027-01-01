@@ -10,6 +10,7 @@ import type { ArEffect } from '@/lib/arEffects';
 import { REEL_EFFECTS, type ReelEffectItem } from '@/lib/reelEffects';
 import { ReelEffectThumbnail } from '@/src/components/reel/ReelEffectThumbnail';
 import { useEffectFavorites } from '@/lib/hooks/useEffectFavorites';
+import { vibrateFor } from '@/lib/haptics';
 import { cameraEffectSwatches, editorChromeColors, useTheme } from '@/lib/theme';
 
 const QUICK_AR: ArEffect[] = AR_CATALOG as unknown as ArEffect[];
@@ -27,6 +28,10 @@ const QUICK_FACE_SIZE = 58;
 const QUICK_FACE_GAP = 14;
 const QUICK_NAME_HEIGHT = 24;
 const QUICK_STAGE_HEIGHT = 92;
+/** Default buzz when an effect settles in the shutter ring. */
+const CENTER_VIBRATION_MS = 1000;
+/** Minimum gap between two buzzes, so a fast swipe cannot stack them. */
+const CENTER_VIBRATION_COOLDOWN_MS = 1200;
 
 type QuickFace =
   | { key: string; kind: 'ar'; effect: ArEffect }
@@ -76,7 +81,7 @@ function findQuickIndex(
 }
 
 /** TikTok-style one-row filter circles. One swipe moves one circle to the centre. */
-export function CameraEffectCarousel({ selected, selectedArId, selectedSpecialId, loadingArId, onSelect, onSelectAr, onSelectSpecial, showEffects, children }: {
+export function CameraEffectCarousel({ selected, selectedArId, selectedSpecialId, loadingArId, onSelect, onSelectAr, onSelectSpecial, showEffects, centerVibration = true, centerVibrationMs = CENTER_VIBRATION_MS, children }: {
   selected: string;
   selectedArId?: string | null;
   selectedSpecialId?: string | null;
@@ -86,6 +91,10 @@ export function CameraEffectCarousel({ selected, selectedArId, selectedSpecialId
   onSelectSpecial?: (id: string) => void;
   narrow?: boolean;
   showEffects: boolean;
+  /** Buzz when a real effect (not Normal) settles in the shutter ring. */
+  centerVibration?: boolean;
+  /** Length of that buzz in milliseconds. */
+  centerVibrationMs?: number;
   children: ReactNode;
 }) {
   const { width } = useWindowDimensions();
@@ -195,6 +204,40 @@ export function CameraEffectCarousel({ selected, selectedArId, selectedSpecialId
 
   const centerItem = items[Math.max(0, Math.min(items.length - 1, displayIndex))];
   const centerLabel = centerItem ? quickItemLabel(centerItem) : 'Normal';
+
+  // Centred effect key, or null for "Normal" (the ban icon), which never buzzes.
+  const centerKey = centerItem && centerItem.key !== 'normal' ? centerItem.key : null;
+  const centerKeyRef = useRef(centerKey);
+  centerKeyRef.current = centerKey;
+  const prevCenteredEffectIdRef = useRef<string | null>(centerKey);
+  const vibrateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const vibrateCooldownUntilRef = useRef(0);
+
+  // Cancel a pending buzz when the carousel unmounts.
+  useEffect(() => () => {
+    if (vibrateTimerRef.current) clearTimeout(vibrateTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    const prev = prevCenteredEffectIdRef.current;
+    prevCenteredEffectIdRef.current = centerKey;
+    // Each change drops the pending buzz, so only the effect that finally
+    // settles in the ring is buzzed, and swipes never stack buzzes.
+    if (vibrateTimerRef.current) {
+      clearTimeout(vibrateTimerRef.current);
+      vibrateTimerRef.current = null;
+    }
+    if (!centerVibration || !centerKey || centerKey === prev) return;
+    const fire = () => {
+      vibrateTimerRef.current = null;
+      if (centerKeyRef.current !== centerKey) return;
+      vibrateCooldownUntilRef.current = Date.now() + CENTER_VIBRATION_COOLDOWN_MS;
+      vibrateFor(centerVibrationMs);
+    };
+    const wait = vibrateCooldownUntilRef.current - Date.now();
+    if (wait <= 0) fire();
+    else vibrateTimerRef.current = setTimeout(fire, wait);
+  }, [centerKey, centerVibration, centerVibrationMs]);
 
   if (!showEffects) return <View style={styles.carouselPlain}>{children}</View>;
 
