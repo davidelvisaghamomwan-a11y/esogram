@@ -18,6 +18,7 @@ import { cacheMediaUri, freshSection, readBackgroundContent } from '@/lib/backgr
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
+import { BlurView } from 'expo-blur';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState, Image, Modal, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
@@ -1640,27 +1641,34 @@ export function ProfileScreen() {
         <ListRow title="Close" onPress={() => setAboutSheet(false)} />
       </Sheet>
 
-      {/* Full profile photo, when this account has no story to open. */}
+      {/* Instagram-style profile photo preview for accounts without an active story. */}
       <Modal
         visible={avatarPhotoOpen}
         transparent
         animationType="fade"
+        statusBarTranslucent
+        navigationBarTranslucent
         onRequestClose={() => setAvatarPhotoOpen(false)}>
         <View style={styles.photoViewer}>
+          <BlurView
+            intensity={65}
+            tint="dark"
+            experimentalBlurMethod="dimezisBlurView"
+            style={StyleSheet.absoluteFill}
+          />
+          <View pointerEvents="none" style={styles.photoViewerScrim} />
           <Pressable
             style={StyleSheet.absoluteFill}
             onPress={() => setAvatarPhotoOpen(false)}
             accessibilityRole="button"
-            accessibilityLabel="Close photo"
+            accessibilityLabel="Close profile photo preview"
           />
-          <Image source={{ uri: account.avatar }} style={styles.photoViewerImage} resizeMode="contain" />
-          <Pressable
-            onPress={() => setAvatarPhotoOpen(false)}
-            style={styles.photoClose}
-            accessibilityRole="button"
-            accessibilityLabel="Close">
-            <Ionicons name="close" size={30} color="#FFFFFF" />
-          </Pressable>
+          <Image
+            source={{ uri: account.avatar }}
+            style={styles.photoViewerImage}
+            resizeMode="cover"
+            accessibilityLabel={`@${account.username} profile picture`}
+          />
         </View>
       </Modal>
 
@@ -2044,16 +2052,15 @@ const styles = StyleSheet.create({
   },
   aboutLabel: { fontSize: 14 },
   aboutValue: { fontSize: 14, fontWeight: '600', flexShrink: 1, textAlign: 'right' },
-  photoViewer: { flex: 1, backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center' },
-  photoViewerImage: { width: '100%', height: '100%' },
-  photoClose: {
-    position: 'absolute',
-    top: 48,
-    right: 12,
-    width: 48,
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
+  photoViewer: { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  photoViewerScrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0, 0, 0, 0.18)' },
+  photoViewerImage: {
+    width: 250,
+    height: 250,
+    maxWidth: '72%',
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
   },
   missing: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 32 },
   missingTitle: { fontFamily: fonts2026.sansBold, fontSize: 20 },
