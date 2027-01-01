@@ -106,10 +106,11 @@ test('picker open, close, Done and posting keep the right song', () => {
   assert.match(editor, /useAudioPreviewStore\.getState\(\)\.stop\(\);/, 'only one music preview can run in the editor');
 });
 
-test('worker stream supports HEAD and byte ranges for Android players', () => {
+test('worker stream redirects Android and web players to the signed CDN', () => {
   assert.ok(worker.includes("'GET', /^\\/api\\/music\\/tracks\\/(?<id>[^/]+)\\/stream$/, musicTrackStream"), 'GET stream route exists');
   assert.ok(worker.includes("'HEAD', /^\\/api\\/music\\/tracks\\/(?<id>[^/]+)\\/stream$/, musicTrackStream"), 'HEAD stream route exists');
-  assert.match(worker, /if \(request\.method === 'HEAD'\) \{[\s\S]*?return new Response\(null, \{ status: upstream\.status, headers: responseHeaders \}\);/, 'HEAD returns headers without audio bytes');
-  assert.match(worker, /const streamHeaders = range \? \{ Range: range \} : \{\};/, 'Range header is forwarded');
-  assert.match(worker, /responseHeaders\.set\('accept-ranges', upstream\.headers\.get\('accept-ranges'\) \?\? 'bytes'\);/, 'byte ranges are advertised');
+  assert.match(worker, /headers\.set\('location', target\)/, 'redirect points to the signed CDN address');
+  assert.match(worker, /new Response\(null, \{ status: 302, headers \}\)/, 'stream answers with a 302 redirect');
+  assert.match(worker, /if \(target\.protocol !== 'https:'\)/, 'only HTTPS stream addresses are allowed');
+  assert.match(worker, /rememberAudiusEntry\(audiusStreamTargets, trackId, target\.toString\(\), 5 \* 60_000\)/, 'the resolved CDN address is cached');
 });
