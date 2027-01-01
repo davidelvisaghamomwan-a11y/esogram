@@ -3481,6 +3481,20 @@ async function instagramProfile(request, env) {
   });
 }
 
+/**
+ * Wait for response headers only: the timeout is cleared once headers arrive,
+ * so the audio body can stream for as long as the player needs it.
+ */
+async function fetchMusicHeaders(url, init, timeoutMs = 2000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Stream bytes (including Range requests) through the Worker without exposing the API key. */
 async function musicTrackStream(request, env, params) {
   if (!env.AUDIUS_API_KEY) {
@@ -3503,7 +3517,7 @@ async function musicTrackStream(request, env, params) {
   const cachedTarget = freshAudiusEntry(audiusStreamTargets, trackId);
   if (cachedTarget) {
     try {
-      const result = await fetch(cachedTarget, { headers: streamHeaders, redirect: 'follow' });
+      const result = await fetchMusicHeaders(cachedTarget, { headers: streamHeaders, redirect: 'follow' });
       if (result.ok) upstream = result;
       else await result.body?.cancel().catch(() => {});
     } catch {
@@ -3517,14 +3531,16 @@ async function musicTrackStream(request, env, params) {
     const headers = { ...(gatewayRequest.key ? { 'x-api-key': gatewayRequest.key } : {}), ...(range ? { Range: range } : {}) };
     try {
       // Do not forward the private x-api-key header to Audius' redirected CDN host.
-      const gateway = await fetch(gatewayRequest.url, { headers, redirect: 'manual' });
+      // A slow gateway answers nothing in 2 s: move to the next one so the
+      // story music starts at once instead of stalling for about 7 seconds.
+      const gateway = await fetchMusicHeaders(gatewayRequest.url, { headers, redirect: 'manual' });
       lastStatus = gateway.status;
       if (gateway.status >= 300 && gateway.status < 400) {
         const location = gateway.headers.get('location');
         if (!location) throw new Error('Audius stream redirect omitted its location');
         const target = new URL(location, gatewayRequest.url);
         if (target.protocol !== 'https:') throw new Error('Audius returned a non-HTTPS stream');
-        const result = await fetch(target.toString(), { headers: streamHeaders, redirect: 'follow' });
+        const result = await fetchMusicHeaders(target.toString(), { headers: streamHeaders, redirect: 'follow' });
         if (result.ok) {
           upstream = result;
           rememberAudiusEntry(audiusStreamTargets, trackId, target.toString(), 60_000);

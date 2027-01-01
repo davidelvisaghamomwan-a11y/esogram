@@ -8,6 +8,7 @@ const end = source.indexOf('const EMAIL_PATTERN', start);
 assert.ok(start >= 0 && end > start);
 const calls = [];
 let rejectCatalogue = false;
+let stallKeyedGateway = false;
 let streamTarget = 'https://cdn.example.test/audio-1';
 let expiredTarget = null;
 const upstream = [{ id: 'track-1', title: 'Song', user: { name: 'Artist' }, duration: 123 }];
@@ -15,11 +16,18 @@ const worker = new Function('fetch', 'HttpError', 'json', 'CORS', `${source.slic
   return { musicTrending, musicTrackSearch, musicTrackStream };`)(
   async (url, init) => {
     calls.push({ url: new URL(url), init });
+    if (stallKeyedGateway && init?.headers?.['x-api-key']) {
+      // The keyed gateway is rate-limited and hangs until the Worker's
+      // header timeout aborts it, so the public gateway must take over.
+      return new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new Error('gateway timeout')));
+      });
+    }
     if (url === expiredTarget) return new Response(null, { status: 403 });
     if (url.startsWith('https://cdn.example.test/')) {
       return new Response('ab', { status: 206, headers: { 'content-range': 'bytes 0-1/20' } });
     }
-    if (url.includes('/tracks/id/stream')) return new Response(null, { status: 302, headers: { location: streamTarget } });
+    if (url.includes('/tracks/id/stream') || url.includes('/tracks/slow/stream')) return new Response(null, { status: 302, headers: { location: streamTarget } });
     if (rejectCatalogue) return new Response(null, { status: 503 });
     return { status: 200, ok: true, json: async () => ({ data: upstream }) };
   },
@@ -93,6 +101,16 @@ new Function('module', 'exports', 'require', js)(moduleObject, moduleObject.expo
   assert.equal(calls.length, beforeRefresh + 3, 'resolve a new location when the old one expires');
   assert.equal(calls.at(-1).url.href, streamTarget);
   assert.deepEqual(calls.at(-1).init.headers, { Range: 'bytes=0-1' });
+
+  // A hanging keyed gateway must not hold playback for several seconds.
+  stallKeyedGateway = true;
+  const startedAt = Date.now();
+  const fallback = await worker.musicTrackStream(new Request('https://example.test/api/music/tracks/slow/stream'), env, { id: 'slow' });
+  stallKeyedGateway = false;
+  assert.equal(fallback.status, 206, 'public gateway still streams after the keyed gateway times out');
+  assert.equal(await fallback.text(), 'ab');
+  assert.ok(Date.now() - startedAt < 4000, 'a stalled gateway falls back in about 2 seconds');
+  assert.ok(calls.some((call) => call.url.hostname === 'discoveryprovider.audius.co'), 'the public discovery gateway is tried');
 
   const client = moduleObject.exports;
   await Promise.all([client.getTrendingAudiusTracks('R&B/Soul', 25), client.getTrendingAudiusTracks('R&B/Soul', 25)]);
