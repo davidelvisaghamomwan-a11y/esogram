@@ -36,7 +36,7 @@ type Props = {
   clips: EditorClip[]; currentClip: number; onSelectClip: (index: number) => void; speed: number; total: number; playhead: number; playing: boolean;
   music: MusicChoice | null; musicWaveform?: number[]; soundCues: TimelineSoundCue[]; voiceoverDuration: number; voiceoverStart: number; onVoiceoverEdit: (mode: 'move' | 'start' | 'end', delta: number) => void; muted: boolean; active: boolean;
   onSeek: (seconds: number) => void; onPlay: () => void; onMute: () => void;
-  onBack: () => void; onNext: () => void; onAdd: () => void; onAudio: () => void;
+  onBack: () => void; onNext: () => void; onAdd: () => void; onAudio: () => void; onMusicControl?: () => void;
   onSfxClip: (id: string) => void;
   selectedSfx: string | null;
   onTool: (tool: Tool) => void; onTrim: (start: number, end: number) => void; onTrimInteraction: (active: boolean) => void; onUndo: () => void; onRedo: () => void;
