@@ -345,9 +345,9 @@ export default function StoryViewerV2() {
       />
       <View style={styles.tapZones} pointerEvents="box-none">
         <Pressable style={[styles.tapZone, styles.leftZone]} onPress={previousStory}
-          onLongPress={() => setHolding(true)} onPressOut={() => setHolding(false)} delayLongPress={180} />
+          onLongPress={() => setPauseReason('hold', true)} onPressOut={() => setPauseReason('hold', false)} delayLongPress={180} />
         <Pressable style={[styles.tapZone, styles.rightZone]} onPress={nextStory}
-          onLongPress={() => setHolding(true)} onPressOut={() => setHolding(false)} delayLongPress={180} />
+          onLongPress={() => setPauseReason('hold', true)} onPressOut={() => setPauseReason('hold', false)} delayLongPress={180} />
       </View>
       {story.kind === 'text' && story.text ? (
         <View pointerEvents="box-none" style={styles.textOverlay}>
