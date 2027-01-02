@@ -365,6 +365,7 @@ export default function StoryViewerV2() {
           onLongPress={() => setPauseReason('hold', true)} onPressOut={() => setPauseReason('hold', false)} delayLongPress={180} />
       </View>
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, filterStyle(storyParams)]} />
+      <FilterOverlay params={storyParams} />
       {story.drawings?.map((stroke) => stroke.points.map((point, pointIndex) => (
         <View key={`${stroke.id}-${pointIndex}`} pointerEvents="none" style={{
           position: 'absolute', left: point.x * width - stroke.width / 2,
