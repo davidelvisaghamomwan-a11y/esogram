@@ -18,17 +18,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Dimensions,
-  KeyboardAvoidingView,
   PanResponder,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { timeAgoLabel } from '@/lib/mockStoryViewers';
+import { StoryHeader, StoryProgressBar, StoryReplyBar, type StoryRingState } from './ui';
 
 /** Touch target size used across the app (lib/layout.ts). */
 const TOUCH_TARGET = 48;
@@ -73,6 +71,10 @@ export type IgStoryItem =
 export type IgStoryOwner = {
   username: string;
   avatarUrl?: string | null;
+  /** Ring colour: unseen gradient, seen grey, or close friends green. */
+  ringState?: StoryRingState;
+  /** Opens the person's profile when their name or avatar is tapped. */
+  onPress?: () => void;
 };
 
 export type InstagramStoryViewerProps = {
@@ -107,7 +109,6 @@ export function InstagramStoryViewer({
   const insets = useSafeAreaInsets();
   const [index, setIndex] = useState(() => Math.min(Math.max(startIndex, 0), Math.max(items.length - 1, 0)));
   const [paused, setPaused] = useState(false);
-  const [draft, setDraft] = useState('');
   const progress = useRef(new Animated.Value(0)).current;
   const animation = useRef<Animated.CompositeAnimation | null>(null);
   const remainingRef = useRef(0);
@@ -221,40 +222,16 @@ export function InstagramStoryViewer({
     <Animated.View style={[styles.root, { transform: [{ translateY: swipeY }] }]} {...swipe.panHandlers}>
       <ItemMedia key={current.id} item={current} paused={paused} onBroken={skipBroken} />
 
-      {/* Progress bars: one per item. Finished bars are full, the current one fills. */}
-      <View style={[styles.bars, { top: insets.top + 8 }]}>
-        {items.map((item, i) => (
-          <View key={item.id} style={styles.barTrack}>
-            <Animated.View
-              style={[
-                styles.barFill,
-                {
-                  width:
-                    i < index
-                      ? '100%'
-                      : i === index
-                        ? progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] })
-                        : '0%',
-                },
-              ]}
-            />
-          </View>
-        ))}
-      </View>
+      <StoryProgressBar count={items.length} index={index} progress={progress} top={insets.top + 8} />
 
-      <View style={[styles.header, { top: insets.top + 20 }]}>
-        <View style={styles.avatar}>
-          {owner.avatarUrl ? <Image source={{ uri: owner.avatarUrl }} style={styles.avatarImage} /> : null}
-        </View>
-        <Text style={styles.name} numberOfLines={1}>
-          {owner.username}
-        </Text>
-        <Text style={styles.time}>{timeAgoLabel(current.createdAt)}</Text>
-        <View style={{ flex: 1 }} />
-        <Pressable onPress={onClose} style={styles.close} accessibilityRole="button" accessibilityLabel="Close">
-          <Text style={styles.closeText}>✕</Text>
-        </Pressable>
-      </View>
+      <StoryHeader
+        username={owner.username}
+        avatarUrl={owner.avatarUrl}
+        timeLabel={timeAgoLabel(current.createdAt)}
+        ringState={owner.ringState ?? 'seen'}
+        onPressOwner={owner.onPress}
+        onClose={onClose}
+      />
 
       {/* Tap zones. Press and hold pauses; a quick tap moves. */}
       <View style={styles.zones} pointerEvents="box-none">
@@ -275,24 +252,14 @@ export function InstagramStoryViewer({
       </View>
 
       {onReply ? (
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[styles.replyWrap, { paddingBottom: insets.bottom + 8 }]}>
-          <TextInput
-            value={draft}
-            onChangeText={setDraft}
-            onFocus={() => setPaused(true)}
-            onBlur={() => setPaused(false)}
-            placeholder={`Reply to ${owner.username}…`}
-            placeholderTextColor="#9CA3AF"
-            style={styles.replyInput}
-            returnKeyType="send"
-            onSubmitEditing={() => {
-              const text = draft.trim();
-              if (!text) return;
-              if (current) onReply?.(text, current);
-              setDraft('');
-            }}
-          />
-        </KeyboardAvoidingView>
+        <StoryReplyBar
+          placeholder={`Reply to ${owner.username}…`}
+          bottomInset={insets.bottom}
+          onFocusChange={setPaused}
+          onSend={(text) => {
+            if (current) onReply(text, current);
+          }}
+        />
       ) : null}
     </Animated.View>
   );
@@ -383,60 +350,16 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     textAlign: 'center',
   },
-  bars: {
-    position: 'absolute',
-    left: 8,
-    right: 8,
+  zones: {
+    ...StyleSheet.absoluteFillObject,
     flexDirection: 'row',
-    gap: 4,
-    zIndex: 3,
+    zIndex: 2,
   },
-  barTrack: {
+  zoneLeft: {
     flex: 1,
-    height: 2,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.35)',
-    overflow: 'hidden',
   },
-  barFill: {
-    height: 2,
-    backgroundColor: '#FFFFFF',
-  },
-  header: {
-    position: 'absolute',
-    left: 12,
-    right: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    zIndex: 3,
-  },
-  avatar: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    overflow: 'hidden',
-    backgroundColor: '#4B4B4B',
-  },
-  avatarImage: {
-    width: 32,
-    height: 32,
-  },
-  name: {
-    color: '#FFFFFF',
-    fontWeight: '600',
-    fontSize: 14,
-    maxWidth: '55%',
-  },
-  time: {
-    color: '#9CA3AF',
-    fontSize: 13,
-  },
-  close: {
-    width: TOUCH_TARGET,
-    height: TOUCH_TARGET,
-    alignItems: 'center',
-    justifyContent: 'center',
+  zoneRight: {
+    flex: 2,
   },
   closeEmpty: {
     position: 'absolute',
@@ -451,33 +374,6 @@ const styles = StyleSheet.create({
   closeText: {
     color: '#FFFFFF',
     fontSize: 22,
-  },
-  zones: {
-    ...StyleSheet.absoluteFillObject,
-    flexDirection: 'row',
-    zIndex: 2,
-  },
-  zoneLeft: {
-    flex: 1,
-  },
-  zoneRight: {
-    flex: 2,
-  },
-  replyWrap: {
-    position: 'absolute',
-    left: 12,
-    right: 12,
-    bottom: 0,
-    zIndex: 4,
-  },
-  replyInput: {
-    minHeight: TOUCH_TARGET,
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.6)',
-    paddingHorizontal: 16,
-    color: '#FFFFFF',
-    fontSize: 15,
   },
   empty: {
     flex: 1,

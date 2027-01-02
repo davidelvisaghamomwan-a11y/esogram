@@ -60,6 +60,15 @@ export default function InstagramStoryPreviewRoute() {
     [personStories]
   );
   const avatarUrl = personStories.find((story) => story.avatarUrl)?.avatarUrl ?? null;
+  const live = liveStories(personStories);
+  const ringState: 'unseen' | 'seen' | 'close_friends' = live.some((story) => story.audience === 'close_friends')
+    ? 'close_friends'
+    : live.some((story) => !seen[story.id] && !(story.remoteId && seen[story.remoteId]))
+      ? 'unseen'
+      : 'seen';
+  const openProfile = () => {
+    router.push(`/profile/${encodeURIComponent(username)}` as never);
+  };
 
   const close = () => {
     if (router.canGoBack()) router.back();
@@ -84,7 +93,7 @@ export default function InstagramStoryPreviewRoute() {
       <StatusBar style="light" />
       <InstagramStoryViewer
         key={username}
-        owner={{ username, avatarUrl }}
+        owner={{ username, avatarUrl, ringState, onPress: openProfile }}
         items={items}
         onFinishOwner={nextPerson}
         onPreviousOwner={previousPerson}
