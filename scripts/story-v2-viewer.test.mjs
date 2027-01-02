@@ -48,6 +48,14 @@ test('tap navigation and user swipes have independent handlers', () => {
   assert.match(viewer, /gesture\.dy > 90/);
 });
 
+test('editor-authored music, filters, drawings, text layers, and interactive stickers remain visible', () => {
+  assert.match(viewer, /<StorySoundtrack/);
+  assert.match(viewer, /<FilterOverlay params=\{storyParams\}/);
+  assert.match(viewer, /story\.drawings\?\.map/);
+  assert.match(viewer, /<StoryText layer=\{layer\}/);
+  assert.match(viewer, /<StoryStickerView/);
+});
+
 test('playback pause reasons compose across hold, reply, sticker input, manual pause, and app background', () => {
   assert.match(viewer, /const \[pauseReasons, setPauseReasons\]/);
   assert.match(viewer, /const setPauseReason = useCallback/);
