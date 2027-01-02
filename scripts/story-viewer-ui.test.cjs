@@ -43,7 +43,10 @@ assert.ok(viewer.includes('<StoryProgress') && viewer.includes('count={stories.l
 assert.ok(viewer.includes('if (!held.current) previous();') && viewer.includes('if (!held.current) next();'));
 assert.ok(viewer.includes('held.current = true;') && viewer.includes('if (held.current) setHolding(false);'));
 assert.ok(viewer.includes('onMoveShouldSetPanResponder'));
-assert.ok(viewer.includes('Animated.timing(fade, { toValue: 0, duration: 150, useNativeDriver: true }).start(close);'));
+assert.ok(viewer.includes('closeScale'), 'swipe down shrinks the story instead of only fading it');
+assert.ok(viewer.includes('storyOpenOrigin'), 'the shrink aims at the tray ring that opened the story');
+assert.ok(viewer.includes('openingFromTray ? 0.16 : 1'), 'opening from the tray grows the story out of the ring');
+assert.ok(viewer.includes('toValue: 0.2') === false, 'the closing card stays opaque while it shrinks');
 
 // Bottom bar: reply placeholder, heart, send icon; typing swaps the icon to Send.
 assert.ok(viewer.includes('placeholder={`Reply to ${storyOwner}...`}'));

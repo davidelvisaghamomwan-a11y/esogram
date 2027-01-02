@@ -11,10 +11,10 @@
  * link shapes land here. `utils/deepLink.ts` maps every one to this screen.
  *
  * Controls follow Instagram: tap right = next slide or next person's first
- * unseen slide, tap left = previous slide or the previous person's last
- * slide, hold = pause and hide the UI, swipe left/right = next/previous person
- * with a 3D cube turn (Y-axis rotation plus a soft shadow), swipe down or X =
- * close, swipe up = open a link or focus the reply box. Progress is data, not
+ * unseen slide, tap left = previous slide or the slide last shown for the
+ * previous person, hold = pause and hide the UI, swipe left/right = next/previous
+ * person with a 3D cube turn (Y-axis rotation plus a soft shadow), swipe down or X =
+ * shrink the story back toward the tray, swipe up = open a link or focus the reply box. Progress is data, not
  * an animation, so a video and a photo share the same bar. A story is marked
  * seen as soon as it shows on screen.
  */
@@ -81,6 +81,7 @@ import { useNotificationStore } from '@/store/notificationStore';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { go, goBack } from '@/utils/navigation';
 import { storyShareMessage, storyShareUrl, storyViewerParam } from '@/utils/storyDeepLink';
+import { storyOpenOrigin } from '@/lib/storyOpenOrigin';
 import { buildStoryInsightsLink } from '@/utils/storyViewersDeepLink';
 
 function flash(text: string) {
@@ -370,10 +371,63 @@ export default function StoryViewerScreen() {
     setQueueIndex(queueStartIndex(queue, direct, raw));
   }, [queue, queueIndex, direct, raw, routeKey]);
 
+  // A tray tap grows the story out of that ring. A link with no ring starts fullscreen.
+  const openedFromTray = useRef(storyOpenOrigin()).current;
+  const openingFromTray = Boolean(openedFromTray);
+  const closeScale = useRef(new Animated.Value(openingFromTray ? 0.16 : 1)).current;
+  const closeX = useRef(new Animated.Value(openingFromTray ? openedFromTray!.x - width / 2 : 0)).current;
+  const closeY = useRef(new Animated.Value(openingFromTray ? openedFromTray!.y - height / 2 : 0)).current;
+  const closeRadius = useRef(new Animated.Value(openingFromTray ? 36 : 0)).current;
+  const [dismissing, setDismissing] = useState(false);
+  // Home stays visible while the card is smaller than the screen: opening, pulling down, or closing.
+  const [cardLifted, setCardLifted] = useState(openingFromTray);
+  const liftedRef = useRef(openingFromTray);
+
+  const liftCard = () => {
+    if (liftedRef.current) return;
+    liftedRef.current = true;
+    setCardLifted(true);
+  };
+  const settleCard = () => {
+    liftedRef.current = false;
+    setCardLifted(false);
+  };
+
+  const openStarted = useRef(false);
+  useEffect(() => {
+    // Wait until the story card is on screen. A slow load must not finish the
+    // grow while the empty state is showing, or the story would appear already fullscreen.
+    if (!openingFromTray || !story || openStarted.current || closed.current) return;
+    openStarted.current = true;
+    // Grow from the ring to fullscreen, corners flattening as the card fills the screen.
+    Animated.parallel([
+      Animated.timing(closeScale, { toValue: 1, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: false }),
+      Animated.timing(closeX, { toValue: 0, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: false }),
+      Animated.timing(closeY, { toValue: 0, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: false }),
+      Animated.timing(closeRadius, { toValue: 0, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: false }),
+    ]).start(({ finished }) => {
+      if (finished && !closed.current) settleCard();
+    });
+    // Open once, from the ring that was tapped.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [story]);
+
   const close = () => {
     if (closed.current) return;
     closed.current = true;
-    goBack('/home');
+    liftCard();
+    setDismissing(true);
+    const origin = storyOpenOrigin();
+    const targetX = (origin?.x ?? width * 0.18) - width / 2;
+    const targetY = (origin?.y ?? insets.top + 56) - height / 2;
+    // Shrink toward the tray ring, with rounded corners, and let Home show behind.
+    // The card stays opaque, the way the recorded close stays readable until it is small.
+    Animated.parallel([
+      Animated.timing(closeScale, { toValue: 0.14, duration: 280, easing: Easing.out(Easing.cubic), useNativeDriver: false }),
+      Animated.timing(closeX, { toValue: targetX, duration: 280, easing: Easing.out(Easing.cubic), useNativeDriver: false }),
+      Animated.timing(closeY, { toValue: targetY, duration: 280, easing: Easing.out(Easing.cubic), useNativeDriver: false }),
+      Animated.timing(closeRadius, { toValue: 48, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: false }),
+    ]).start(() => goBack('/home'));
   };
 
   // One slide token per slide showing: a new slide, a tap back to a slide
@@ -383,6 +437,17 @@ export default function StoryViewerScreen() {
   const mediaUri = story ? (story.kind === 'video' || story.kind === 'boomerang' ? story.video : story.image) : undefined;
   const awaitsMedia = Boolean(story) && story?.kind !== 'text';
   // A missing media URL is an error, and the timer waits until the media is drawn.
+  // Last slide shown for each person, so going back returns to that slide.
+  const lastIndexByOwner = useRef<Record<string, number>>({});
+  useEffect(() => {
+    const entry = queueIndex >= 0 ? queue[queueIndex] : undefined;
+    if (!entry) return;
+    lastIndexByOwner.current[entry.owner] = queueIndex;
+  }, [queue, queueIndex]);
+
+  const resumeIndexFor = (owner: string | undefined) =>
+    owner ? lastIndexByOwner.current[owner] : undefined;
+
   // The queue index can settle after the first frame. Readiness follows the
   // story itself, so a late index does not leave the slide unable to advance.
   const mediaReady = !awaitsMedia || (Boolean(mediaUri) && readyToken === story?.id);
@@ -393,7 +458,7 @@ export default function StoryViewerScreen() {
   // the next person and from 0 to -1 for the previous person. A slide change
   // inside one person is an instant cut. The move eases out, so it starts at
   // once and slows softly into place over 360 ms.
-  const TURN_MS = 360;
+  const TURN_MS = 320;
   const turnEase = { duration: TURN_MS, easing: Easing.out(Easing.cubic), useNativeDriver: true };
   // A released swipe settles with a heavy, damped spring: smooth, no bounce,
   // and never whips past a person.
@@ -546,9 +611,17 @@ export default function StoryViewerScreen() {
     if (queueIndex < 0 || queueIndex >= queue.length || !queue[queueIndex]) return;
     applyMove(tapNext(queue, queueIndex), 'next');
   };
-  const previous = () => applyMove(tapPrevious(queue, queueIndex), 'previous');
+  const previous = () => {
+    const previousOwner = queue[queueIndex - 1]?.owner;
+    const resume = previousOwner && previousOwner !== queue[queueIndex]?.owner ? resumeIndexFor(previousOwner) : undefined;
+    applyMove(tapPrevious(queue, queueIndex, resume), 'previous');
+  };
   const nextUser = (drag?: DragTurn) => applyMove(swipeNextUser(queue, queueIndex), 'skip', drag);
-  const previousUser = (drag?: DragTurn) => applyMove(swipePreviousUser(queue, queueIndex), 'previous', drag);
+  const previousUser = (drag?: DragTurn) => {
+    const start = ownerStart(queue, queueIndex);
+    const previousOwner = start > 0 ? queue[start - 1]?.owner : undefined;
+    applyMove(swipePreviousUser(queue, queueIndex, resumeIndexFor(previousOwner)), 'previous', drag);
+  };
 
   // Reset the bar and the loaded-media state when the slide or person changes.
   // Layout effect: the bar is cleared before the new slide is painted, so the
@@ -632,7 +705,11 @@ export default function StoryViewerScreen() {
       add(queue[queueIndex - 1]?.story);
       add(queue[ownerEnd(queue, queueIndex) + 1]?.story);
       const start = ownerStart(queue, queueIndex);
-      if (start > 0) add(queue[start - 1]?.story);
+      if (start > 0) {
+        const previousOwner = queue[start - 1]?.owner;
+        const resume = resumeIndexFor(previousOwner);
+        add(queue[resume ?? start - 1]?.story);
+      }
     }
     return picked;
   }, [story, queue, queueIndex]);
@@ -649,7 +726,11 @@ export default function StoryViewerScreen() {
   // While the finger drags sideways, mount the page on that side (one per person).
   const dragNeighborRef = useRef<(side: 1 | -1) => boolean>(() => false);
   dragNeighborRef.current = (side: 1 | -1) => {
-    const move = side === 1 ? swipeNextUser(queue, queueIndex) : swipePreviousUser(queue, queueIndex);
+    const start = ownerStart(queue, queueIndex);
+    const previousOwner = start > 0 ? queue[start - 1]?.owner : undefined;
+    const move = side === 1
+      ? swipeNextUser(queue, queueIndex)
+      : swipePreviousUser(queue, queueIndex, resumeIndexFor(previousOwner));
     if (move.kind !== 'slide') return false;
     showNeighbor(side, move.index);
     return true;
@@ -700,7 +781,12 @@ export default function StoryViewerScreen() {
             return;
           }
           if (gesture.dy > 0) {
-            fade.setValue(Math.max(0.35, 1 - gesture.dy / 320));
+            liftCard();
+            const pull = Math.min(1, gesture.dy / 320);
+            closeScale.setValue(1 - pull * 0.45);
+            closeRadius.setValue(pull * 36);
+            closeY.setValue(gesture.dy * 0.28);
+            fade.setValue(1);
           }
         },
         onPanResponderRelease: (_event, gesture) => {
@@ -709,10 +795,14 @@ export default function StoryViewerScreen() {
           if (gesture.dy > 110) {
             if (Date.now() - openedAt.current < 450) {
               finishTurn(null, true);
-              Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
+              Animated.parallel([
+                Animated.spring(closeScale, { toValue: 1, useNativeDriver: false }),
+                Animated.spring(closeY, { toValue: 0, useNativeDriver: false }),
+                Animated.spring(closeRadius, { toValue: 0, useNativeDriver: false }),
+              ]).start(() => settleCard());
               return;
             }
-            Animated.timing(fade, { toValue: 0, duration: 150, useNativeDriver: true }).start(close);
+            close();
             return;
           }
           // Swipe up: open a link sticker, or focus the reply box to react.
@@ -739,15 +829,30 @@ export default function StoryViewerScreen() {
             }
             // Use settleTurn so the spring back also blocks taps until it ends.
             settleTurn(0, velocity);
-            Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
+            Animated.spring(fade, { toValue: 1, useNativeDriver: false }).start();
             return;
           }
           finishTurn(null, true);
-          Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
+          Animated.parallel([
+            Animated.spring(closeScale, { toValue: 1, useNativeDriver: false }),
+            Animated.spring(closeX, { toValue: 0, useNativeDriver: false }),
+            Animated.spring(closeY, { toValue: 0, useNativeDriver: false }),
+            Animated.spring(closeRadius, { toValue: 0, useNativeDriver: false }),
+            Animated.spring(fade, { toValue: 1, useNativeDriver: false }),
+          ]).start(() => {
+            if (!closed.current) settleCard();
+          });
         },
         onPanResponderTerminate: () => {
           settleTurn(0, 0);
-          Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
+          Animated.parallel([
+            Animated.spring(closeScale, { toValue: 1, useNativeDriver: false }),
+            Animated.spring(closeY, { toValue: 0, useNativeDriver: false }),
+            Animated.spring(closeRadius, { toValue: 0, useNativeDriver: false }),
+            Animated.spring(fade, { toValue: 1, useNativeDriver: false }),
+          ]).start(() => {
+            if (!closed.current) settleCard();
+          });
         },
       }),
     // The handlers only read values from this render.
@@ -1051,12 +1156,23 @@ export default function StoryViewerScreen() {
     neighborStory?.canReply !== false;
 
   return (
-    <View style={styles.screen} {...swipe.panHandlers}>
+    <View style={[styles.screen, cardLifted || dismissing ? styles.screenClear : null]} {...swipe.panHandlers}>
       <StatusBar style="light" />
+      <Animated.View
+        pointerEvents={dismissing ? 'none' : 'auto'}
+        style={[
+          styles.page,
+          {
+            opacity: fade,
+            borderRadius: closeRadius,
+            overflow: 'hidden',
+            transform: [{ translateX: closeX }, { translateY: closeY }, { scale: closeScale }],
+          },
+        ]}>
       <Animated.View
         style={[
           styles.page,
-          { opacity: fade },
+          { opacity: 1 },
           {
             transform: [
               { perspective: cubePerspective },
@@ -1147,6 +1263,7 @@ export default function StoryViewerScreen() {
           <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.cubeShade, { opacity: neighborShade }]} />
         </Animated.View>
       ) : null}
+      </Animated.View>
 
       {/* Bottom-center toast above the reply pill: never blocks story taps on success. */}
       {viewerToast ? (
@@ -1861,6 +1978,9 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: '#000000',
+  },
+  screenClear: {
+    backgroundColor: 'transparent',
   },
   preloadLayer: {
     position: 'absolute',

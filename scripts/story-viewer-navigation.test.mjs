@@ -46,11 +46,17 @@ test('tap left from B1 goes to A3; tap left on the first slide restarts it', () 
   assert.equal(at2(tapPrevious(queue, 0)), 'restart');
 });
 
-test('swipe left from A goes to B1; swipe right from B goes to A1', () => {
+test('swipe left from A goes to B1; swipe right from B returns to the slide last shown for A', () => {
   assert.equal(at2(swipeNextUser(queue, 0)), 'B1');
   assert.equal(at2(swipeNextUser(queue, 1)), 'B1');
-  assert.equal(at2(swipePreviousUser(queue, 3)), 'A1');
-  assert.equal(at2(swipePreviousUser(queue, 4)), 'A1');
+  assert.equal(at2(swipePreviousUser(queue, 3)), 'A3');
+  assert.equal(at2(swipePreviousUser(queue, 4)), 'A3');
+  assert.equal(at2(swipePreviousUser(queue, 3, 1)), 'A2');
+});
+
+test('tap left onto the previous person returns to the slide last shown there', () => {
+  assert.equal(at2(tapPrevious(queue, 3, 1)), 'A2');
+  assert.equal(at2(tapPrevious(queue, 3)), 'A3');
 });
 
 test('the last slide of the last person closes the viewer from every move', () => {
@@ -116,7 +122,12 @@ test('the viewer walks the full tray queue and turns like a cube between people'
   assert.ok(viewer.includes('rotateY: neighborRotateY'), 'the other page turns on its Y axis');
   assert.ok(viewer.includes('perspective: cubePerspective'), 'the cube turn uses depth');
   assert.ok(viewer.includes('styles.cubeShade'), 'a soft shadow follows the cube turn');
-  assert.ok(viewer.includes('TURN_MS = 360'), 'a tap or auto-advance turn takes 360 ms');
+  assert.ok(viewer.includes('TURN_MS = 320'), 'a tap or auto-advance turn takes 320 ms');
+  assert.ok(viewer.includes('closeScale'), 'swipe down shrinks the story back toward the tray');
+  assert.ok(viewer.includes('storyOpenOrigin'), 'the close shrinks toward the ring that opened the story');
+  assert.ok(viewer.includes('openingFromTray ? 0.16 : 1'), 'a tray tap starts the story small on that ring');
+  assert.ok(viewer.includes('cardLifted || dismissing ? styles.screenClear'), 'home shows behind the opening and closing card');
+  assert.ok(viewer.includes('swipePreviousUser(queue, queueIndex, resumeIndexFor(previousOwner))'), 'a drag back shows the slide last left on that person');
   assert.ok(viewer.includes('Easing.out(Easing.cubic)'), 'the slide slows into place');
   assert.ok(viewer.includes('setNeighbor(') && viewer.includes('neighborX'), 'both pages show side by side during the change');
   assert.ok(viewer.includes('function StoryPage('), 'one page component is drawn twice for the slide');

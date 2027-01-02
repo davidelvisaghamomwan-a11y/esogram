@@ -58,11 +58,24 @@ export function tapNext(queue: readonly Entry[], index: number): ViewerMove {
   return { kind: 'slide', index: next };
 }
 
-/** Tap left: the previous slide, crossing to the previous person's last slide. First slide restarts. */
-export function tapPrevious(queue: readonly Entry[], index: number): ViewerMove {
+/**
+ * Tap left: the previous slide. Crossing back to the previous person opens the
+ * slide that was on screen when the viewer last left them, or their last slide.
+ * The first slide of the first person restarts.
+ */
+export function tapPrevious(queue: readonly Entry[], index: number, resumeIndex?: number): ViewerMove {
   if (index < 0 || !validIndex(queue, index)) return { kind: 'close' };
   if (index === 0) return { kind: 'restart' };
-  return { kind: 'slide', index: index - 1 };
+  const previous = index - 1;
+  if (queue[previous]?.owner === queue[index]?.owner) return { kind: 'slide', index: previous };
+  return { kind: 'slide', index: resumeSlide(queue, previous, resumeIndex) };
+}
+
+/** A remembered slide stays inside that person's run. Otherwise use `fallback`. */
+function resumeSlide(queue: readonly Entry[], fallback: number, resumeIndex?: number): number {
+  if (resumeIndex == null || !validIndex(queue, resumeIndex)) return fallback;
+  if (queue[resumeIndex]?.owner !== queue[fallback]?.owner) return fallback;
+  return resumeIndex;
 }
 
 /** Swipe left: the first slide of the next person, or close after the last person. */
@@ -73,10 +86,15 @@ export function swipeNextUser(queue: readonly Entry[], index: number): ViewerMov
   return { kind: 'slide', index: end + 1 };
 }
 
-/** Swipe right: the first slide of the previous person; for the first person, the slide restarts. */
-export function swipePreviousUser(queue: readonly Entry[], index: number): ViewerMove {
+/**
+ * Swipe right: the previous person, on the slide that was showing when the
+ * viewer left them. With no remembered slide, open their last slide.
+ * The first person restarts the current slide.
+ */
+export function swipePreviousUser(queue: readonly Entry[], index: number, resumeIndex?: number): ViewerMove {
   if (index < 0 || !validIndex(queue, index)) return { kind: 'close' };
   const start = ownerStart(queue, index);
   if (start === 0) return { kind: 'restart' };
-  return { kind: 'slide', index: ownerStart(queue, start - 1) };
+  const previousEnd = start - 1;
+  return { kind: 'slide', index: resumeSlide(queue, previousEnd, resumeIndex) };
 }

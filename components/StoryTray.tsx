@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { rememberStoryOpenOrigin } from '@/lib/storyOpenOrigin';
 import { SmartPressable as TouchableOpacity } from '@/components/SmartPressable';
 import { Avatar } from '@/components/Avatar';
 import { StoryRing } from '@/components/story/StoryRing';
@@ -94,7 +95,10 @@ export function StoryTray({
       contentContainerStyle={[styles.row, { borderBottomColor: theme.border }]}>
       <View style={styles.item}>
         <TouchableOpacity
-          onPress={mine ? (onPressOwnStory ?? onAddStory) : onAddStory}
+          onPress={(event) => {
+            rememberStoryOpenOrigin(event.nativeEvent.pageX, event.nativeEvent.pageY);
+            (mine ? (onPressOwnStory ?? onAddStory) : onAddStory)();
+          }}
           accessibilityRole="button"
           accessibilityLabel={mine ? `View your story, ${yourUsername ?? ''}` : yourStoryLabel}
           accessibilityHint={mine ? undefined : 'Opens Story mode in the picker.'}
@@ -139,7 +143,10 @@ export function StoryTray({
           <TouchableOpacity
             key={story.id}
             style={styles.item}
-            onPress={() => onPressStory(story)}
+            onPress={(event) => {
+              rememberStoryOpenOrigin(event.nativeEvent.pageX, event.nativeEvent.pageY);
+              onPressStory(story);
+            }}
             onLongPress={() => onLongPressStory?.(story)}
             delayLongPress={400}
             accessibilityRole="button"

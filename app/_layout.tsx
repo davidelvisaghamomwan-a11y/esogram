@@ -864,7 +864,7 @@ function RootNavigator() {
 
   const storyRoute = pathname === '/story' || pathname.startsWith('/story/');
   return (
-    <View style={[styles.root, { backgroundColor: storyRoute ? '#000000' : theme.background }]}>
+    <View style={[styles.root, { backgroundColor: theme.background }]}>
       {/* Dark backgrounds get light icons, light backgrounds get dark icons. */}
       <StatusBar style={storyRoute || theme.isDark ? "light" : "dark"} animated />
       <Stack
@@ -895,8 +895,11 @@ function RootNavigator() {
         <Stack.Screen
           name="story/[username]"
           options={{
-            contentStyle: { backgroundColor: '#000000' },
-            animation: 'fade',
+            // Home stays visible behind the viewer so a swipe down can shrink
+            // the story back toward the tray, the way the close was recorded.
+            presentation: 'transparentModal',
+            contentStyle: { backgroundColor: 'transparent' },
+            animation: 'none',
             // The viewer closes with swipe-down or X. A stack back-swipe
             // during the opening tap was popping straight back to Home.
             gestureEnabled: false,
