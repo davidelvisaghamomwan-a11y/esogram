@@ -120,7 +120,7 @@ test('Home ring liveness uses the latest story; orderAt only orders the ring', (
 });
 
 test('viewer marks only the current story after it plays, and blocks non-followed stories', () => {
-  const source = fs.readFileSync('app/story/[username].tsx', 'utf8');
+  const source = fs.readFileSync('app/story-legacy/[username].tsx', 'utf8');
   assert.ok(source.includes('orderStoryQueue('));
   assert.ok(source.includes('isEligible: storyAllowed'));
   assert.ok(source.includes('if (name !== me && !following.includes(name)) {'));
