@@ -40,6 +40,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 4,
     zIndex: 3,
+    // Android needs elevation to draw this above the media layer.
+    elevation: 3,
   },
   track: {
     flex: 1,

@@ -18,6 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AppState,
   Animated,
   Dimensions,
   Share,
@@ -42,6 +43,10 @@ const BROKEN_ITEM_MS = 800;
 const SWIPE_CLOSE_PX = 120;
 /** Swiping sideways this far (px) moves to the next or previous person. */
 const SWIPE_CHANGE_PX = 60;
+/** A video that has not reported any playback this long after it appears is skipped. */
+const VIDEO_START_WAIT_MS = 15000;
+/** A video whose playback stops moving for this long (stuck or buffering) is skipped. */
+const VIDEO_STALL_MS = 8000;
 
 export type IgStoryItem =
   | {
@@ -148,13 +153,42 @@ export function InstagramStoryViewer({
   const insets = useSafeAreaInsets();
   const [index, setIndex] = useState(() => Math.min(Math.max(startIndex, 0), Math.max(items.length - 1, 0)));
   const [paused, setPaused] = useState(false);
+  // False while the app is in the background: the timer and any video stop.
+  const [appActive, setAppActive] = useState(true);
+  const effectivePaused = paused || !appActive;
   const progress = useRef(new Animated.Value(0)).current;
   const animation = useRef<Animated.CompositeAnimation | null>(null);
   const remainingRef = useRef(0);
+  const stallTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const brokenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Length of the video on screen, once the player reports it (0 = not known yet).
+  const videoDurationRef = useRef(0);
+  // The item that has already moved on, so one finish cannot skip two items.
+  const advancedFor = useRef<string | null>(null);
   const swipeY = useRef(new Animated.Value(0)).current;
-  // The swipe handler is created once, so it reads the latest callbacks from here.
-  const latest = useRef({ onFinishOwner, onPreviousOwner, onClose });
-  latest.current = { onFinishOwner, onPreviousOwner, onClose };
+  // Timers, the swipe handler and the native video callbacks are set up once,
+  // so they read the latest values from here.
+  type Latest = {
+    onFinishOwner: () => void;
+    onPreviousOwner?: () => void;
+    onClose: () => void;
+    index: number;
+    count: number;
+    currentId?: string;
+    currentItem?: IgStoryItem;
+    paused: boolean;
+  };
+  const latest = useRef<Latest>({ onFinishOwner, onPreviousOwner, onClose, index: 0, count: 0, paused: false });
+  latest.current = {
+    onFinishOwner,
+    onPreviousOwner,
+    onClose,
+    index,
+    count: items.length,
+    currentId: items[index]?.id,
+    currentItem: items[index],
+    paused: effectivePaused,
+  };
 
   const current = items[index];
   const durationFor = useCallback(
@@ -162,13 +196,21 @@ export function InstagramStoryViewer({
     []
   );
 
-  const goNext = useCallback(() => {
-    if (index < items.length - 1) {
-      setIndex((value) => value + 1);
-    } else {
-      onFinishOwner();
-    }
-  }, [index, items.length, onFinishOwner]);
+  /**
+   * Moves to the next item, or to the next person after the last item.
+   * `fromId` is the item whose timer or video finished; null means a tap.
+   * A finish from an item that is no longer on screen, or a second finish for
+   * the same item, is ignored, so nothing skips two items.
+   */
+  const moveNext = useCallback((fromId: string | null) => {
+    const s = latest.current;
+    if (fromId !== null && (fromId !== s.currentId || advancedFor.current === fromId)) return;
+    if (fromId !== null) advancedFor.current = fromId;
+    if (s.index < s.count - 1) setIndex(s.index + 1);
+    else s.onFinishOwner();
+  }, []);
+
+  const goNext = useCallback(() => moveNext(null), [moveNext]);
 
   const goPrevious = useCallback(() => {
     if (index > 0) {
@@ -178,46 +220,121 @@ export function InstagramStoryViewer({
     }
   }, [index, onPreviousOwner]);
 
-  // Start the progress bar for the current item, counting again from zero.
+  /** Stops every running timer and animation for the item that is leaving the screen. */
+  const clearTimers = useCallback(() => {
+    animation.current?.stop();
+    animation.current = null;
+    if (stallTimer.current) clearTimeout(stallTimer.current);
+    if (brokenTimer.current) clearTimeout(brokenTimer.current);
+    stallTimer.current = null;
+    brokenTimer.current = null;
+  }, []);
+
+  /** Fills the active bar from 0 to 1 over `ms`, then moves on from item `id`. */
+  const startBar = useCallback(
+    (ms: number, id: string) => {
+      animation.current?.stop();
+      animation.current = Animated.timing(progress, { toValue: 1, duration: ms, useNativeDriver: false });
+      animation.current.start(({ finished }) => {
+        if (finished) moveNext(id);
+      });
+    },
+    [moveNext, progress]
+  );
+
+  /**
+   * Video watchdog: if playback has not moved for `ms`, the video is stuck.
+   * When its length is known we move on; when it is not, a photo-length timer
+   * drives the bar instead, so the item still ends.
+   */
+  const armStall = useCallback(
+    (id: string, ms: number) => {
+      if (stallTimer.current) clearTimeout(stallTimer.current);
+      stallTimer.current = setTimeout(() => {
+        stallTimer.current = null;
+        const s = latest.current;
+        if (s.currentId !== id) return;
+        if (videoDurationRef.current > 0) moveNext(id);
+        else startBar(durationFor(s.currentItem), id);
+      }, ms);
+    },
+    [durationFor, moveNext, startBar]
+  );
+
+  // A new item starts from zero: photos and text get a timer, videos wait for playback.
   useEffect(() => {
     if (!current) return;
+    advancedFor.current = null;
+    videoDurationRef.current = 0;
     onItemShown?.(current);
-    if (owner.isMine && loadViewerAvatars) {
-      let alive = true;
-      loadViewerAvatars(current).then((urls) => alive && setViewerAvatars(urls)).catch(() => alive && setViewerAvatars([]));
-      return () => {
-        alive = false;
-      };
-    }
     progress.setValue(0);
     remainingRef.current = durationFor(current);
-    if (!paused) startBar(remainingRef.current);
-    return () => animation.current?.stop();
+    if (current.kind === 'video') {
+      if (!effectivePaused) armStall(current.id, VIDEO_START_WAIT_MS);
+    } else if (!effectivePaused) {
+      startBar(remainingRef.current, current.id);
+    }
+    return clearTimers;
     // Only the item matters here; pause has its own effect below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [index, current?.id]);
 
-  function startBar(ms: number) {
-    animation.current?.stop();
-    animation.current = Animated.timing(progress, { toValue: 1, duration: ms, useNativeDriver: false });
-    animation.current.start(({ finished }) => {
-      if (finished) goNext();
-    });
-  }
+  // The viewer's own stories also show who has seen them (Activity avatars).
+  useEffect(() => {
+    if (!current || !owner.isMine || !loadViewerAvatars) return;
+    let alive = true;
+    loadViewerAvatars(current)
+      .then((urls) => alive && setViewerAvatars(urls))
+      .catch(() => alive && setViewerAvatars([]));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current?.id, owner.isMine]);
+
+  // Leaving the app freezes the timer and the video; coming back resumes them.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => setAppActive(state === 'active'));
+    return () => subscription.remove();
+  }, []);
 
   // Pause freezes the bar; resume uses the time that is left, not the full length.
   useEffect(() => {
     if (!current) return;
-    if (paused) {
+    if (current.kind === 'video') {
+      // The video's own playback drives its bar, so only the watchdog needs to stop or restart.
+      if (effectivePaused) {
+        if (stallTimer.current) clearTimeout(stallTimer.current);
+        stallTimer.current = null;
+      } else if (!stallTimer.current) {
+        armStall(current.id, VIDEO_STALL_MS);
+      }
+      return;
+    }
+    if (effectivePaused) {
       progress.stopAnimation((value: number) => {
         remainingRef.current = Math.max(0, (1 - value) * durationFor(current));
         animation.current?.stop();
       });
     } else if (remainingRef.current > 0) {
-      startBar(remainingRef.current);
+      startBar(remainingRef.current, current.id);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paused]);
+  }, [effectivePaused]);
+
+  /** Playback position from a video drives its bar. */
+  const onVideoTick = useCallback(
+    (id: string, position: number, duration: number) => {
+      const s = latest.current;
+      if (id !== s.currentId) return;
+      if (duration > 0) {
+        videoDurationRef.current = duration;
+        progress.setValue(Math.min(1, Math.max(0, position / duration)));
+      }
+      if (!s.paused) armStall(id, VIDEO_STALL_MS);
+    },
+    [armStall, progress]
+  );
 
   const swipe = useRef(
     PanResponder.create({
@@ -250,14 +367,21 @@ export function InstagramStoryViewer({
   // A broken item is skipped after a short pause. It never closes the viewer.
   const [brokenId, setBrokenId] = useState<string | null>(null);
   const skipBroken = useCallback(() => {
+    const s = latest.current;
+    if (!s.currentId) return;
     animation.current?.stop();
-    if (brokenItemAction(index, items.length) === 'skip') {
-      setTimeout(goNext, BROKEN_ITEM_MS);
-    } else if (current) {
+    if (brokenItemAction(s.index, s.count) === 'skip') {
+      const id = s.currentId;
+      if (brokenTimer.current) clearTimeout(brokenTimer.current);
+      brokenTimer.current = setTimeout(() => {
+        brokenTimer.current = null;
+        moveNext(id);
+      }, BROKEN_ITEM_MS);
+    } else {
       // Last item: stay on the card. Never close to Home by itself.
-      setBrokenId(current.id);
+      setBrokenId(s.currentId);
     }
-  }, [current, goNext, index, items.length]);
+  }, [moveNext]);
 
   if (!current) {
     return (
@@ -272,7 +396,14 @@ export function InstagramStoryViewer({
 
   return (
     <Animated.View style={[styles.root, { transform: [{ translateY: swipeY }] }]} {...swipe.panHandlers}>
-      <ItemMedia key={current.id} item={current} paused={paused} onBroken={skipBroken} />
+      <ItemMedia
+        key={current.id}
+        item={current}
+        paused={effectivePaused}
+        onBroken={skipBroken}
+        onVideoTick={(position, duration) => onVideoTick(current.id, position, duration)}
+        onVideoEnd={() => moveNext(current.id)}
+      />
       {brokenId === current.id ? (
         <View style={styles.unavailable} accessibilityRole="alert">
           <Text style={styles.unavailableTitle}>Story unavailable</Text>
@@ -485,10 +616,14 @@ function ItemMedia({
   item,
   paused,
   onBroken,
+  onVideoTick,
+  onVideoEnd,
 }: {
   item: IgStoryItem;
   paused: boolean;
   onBroken: () => void;
+  onVideoTick: (position: number, duration: number) => void;
+  onVideoEnd: () => void;
 }) {
   if (item.kind === 'text') {
     return (
@@ -498,7 +633,16 @@ function ItemMedia({
     );
   }
   if (item.kind === 'video') {
-    return <VideoItem source={item.source} posterUrl={item.posterUrl} paused={paused} onBroken={onBroken} />;
+    return (
+      <VideoItem
+        source={item.source}
+        posterUrl={item.posterUrl}
+        paused={paused}
+        onBroken={onBroken}
+        onTick={onVideoTick}
+        onEnd={onVideoEnd}
+      />
+    );
   }
   return (
     <Image
@@ -515,23 +659,40 @@ function VideoItem({
   posterUrl,
   paused,
   onBroken,
+  onTick,
+  onEnd,
 }: {
   source: VideoSource;
   posterUrl?: string;
   paused: boolean;
   onBroken: () => void;
+  onTick: (position: number, duration: number) => void;
+  onEnd: () => void;
 }) {
   const player = useVideoPlayer(source, (instance) => {
     instance.loop = false;
-    instance.timeUpdateEventInterval = 0;
+    // Position updates four times a second drive the progress bar.
+    instance.timeUpdateEventInterval = 0.25;
   });
 
+  // The native listeners are set up once per player, so they read the latest callbacks from here.
+  const handlers = useRef({ onBroken, onTick, onEnd });
+  handlers.current = { onBroken, onTick, onEnd };
+
   useEffect(() => {
-    const subscription = player.addListener('statusChange', ({ status }) => {
-      if (status === 'error') onBroken();
+    const statusSub = player.addListener('statusChange', ({ status }) => {
+      if (status === 'error') handlers.current.onBroken();
     });
-    return () => subscription.remove();
-  }, [player, onBroken]);
+    const timeSub = player.addListener('timeUpdate', ({ currentTime }) => {
+      handlers.current.onTick(currentTime, player.duration);
+    });
+    const endSub = player.addListener('playToEnd', () => handlers.current.onEnd());
+    return () => {
+      statusSub.remove();
+      timeSub.remove();
+      endSub.remove();
+    };
+  }, [player]);
 
   useEffect(() => {
     if (paused) player.pause();
