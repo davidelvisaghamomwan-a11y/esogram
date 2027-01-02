@@ -13,7 +13,6 @@ import {
   Text,
   TextInput,
   View,
-  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Avatar } from '@/components/Avatar';
@@ -281,6 +280,12 @@ export default function StoryViewerV2() {
         onProgress={onMediaProgress}
         onEnded={onMediaEnded}
       />
+      <View style={styles.tapZones} pointerEvents="box-none">
+        <Pressable style={[styles.tapZone, styles.leftZone]} onPress={previousStory}
+          onLongPress={() => setHolding(true)} onPressOut={() => setHolding(false)} delayLongPress={180} />
+        <Pressable style={[styles.tapZone, styles.rightZone]} onPress={nextStory}
+          onLongPress={() => setHolding(true)} onPressOut={() => setHolding(false)} delayLongPress={180} />
+      </View>
       {story.kind === 'text' && story.text ? (
         <View pointerEvents="box-none" style={styles.textOverlay}>
           <Text style={styles.storyText}>{story.text}</Text>
@@ -296,12 +301,7 @@ export default function StoryViewerV2() {
           onAnswerFocus={(value) => setPaused(value)} />
       ))}
 
-      <View style={styles.tapZones} pointerEvents="box-none">
-        <Pressable style={[styles.tapZone, styles.leftZone]} onPress={previousStory}
-          onLongPress={() => setHolding(true)} onPressOut={() => setHolding(false)} delayLongPress={180} />
-        <Pressable style={[styles.tapZone, styles.rightZone]} onPress={nextStory}
-          onLongPress={() => setHolding(true)} onPressOut={() => setHolding(false)} delayLongPress={180} />
-      </View>
+
       <View pointerEvents="box-none" style={[styles.chrome, { paddingTop: insets.top + 6, paddingBottom: insets.bottom + 10 }]}>
         <View style={styles.progressWrap}>
           <StoryProgress count={ownerCount} index={Math.max(0, ownerPosition)} progress={durationMs > 0 ? progressMs / durationMs : 0} />
