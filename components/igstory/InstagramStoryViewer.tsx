@@ -15,11 +15,15 @@
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Dimensions,
+  Easing,
+  Modal,
+  Platform,
   Share,
   PanResponder,
   Pressable,
@@ -28,8 +32,10 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { generateStoryLink } from '@/utils/deepLink';
 import { shortAgo } from './storyInsights';
 import { brokenItemAction } from './brokenItem';
+import { StoryActivitySheet, type StoryActivityViewer } from './StoryActivitySheet';
 import { StoryHeader, StoryProgressBar, StoryReplyBar, type StoryRingState } from './ui';
 
 /** Touch target size used across the app (lib/layout.ts). */
@@ -109,12 +115,20 @@ export type InstagramStoryViewerProps = {
   onClose: () => void;
   /** Called when an item is shown on screen (for "seen"). */
   onItemShown?: (item: IgStoryItem) => void;
-  /** Opens the insights screen (viewers and likes) for the item on screen. Owner only. */
-  onOpenInsights?: (item: IgStoryItem) => void;
+  /** Reads the real viewer rows for the Activity sheet. Owner only. */
+  loadStoryActivity?: (item: IgStoryItem) => Promise<StoryActivityViewer[] | null>;
+  /** Story boost. Omitted when the app has no story boost function; the Boost button is then hidden. */
+  onBoostStory?: (item: IgStoryItem) => void;
   /** Heart button: like or unlike the item on screen. */
   onLike?: (item: IgStoryItem) => void;
   /** More sheet: delete the item on screen (owner only). */
   onDelete?: (item: IgStoryItem) => void;
+  /** More sheet: add the story to a highlight. Omitted hides the Highlight row. */
+  onHighlightStory?: (item: IgStoryItem) => void;
+  /** More sheet: share the story as a post. Omitted hides the Share as post row. */
+  onShareAsPost?: (item: IgStoryItem) => void;
+  /** More sheet: mention people in the story. Omitted hides the Add mentions row. */
+  onAddMentions?: (item: IgStoryItem) => void;
   /** More sheet: open story settings (owner only). */
   onOpenSettings?: () => void;
   /** Owner bar: start a new story. */
@@ -135,15 +149,20 @@ export function InstagramStoryViewer({
   onPreviousOwner,
   onClose,
   onItemShown,
-  onOpenInsights,
+  loadStoryActivity,
+  onBoostStory,
   onLike,
   onDelete,
+  onHighlightStory,
+  onShareAsPost,
+  onAddMentions,
   onOpenSettings,
   onCreate,
   loadViewerAvatars,
   onReply,
 }: InstagramStoryViewerProps) {
   const [moreOpen, setMoreOpen] = useState(false);
+  const [activityOpen, setActivityOpen] = useState(false);
   const [viewerAvatars, setViewerAvatars] = useState<string[]>([]);
   const insets = useSafeAreaInsets();
   const [index, setIndex] = useState(() => Math.min(Math.max(startIndex, 0), Math.max(items.length - 1, 0)));
@@ -317,7 +336,11 @@ export function InstagramStoryViewer({
         <OwnerBar
           bottom={insets.bottom + 8}
           avatars={viewerAvatars}
-          onActivity={() => current && onOpenInsights?.(current)}
+          onActivity={() => {
+            if (!current) return;
+            setPaused(true);
+            setActivityOpen(true);
+          }}
           onCreate={onCreate}
           onSend={() => {
             if (current) shareItem(current);
@@ -354,19 +377,83 @@ export function InstagramStoryViewer({
         </View>
       ) : null}
 
-      {owner.isMine && moreOpen ? (
+      {owner.isMine && current ? (
+        <StoryActivitySheet
+          visible={activityOpen}
+          item={current}
+          onClose={() => {
+            setActivityOpen(false);
+            setPaused(false);
+          }}
+          loadViewers={loadStoryActivity ?? (async () => null)}
+          onSend={() => {
+            setActivityOpen(false);
+            setPaused(false);
+            shareItem(current);
+          }}
+          onDelete={
+            onDelete
+              ? () => {
+                  setActivityOpen(false);
+                  setPaused(false);
+                  onDelete(current);
+                }
+              : undefined
+          }
+          onBoost={
+            onBoostStory
+              ? () => {
+                  setActivityOpen(false);
+                  setPaused(false);
+                  onBoostStory(current);
+                }
+              : undefined
+          }
+        />
+      ) : null}
+
+      {owner.isMine && moreOpen && current ? (
         <MoreSheet
+          item={current}
+          ownerUsername={owner.username}
           bottom={insets.bottom}
           onClose={() => {
             setMoreOpen(false);
             setPaused(false);
           }}
           onDelete={
-            onDelete && current
+            onDelete
               ? () => {
                   setMoreOpen(false);
                   setPaused(false);
                   onDelete(current);
+                }
+              : undefined
+          }
+          onHighlight={
+            onHighlightStory
+              ? () => {
+                  setMoreOpen(false);
+                  setPaused(false);
+                  onHighlightStory(current);
+                }
+              : undefined
+          }
+          onShareAsPost={
+            onShareAsPost
+              ? () => {
+                  setMoreOpen(false);
+                  setPaused(false);
+                  onShareAsPost(current);
+                }
+              : undefined
+          }
+          onAddMentions={
+            onAddMentions
+              ? () => {
+                  setMoreOpen(false);
+                  setPaused(false);
+                  onAddMentions(current);
                 }
               : undefined
           }
@@ -376,6 +463,15 @@ export function InstagramStoryViewer({
                   setMoreOpen(false);
                   setPaused(false);
                   onOpenSettings();
+                }
+              : undefined
+          }
+          onBoost={
+            onBoostStory
+              ? () => {
+                  setMoreOpen(false);
+                  setPaused(false);
+                  onBoostStory(current);
                 }
               : undefined
           }
@@ -445,38 +541,218 @@ function OwnerBar({
   );
 }
 
-/** Bottom sheet from "More": Delete (red), Story settings. */
+const DELETE_RED = '#ED4956';
+
+/** The video or photo file behind a story item. Text stories have none. */
+function storyMediaFor(item: IgStoryItem): { url: string; ext: string } | null {
+  if (item.kind === 'photo') {
+    return item.mediaUrl ? { url: item.mediaUrl, ext: 'jpg' } : null;
+  }
+  if (item.kind === 'video') {
+    const source = item.source as unknown;
+    let url = '';
+    if (typeof source === 'string') url = source;
+    else if (source && typeof source === 'object' && 'uri' in source) {
+      url = String((source as { uri?: unknown }).uri ?? '');
+    }
+    return url ? { url, ext: 'mp4' } : null;
+  }
+  return null;
+}
+
+type MoreRow = {
+  key: string;
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  color?: string;
+  onPress: () => void;
+};
+
+/**
+ * More sheet: dark rounded sheet with a drag handle, a real icon + label per
+ * row and a thin divider between rows. Delete is red and first. Rows whose
+ * function is not available are not drawn, so no row is a dead tap.
+ */
 function MoreSheet({
+  item,
+  ownerUsername,
   bottom,
   onClose,
   onDelete,
+  onHighlight,
+  onShareAsPost,
+  onAddMentions,
   onSettings,
+  onBoost,
 }: {
+  item: IgStoryItem;
+  ownerUsername: string;
   bottom: number;
   onClose: () => void;
   onDelete?: () => void;
+  onHighlight?: () => void;
+  onShareAsPost?: () => void;
+  onAddMentions?: () => void;
   onSettings?: () => void;
+  onBoost?: () => void;
 }) {
+  const [toast, setToast] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const sheetY = useRef(new Animated.Value(0)).current;
+  const toastOpacity = useRef(new Animated.Value(0)).current;
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    if (!toast) return;
+    toastOpacity.setValue(0);
+    Animated.timing(toastOpacity, { toValue: 1, duration: 120, useNativeDriver: true }).start();
+    const timer = setTimeout(() => {
+      Animated.timing(toastOpacity, { toValue: 0, duration: 180, useNativeDriver: true }).start(() =>
+        setToast(null)
+      );
+    }, 1800);
+    return () => clearTimeout(timer);
+  }, [toast, toastOpacity]);
+
+  const pan = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, gesture) => gesture.dy > 6,
+      onPanResponderMove: (_, gesture) => {
+        if (gesture.dy > 0) sheetY.setValue(gesture.dy);
+      },
+      onPanResponderRelease: (_, gesture) => {
+        if (gesture.dy > 90) {
+          Animated.timing(sheetY, {
+            toValue: 600,
+            duration: 160,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: true,
+          }).start(() => closeRef.current());
+        } else {
+          Animated.spring(sheetY, { toValue: 0, useNativeDriver: true }).start();
+        }
+      },
+    })
+  ).current;
+
+  const link = generateStoryLink(item.remoteId ?? item.id);
+  const media = storyMediaFor(item);
+
+  const copyLink = async () => {
+    try {
+      await Clipboard.setStringAsync(link);
+      setToast('Link copied');
+    } catch {
+      setToast('Could not copy link');
+    }
+  };
+
+  const share = async () => {
+    try {
+      await Share.share({ message: `View ${ownerUsername}'s story on Esogram\n${link}`, url: link });
+    } catch {
+      setToast('Could not open share sheet');
+    }
+  };
+
+  const saveMedia = async () => {
+    if (!media || saving) return;
+    setSaving(true);
+    try {
+      if (Platform.OS === 'web') {
+        const el = document.createElement('a');
+        el.href = media.url;
+        el.download = `esogram-story-${item.id}.${media.ext}`;
+        el.target = '_blank';
+        el.rel = 'noopener';
+        document.body.appendChild(el);
+        el.click();
+        el.remove();
+        setToast('Download started');
+        return;
+      }
+      const FileSystem = await import('expo-file-system/legacy');
+      const MediaLibrary = await import('expo-media-library');
+      const permission = await MediaLibrary.requestPermissionsAsync(true);
+      if (!permission.granted) {
+        setToast('Allow photo access to save');
+        return;
+      }
+      const target = `${FileSystem.cacheDirectory ?? ''}story-${item.id}.${media.ext}`;
+      const downloaded = await FileSystem.downloadAsync(media.url, target);
+      await MediaLibrary.saveToLibraryAsync(downloaded.uri);
+      setToast(item.kind === 'video' ? 'Video saved to your phone' : 'Photo saved to your phone');
+    } catch {
+      setToast(item.kind === 'video' ? 'Could not save this video' : 'Could not save this photo');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Row order matches the reference. A row with no function is left out.
+  const rows: MoreRow[] = [];
+  if (onDelete) {
+    rows.push({ key: 'delete', label: 'Delete', icon: 'trash-outline', color: DELETE_RED, onPress: onDelete });
+  }
+  if (media) {
+    rows.push({
+      key: 'save',
+      label: item.kind === 'video' ? 'Save video' : 'Save photo',
+      icon: 'download-outline',
+      onPress: () => void saveMedia(),
+    });
+  }
+  if (onHighlight) rows.push({ key: 'highlight', label: 'Highlight', icon: 'heart-outline', onPress: onHighlight });
+  if (onShareAsPost) {
+    rows.push({ key: 'share-as-post', label: 'Share as post', icon: 'add-circle-outline', onPress: onShareAsPost });
+  }
+  rows.push({ key: 'copy-link', label: 'Copy link', icon: 'link-outline', onPress: () => void copyLink() });
+  rows.push({ key: 'share', label: 'Share', icon: 'share-social-outline', onPress: () => void share() });
+  if (onAddMentions) {
+    rows.push({ key: 'add-mentions', label: 'Add mentions', icon: 'at-outline', onPress: onAddMentions });
+  }
+  if (onSettings) rows.push({ key: 'settings', label: 'Story settings', icon: 'settings-outline', onPress: onSettings });
+  if (onBoost) rows.push({ key: 'boost', label: 'Boost story', icon: 'megaphone-outline', onPress: onBoost });
+
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-      <Pressable style={styles.sheetBackdrop} onPress={onClose} accessibilityLabel="Close menu" />
-      <View style={[styles.sheet, { paddingBottom: bottom + 12 }]}>
-        <View style={styles.sheetHandle} />
-        {onDelete ? (
-          <Pressable onPress={onDelete} style={styles.sheetRow} accessibilityRole="button">
-            <Text style={[styles.sheetText, { color: '#EF4444' }]}>Delete</Text>
-          </Pressable>
-        ) : null}
-        {onSettings ? (
-          <Pressable onPress={onSettings} style={styles.sheetRow} accessibilityRole="button">
-            <Text style={styles.sheetText}>Story settings</Text>
-          </Pressable>
-        ) : null}
-        <Pressable onPress={onClose} style={styles.sheetRow} accessibilityRole="button">
-          <Text style={styles.sheetText}>Cancel</Text>
-        </Pressable>
+    <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
+      <View style={styles.menuRoot}>
+        <Pressable style={styles.sheetBackdrop} onPress={onClose} accessibilityLabel="Close menu" />
+        <Animated.View
+          style={[
+            styles.sheet,
+            { paddingBottom: Math.max(bottom, 12) + 8, transform: [{ translateY: sheetY }] },
+          ]}
+        >
+          <View style={styles.sheetDragArea} {...pan.panHandlers}>
+            <View style={styles.sheetHandle} />
+          </View>
+          {rows.map((row, index) => (
+            <View key={row.key}>
+              {index > 0 ? <View style={styles.sheetDivider} /> : null}
+              <Pressable
+                onPress={row.onPress}
+                disabled={row.key === 'save' && saving}
+                style={styles.sheetRow}
+                accessibilityRole="button"
+                accessibilityLabel={row.label}
+              >
+                <View style={styles.sheetIcon}>
+                  <Ionicons name={row.icon} size={24} color={row.color ?? '#FFFFFF'} />
+                </View>
+                <Text style={[styles.sheetLabel, row.color ? { color: row.color } : null]}>{row.label}</Text>
+              </Pressable>
+            </View>
+          ))}
+          {toast ? (
+            <Animated.View style={[styles.menuToast, { opacity: toastOpacity }]} pointerEvents="none">
+              <Text style={styles.menuToastText}>{toast}</Text>
+            </Animated.View>
+          ) : null}
+        </Animated.View>
       </View>
-    </View>
+    </Modal>
   );
 }
 
@@ -676,37 +952,71 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  menuRoot: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
   sheetBackdrop: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(0,0,0,0.5)',
   },
   sheet: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: '#262626',
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
+    backgroundColor: '#1F1F1F',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     paddingTop: 8,
-    zIndex: 6,
+    overflow: 'hidden',
+  },
+  sheetDragArea: {
+    alignItems: 'center',
+    paddingBottom: 10,
+    minHeight: 28,
   },
   sheetHandle: {
-    alignSelf: 'center',
     width: 40,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#6B7280',
-    marginBottom: 8,
+    backgroundColor: '#8E8E8E',
   },
   sheetRow: {
-    minHeight: TOUCH_TARGET + 8,
-    justifyContent: 'center',
-    paddingHorizontal: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 68,
+    paddingHorizontal: 16,
+    gap: 16,
   },
-  sheetText: {
+  sheetIcon: {
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetLabel: {
     color: '#FFFFFF',
-    fontSize: 16,
+    fontSize: 18,
+    fontWeight: '500',
+  },
+  sheetDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: '#3A3A3A',
+    marginLeft: 60,
+    marginRight: 16,
+  },
+  menuToast: {
+    position: 'absolute',
+    left: 24,
+    right: 24,
+    bottom: 24,
+    backgroundColor: 'rgba(0,0,0,0.86)',
+    borderRadius: 10,
+    paddingVertical: 9,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+  },
+  menuToastText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
   },
   unavailable: {
     ...StyleSheet.absoluteFillObject,

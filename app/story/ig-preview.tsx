@@ -11,6 +11,7 @@ import { useMemo } from 'react';
 import { View } from 'react-native';
 import { InstagramStoryViewer, type IgStoryItem } from '@/components/igstory/InstagramStoryViewer';
 import { storyPeopleOrder } from '@/components/igstory/storyPeopleOrder';
+import { storyInsights } from '@/components/igstory/storyInsights';
 import { liveStories } from '@/lib/storyNavigation';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { useProfileStore } from '@/store/profileStore';
@@ -118,14 +119,30 @@ export default function InstagramStoryPreviewRoute() {
             if (personStories.length <= 1) close();
           });
         }}
+        onHighlightStory={(item) => {
+          router.push({
+            pathname: '/story/highlights-picker',
+            params: { storyId: item.remoteId ?? item.id },
+          } as never);
+        }}
         onOpenSettings={() => router.push('/story/settings' as never)}
         onCreate={() => router.push({ pathname: '/create-flow/gallery', params: { mode: 'story' } } as never)}
         loadViewerAvatars={async (item) => {
           const rows = await fetchStoryViewersRemote(item.remoteId ?? item.id);
           return (rows ?? []).map((row) => row.avatar_url ?? '').filter(Boolean).slice(0, 2);
         }}
-        onOpenInsights={(item) => {
-          router.push({ pathname: '/story/ig-insights', params: { storyId: item.remoteId ?? item.id } } as never);
+        loadStoryActivity={async (item) => {
+          // Real rows from the server only. No remote id or a failed request
+          // returns null, so the sheet shows a message and no made-up count.
+          if (!item.remoteId) return null;
+          const rows = await fetchStoryViewersRemote(item.remoteId);
+          if (!rows) return null;
+          return storyInsights(rows, []).viewers.map((row) => ({
+            id: row.id,
+            username: row.username,
+            name: row.display_name || '',
+            avatarUrl: row.avatar_url,
+          }));
         }}
         onReply={(text, item) => {
           void sendStoryReply(item.id, text);
