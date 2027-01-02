@@ -101,7 +101,7 @@ export function storyV2Reducer<TStory>(
         playback: state.pauseReasons.size > 0 ? 'paused' : 'playing',
       };
     case 'progress':
-      if (action.generation !== state.generation || state.playback === 'failed' || state.playback === 'ended') return state;
+      if (action.generation !== state.generation || state.playback !== 'playing') return state;
       if (state.durationMs <= 0) return state;
       return {
         ...state,
