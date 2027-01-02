@@ -18,7 +18,7 @@ test('V2 is a separate route and does not import the legacy viewer navigation', 
 });
 
 test('photo timing starts only after media is ready and the screen is focused', () => {
-  assert.match(viewer, /if \(!story \|\| !ready \|\| !focused \|\| paused \|\| holding \|\| failed/);
+  assert.match(viewer, /if \(!story \|\| !ready \|\| !focused \|\| !appActive \|\| paused \|\| failed/);
   assert.match(viewer, /elapsed\.current \+= Math\.max\(0, now - lastTick\.current\)/);
   assert.match(viewer, /if \(elapsed\.current >= durationMs\) nextStory\(\)/);
 });
@@ -92,8 +92,8 @@ test('media callbacks from an older slide generation are ignored', () => {
 });
 
 test('media failure displays an error and does not advance or close the viewer', () => {
-  assert.match(viewer, /onError=\{\(\) => setFailed\(true\)\}/);
-  assert.match(viewer, /This story couldn't load/);
+  assert.match(viewer, /onError=\{\(\) => \{ if \(generation\.current === activeGeneration\) setFailed\(true\); \}\}/);
+  assert.match(viewer, /This story could not load/);
   assert.doesNotMatch(viewer, /onError=\{\(\) => \{[^}]*nextStory/);
 });
 
