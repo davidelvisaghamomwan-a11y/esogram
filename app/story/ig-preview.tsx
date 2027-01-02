@@ -10,18 +10,34 @@ import { StatusBar } from 'expo-status-bar';
 import { useMemo } from 'react';
 import { View } from 'react-native';
 import { InstagramStoryViewer, type IgStoryItem } from '@/components/igstory/InstagramStoryViewer';
+import { storyPeopleOrder } from '@/components/igstory/storyPeopleOrder';
 import { liveStories } from '@/lib/storyNavigation';
+import { useBlockMuteStore } from '@/store/blockMuteStore';
+import { useProfileStore } from '@/store/profileStore';
 import { sendStoryReply, useStoryStore } from '@/store/storyStore';
 
 export default function InstagramStoryPreviewRoute() {
   const params = useLocalSearchParams<{ username?: string }>();
   const username = typeof params.username === 'string' ? params.username : '';
   const allStories = useStoryStore((state) => state.stories);
+  const seen = useStoryStore((state) => state.seen);
+  const seenOrder = useStoryStore((state) => state.seenOrder ?? {});
+  const me = useProfileStore((state) => state.me);
+  const following = useProfileStore((state) => state.following);
+  const mutedAccounts = useBlockMuteStore((state) => state.muted);
 
-  // People who have at least one live story, in the store's own order.
+  // People in the same order as the home story row.
   const people = useMemo(
-    () => Object.keys(allStories).filter((name) => liveStories(allStories[name] ?? []).length > 0),
-    [allStories]
+    () =>
+      storyPeopleOrder({
+        stories: allStories,
+        seen,
+        seenOrder,
+        me: me ?? null,
+        following: new Set(following?.[me ?? ''] ?? []),
+        muted: new Set(mutedAccounts.filter((row) => row.muteStory).map((row) => row.username)),
+      }),
+    [allStories, seen, seenOrder, me, following, mutedAccounts]
   );
   const personIndex = people.indexOf(username);
 
