@@ -635,7 +635,7 @@ export default function StoryViewerScreen() {
   // a cube turn shows the picture at once. Videos also mount a hidden paused
   // player below, so their first frame is ready before the switch.
   useEffect(() => {
-    if (queueIndex < 0) return;
+    if (queueIndex < 0 || queueIndex >= queue.length || !queue[queueIndex]) return;
     const after = queueIndex + 1 < queue.length ? queueIndex + 1 : -1;
     const before = queueIndex > 0 ? queueIndex - 1 : -1;
     const end = ownerEnd(queue, queueIndex);
