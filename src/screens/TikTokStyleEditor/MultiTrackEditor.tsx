@@ -162,6 +162,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const compact = height < 450;
   const toolWidth = Math.max(TOUCH_TARGET, Math.min(72, Math.floor((width - insets.left - insets.right - 24 - 5 * 6) / 6)));
   const names = labels[language.code as keyof typeof labels] ?? labels.en;
+  const addSoundLabel = 'Add sound';
   const editNames = editLabels[language.code as keyof typeof editLabels] ?? editLabels.en;
   const [expanded, setExpanded] = useState(false);
   const [editMode, setEditMode] = useState(true);
@@ -559,9 +560,9 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                 <Pressable accessibilityRole="button" accessibilityLabel="Add clips" hitSlop={hitSlop} onPress={onAdd} style={styles.add}><Ionicons name="add" size={24} color="#FFFFFF" /></Pressable>
               </View>
               <Pressable accessibilityRole="button" accessibilityLabel={music ? `Edit sound ${music.title}` : 'Add sound'} onPress={onAudio}
-                style={[styles.audio, { width: Math.max(80, Math.min(total, music?.duration ?? total) * pixelsPerSecond) }]}>
+                style={[styles.audio, !music && styles.audioEmpty, { width: Math.max(80, Math.min(total, music?.duration ?? total) * pixelsPerSecond) }]}>
                 <Ionicons name="musical-note" size={16} color="#101326" />
-                <Text numberOfLines={1} style={styles.audioText}>{music?.title ?? names[1]}</Text>
+                <Text numberOfLines={1} style={styles.audioText}>{music?.title ?? addSoundLabel}</Text>
                 {musicSelected && <View style={styles.selectedMusicBorder} />}
               </Pressable>
               {voiceoverDuration > 0 && voiceoverStart < total ? <View style={[styles.extraAudio, {
@@ -750,6 +751,7 @@ const styles = StyleSheet.create({
   clipDropTarget: { borderWidth: 2, borderColor: chrome.primary },
   add: { width: 44, height: 44, marginLeft: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: '#232326', borderRadius: 8 },
   audio: { height: 34, flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, paddingHorizontal: 9, borderRadius: 8, backgroundColor: '#2DD4BF' },
+  audioEmpty: { backgroundColor: '#202124', borderStyle: 'dashed', borderWidth: 1, borderColor: '#555' },
   audioText: { color: '#0B1F1C', flex: 1, fontSize: 12, fontWeight: '600' },
   selectedMusicBorder: { position: 'absolute', top: -3, right: -3, bottom: -3, left: -3, borderWidth: 2, borderColor: '#0B1F1C', borderRadius: 12 },
   voiceMove: { width: 14, justifyContent: 'center' },
