@@ -114,6 +114,7 @@ export default function StoryViewerV2() {
   const paused = pauseReasons.size > 0;
   const holding = pauseReasons.has('hold');
   const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
+  const [muted, setMuted] = useState(false);
   const [reply, setReply] = useState('');
   const [sending, setSending] = useState(false);
   const [progressMs, setProgressMs] = useState(0);
@@ -338,7 +339,8 @@ export default function StoryViewerV2() {
         key={`${story.id}:${generation.current}`}
         story={story}
         paused={!focused || !appActive || paused || !ready}
-        muted={false}
+        muted={muted}
+        volume={story.videoVolume ?? 1}
         onReady={onMediaReady}
         onError={() => { if (generation.current === activeGeneration) setFailed(true); }}
         onProgress={onMediaProgress}
@@ -354,7 +356,7 @@ export default function StoryViewerV2() {
         <StorySoundtrack
           key={story.id}
           trackId={story.music.id}
-          volume={story.musicMuted ? 0 : story.musicVolume ?? 1}
+          volume={muted || story.musicMuted ? 0 : story.musicVolume ?? 1}
           startTime={story.music.startTime}
           loop={story.kind === 'video' || story.kind === 'boomerang'}
           duration={story.kind === 'video' || story.kind === 'boomerang' ? undefined : durationMs / 1000}
@@ -390,6 +392,9 @@ export default function StoryViewerV2() {
             </View>
           </Pressable>
           <View style={styles.headerActions}>
+            <Pressable onPress={() => setMuted((value) => !value)} style={styles.iconButton} accessibilityLabel={muted ? 'Unmute story' : 'Mute story'}>
+              <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={21} color="#FFFFFF" />
+            </Pressable>
             <Pressable onPress={() => setPauseReason('manual', !pauseReasons.has('manual'))} style={styles.iconButton} accessibilityLabel={paused ? 'Resume story' : 'Pause story'}>
               <Ionicons name={paused ? 'play' : 'pause'} size={21} color="#FFFFFF" />
             </Pressable>
