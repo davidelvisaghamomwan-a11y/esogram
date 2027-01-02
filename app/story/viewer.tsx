@@ -1,12 +1,12 @@
 /**
- * Live Story Viewer — /story/viewer (new Story flow, MAIN; Your Story).
- *
- * Opened after Done on Who Can See Your Story / Close Friends, or from the
- * Your Story circle on Feed and Profile. Shows the empty user photo
- * placeholder, Everyone | 24h badge, message bar, heart and share plane.
+ * /story/viewer — your own story, opened after Done on the audience screens.
+ * Now opens the Instagram-style viewer for your own username.
  */
-import StoryViewer from '@/src/screens/StoryViewer';
+import { Redirect } from 'expo-router';
+import { useProfileStore } from '@/store/profileStore';
 
 export default function StoryViewerRoute() {
-  return <StoryViewer />;
+  const me = useProfileStore((state) => state.me);
+  if (!me) return <Redirect href={'/home' as never} />;
+  return <Redirect href={{ pathname: '/story/ig-preview', params: { username: me } } as never} />;
 }
