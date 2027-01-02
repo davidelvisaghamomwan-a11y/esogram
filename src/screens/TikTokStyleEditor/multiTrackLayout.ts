@@ -62,6 +62,29 @@ export function timelineRulerSteps(pixelsPerSecond: number): { major: number; mi
   return { major, minor };
 }
 
+/** One frame at 30 fps; Effect House “step back/forward” maps to a small fixed seek. */
+export const TIMELINE_TRANSPORT_STEP_SECONDS = 1 / 30;
+
+export type TimelineTransportAction = 'start' | 'end' | 'stepBack' | 'stepForward';
+
+/** Seek targets for timeline transport buttons (jump and single-step). */
+export function timelineTransportSeek(
+  playhead: number,
+  total: number,
+  action: TimelineTransportAction,
+  stepSeconds = TIMELINE_TRANSPORT_STEP_SECONDS,
+): number {
+  const duration = Number.isFinite(total) && total > 0 ? total : 0;
+  const at = Number.isFinite(playhead) ? playhead : 0;
+  const step = Number.isFinite(stepSeconds) && stepSeconds > 0 ? stepSeconds : TIMELINE_TRANSPORT_STEP_SECONDS;
+  switch (action) {
+    case 'start': return 0;
+    case 'end': return duration;
+    case 'stepBack': return Math.max(0, at - step);
+    case 'stepForward': return Math.min(duration, at + step);
+  }
+}
+
 export function previewSize(width: number, height: number, top: number, bottom: number, expanded: boolean, extraLaneHeight = 0) {
   const controls = height < 450 ? 278 : 310;
   const available = Math.max(0, Math.min(height * (expanded ? 0.57 : 0.44), height - top - Math.max(bottom, 12) - controls - extraLaneHeight));
