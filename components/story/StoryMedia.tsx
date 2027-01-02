@@ -9,6 +9,7 @@ import { STORY } from '@/lib/storyTheme';
 import { API_BASE_URL } from '@/lib/config';
 import { getMediaAuthHeaders } from '@/lib/media-auth';
 import { loadSession } from '@/lib/session';
+import { RESUME_MEDIA_DELAY_MS } from '@/lib/resumeOptimizer';
 
 /** Resolved story sources, so the next slide can start without a second blank load. */
 const resolvedStorySources = new Map<string, VideoSource>();
@@ -34,7 +35,6 @@ function cachedStorySource(media: string | number | undefined): VideoSource | un
 function nativeStorySource(media: string, headers?: Record<string, string>): VideoSource {
   return headers ? { uri: media, headers } : { uri: media };
 }
-import { RESUME_MEDIA_DELAY_MS } from '@/lib/resumeOptimizer';
 
 type Props = {
   story: Pick<Story, 'kind' | 'image' | 'video' | 'background' | 'photoX' | 'photoY' | 'photoScale'>;
