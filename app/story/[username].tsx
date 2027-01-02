@@ -623,12 +623,8 @@ export default function StoryViewerScreen() {
     return true;
   };
 
-  // A failed slide skips to the next one after 2 seconds, with no error text.
-  useEffect(() => {
-    if (!mediaError) return;
-    const timer = setTimeout(() => nextRef.current(), 2000);
-    return () => clearTimeout(timer);
-  }, [mediaError, slideToken]);
+  // A failed media item stays on screen with its fallback. It must not
+  // advance through the queue and close the viewer when the final item fails.
 
   // Preload the next slide, the previous one, the next person's first slide
   // and the previous person's last slide, so a tap, an automatic advance or
