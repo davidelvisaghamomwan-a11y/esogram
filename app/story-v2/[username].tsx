@@ -171,7 +171,7 @@ export default function StoryViewerV2() {
   }, [story?.id, story?.kind]);
 
   useEffect(() => {
-    if (!story || !ready || !focused || paused || holding || failed || story.kind === 'video' || story.kind === 'boomerang') return;
+    if (!story || !ready || !focused || paused || holding || failed || story.kind === 'video') return;
     const token = generation.current;
     lastTick.current = Date.now();
     const timer = setInterval(() => {
@@ -198,9 +198,10 @@ export default function StoryViewerV2() {
   }, []);
 
   const onMediaProgress = useCallback((positionMs: number, actualDurationMs: number) => {
+    if (story?.kind !== 'video') return;
     if (actualDurationMs > 0) setVideoDurationMs(actualDurationMs);
     setProgressMs(positionMs);
-  }, []);
+  }, [story?.kind]);
 
   const onMediaEnded = useCallback(() => {
     if (ready && !paused && !holding) nextStory();
