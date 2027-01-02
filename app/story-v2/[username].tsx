@@ -25,9 +25,13 @@ import { storyPlaybackDuration } from '@/lib/storyPlayback';
 import type { Story } from '@/lib/storyData';
 import { sendStoryReply, useStoryStore } from '@/store/storyStore';
 import { useProfileStore } from '@/store/profileStore';
+import { useBlockedStore } from '@/store/blockedStore';
+import { useBlockMuteStore } from '@/store/blockMuteStore';
+import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { useNotificationStore } from '@/store/notificationStore';
 
 const TICK_MS = 80;
+const EMPTY_USERS: string[] = [];
 
 export default function StoryViewerV2() {
   const { username: routeValue } = useLocalSearchParams<{ username?: string }>();
@@ -42,20 +46,44 @@ export default function StoryViewerV2() {
   const toggleLike = useStoryStore((state) => state.toggleLike);
   const settings = useStoryStore((state) => state.settings);
   const me = useProfileStore((state) => state.me);
-  const following = useProfileStore((state) => state.following[me] ?? []);
+  const followingList = useProfileStore((state) => state.following[me]);
+  const following = followingList ?? EMPTY_USERS;
+  const followingHydrated = !me || Array.isArray(followingList);
+  const blocked = useProfileStore((state) => state.blocked);
   const users = useProfileStore((state) => state.users);
+  const blockedEntries = useBlockedStore((state) => state.entries);
+  const blockedByOthers = useBlockedStore((state) => state.hasBlockedMe);
+  const mutedAccounts = useBlockMuteStore((state) => state.muted);
+  const seenSnapshot = useRef(seen);
+  const routeKeyRef = useRef(routeTarget);
+  if (routeKeyRef.current !== routeTarget) {
+    routeKeyRef.current = routeTarget;
+    seenSnapshot.current = seen;
+  }
 
   const queue = useMemo<StoryQueueEntry<Story>[]>(() => {
+    const seenAtOpen = seenSnapshot.current;
     const own = me
       ? liveStories(storiesByUser[me] ?? []).map((story) => ({
           owner: me,
           story,
-          seen: Boolean(seen[story.id] || (story.remoteId && seen[story.remoteId])),
+          seen: Boolean(seenAtOpen[story.id] || (story.remoteId && seenAtOpen[story.remoteId])),
         }))
       : [];
-    const others = orderStoryQueue(storiesByUser, { me, following, seen });
+    const others = followingHydrated ? orderStoryQueue(storiesByUser, {
+      me,
+      following,
+      seen: seenAtOpen,
+      isEligible: (name, item) => {
+        if (blocked.includes(name) || blockedEntries.some((row) => row.username === name) || blockedByOthers.includes(name)) return false;
+        if (mutedAccounts.some((row) => row.username === name && row.muteStory)) return false;
+        if (users[name]?.isPrivate && !following.includes(name)) return false;
+        if (item.audience === 'close_friends' && !item.visibilityVerified && !canSeeCloseFriendsContent(name, me)) return false;
+        return true;
+      },
+    }) : [];
     return [...own, ...others];
-  }, [storiesByUser, me, following, seen]);
+  }, [storiesByUser, me, following, followingHydrated, blocked, blockedEntries, blockedByOthers, mutedAccounts, users]);
 
   const initialIndex = useMemo(() => {
     if (!queue.length) return -1;
@@ -67,7 +95,7 @@ export default function StoryViewerV2() {
       .map((entry, index) => ({ entry, index }))
       .filter(({ entry }) => entry.owner.toLowerCase() === routeTarget.toLowerCase());
     const firstUnseen = ownerEntries.find(({ entry }) => !entry.seen);
-    return firstUnseen?.index ?? ownerEntries[0]?.index ?? 0;
+    return firstUnseen?.index ?? ownerEntries[0]?.index ?? -1;
   }, [queue, routeTarget]);
 
   const [activeIndex, setActiveIndex] = useState(-1);
