@@ -14,6 +14,7 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Avatar } from '@/components/Avatar';
@@ -22,6 +23,9 @@ import { StorySoundtrack } from '@/components/story/StoryMusic';
 import { StoryProgress } from '@/components/story/StoryProgress';
 import { StoryText } from '@/components/story/StoryText';
 import { StoryStickerView } from '@/components/story/StoryStickerView';
+import { FilterOverlay } from '@/components/filters/FilteredLayer';
+import { findBuiltIn } from '@/config/filters';
+import { filterStyle, scaleParams } from '@/lib/filters';
 import { liveStories, orderStoryQueue, type StoryQueueEntry } from '@/lib/storyNavigation';
 import { storyPlaybackDuration } from '@/lib/storyPlayback';
 import { storyTimeAgo, type Story } from '@/lib/storyData';
@@ -40,6 +44,7 @@ export default function StoryViewerV2() {
   const routeTarget = typeof routeValue === 'string' ? decodeURIComponent(routeValue) : '';
   const focused = useIsFocused();
   const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
 
   const storiesByUser = useStoryStore((state) => state.stories);
   const seen = useStoryStore((state) => state.seen);
@@ -172,6 +177,13 @@ export default function StoryViewerV2() {
   const profile = users[owner];
   const canReply = Boolean(story && !isOwner && story.replyPrivacy !== 'off' && story.canReply !== false && settings.replies !== 'off');
   const durationMs = story?.kind === 'video' ? (videoDurationMs || storyPlaybackDuration(story)) : storyPlaybackDuration(story);
+  const storyParams = useMemo(() => scaleParams(
+    findBuiltIn(typeof story?.filter === 'string' ? story.filter : null)?.params ?? {
+      brightness: 1, contrast: 1, saturation: 1, warmth: 0, vignette: 0, grain: 0,
+      fade: 0, sepia: 0, grayscale: 0, tintColor: '#FFFFFF', tintIntensity: 0,
+      skinSmoothness: 0, whitening: 0, eyeEnlargement: 0, faceSlimming: 0,
+    }, 0.9,
+  ), [story?.filter]);
 
   const resetMedia = useCallback(() => {
     generation.current += 1;
@@ -352,6 +364,16 @@ export default function StoryViewerV2() {
         <Pressable style={[styles.tapZone, styles.rightZone]} onPress={nextStory}
           onLongPress={() => setPauseReason('hold', true)} onPressOut={() => setPauseReason('hold', false)} delayLongPress={180} />
       </View>
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, filterStyle(storyParams)]} />
+      {story.drawings?.map((stroke) => stroke.points.map((point, pointIndex) => (
+        <View key={`${stroke.id}-${pointIndex}`} pointerEvents="none" style={{
+          position: 'absolute', left: point.x * width - stroke.width / 2,
+          top: point.y * height - stroke.width / 2, width: stroke.width, height: stroke.width,
+          borderRadius: stroke.width / 2, backgroundColor: stroke.color,
+          ...(stroke.pen === 'neon' ? { shadowColor: stroke.color, shadowOpacity: 1, shadowRadius: 8,
+            shadowOffset: { width: 0, height: 0 }, elevation: 6 } : null),
+        }} />
+      )))}
       {story.music ? (
         <StorySoundtrack
           key={story.id}
