@@ -11,6 +11,7 @@ All live in `components/igstory/`.
 | `StoryProgressBar` | `ui/StoryProgressBar.tsx` | One segment per item; current item fills from an animated value. |
 | `StoryHeader` | `ui/StoryHeader.tsx` | Ring + avatar, name, time posted, close. Name/avatar open the profile. |
 | `StoryReplyBar` | `ui/StoryReplyBar.tsx` | Reply box; pauses the story while typing; Send appears only with text. |
+| `StoryActivitySheet` | `StoryActivitySheet.tsx` | Dark sheet over your own story: story thumbnail and time, views count, download, send, delete, optional Boost, and the real viewer list. |
 | `IgStoryTray` | `ui/StoryTray.tsx` | Home story row, same props as the old tray. |
 | `storyPeopleOrder` | `storyPeopleOrder.ts` | Order of people for swiping; same rules as the home story row. |
 
@@ -22,11 +23,11 @@ Reference: the user's Instagram Android screen recording (83 s). Each design poi
 
 - **Home tray** (`ui/StoryTray.tsx`, wired into `app/(tabs)/home.jsx`): "Your story" first with a blue + badge; gradient ring for unseen, grey for seen, green for close friends; one-line names under rings.
 - **Viewer** (`InstagramStoryViewer.tsx`): thin progress bars, username and time at the top; others' stories show a "Send message" bar with a heart (wired to like).
-- **Owner bar**: Activity (opens insights), Create, and More.
-- **More sheet** (owner): Delete (red), Story settings, Cancel.
+- **Owner bar**: Activity (opens the Activity sheet over the story), Create, Send, and More.
+- **More sheet** (owner): dark rounded sheet with a drag handle. Rows have an icon and a label, with a thin divider between them. Order: Delete (red), Save video / photo, Highlight, Share as post, Copy link, Share, Add mentions, Story settings, Boost story. Rows without an app function are hidden: Share as post, Add mentions and Boost story are hidden today.
 - **Creator** (`app/story/ig-create.tsx`): "Add to story" with a Recents grid and a Text tile; editor with Aa, background swatches, and the bottom bar "Your story" | green "Close friends" | round send arrow.
 
-Not in the new design yet (left out on purpose): Facebook and Send buttons in the owner bar, Boost, Highlight, Add mentions, and Save video. Each needs a backend or a share flow that isn't built.
+Not in the new design yet (left out on purpose): Facebook. Story Boost is hidden in the Activity and More sheets because the app has no story boost function (only post boosts exist).
 
 ## Gestures
 
