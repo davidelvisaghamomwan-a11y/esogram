@@ -198,6 +198,20 @@ export default function StoryViewerV2() {
     setFailed(false);
   }, []);
 
+  const previousRouteTarget = useRef(routeTarget);
+  useEffect(() => {
+    if (previousRouteTarget.current === routeTarget) return;
+    previousRouteTarget.current = routeTarget;
+    setActiveStoryId(null);
+    resetMedia();
+  }, [routeTarget, resetMedia]);
+
+
+  const close = useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/home' as never);
+  }, []);
+
   useEffect(() => {
     if (!story) return;
     const createdAt = Date.parse(story.createdAt);
@@ -215,19 +229,6 @@ export default function StoryViewerV2() {
     return () => clearTimeout(timer);
   }, [story?.id, story?.createdAt, isOwner, me, close]);
 
-  const previousRouteTarget = useRef(routeTarget);
-  useEffect(() => {
-    if (previousRouteTarget.current === routeTarget) return;
-    previousRouteTarget.current = routeTarget;
-    setActiveStoryId(null);
-    resetMedia();
-  }, [routeTarget, resetMedia]);
-
-
-  const close = useCallback(() => {
-    if (router.canGoBack()) router.back();
-    else router.replace('/home' as never);
-  }, []);
 
   const moveTo = useCallback((nextIndex: number) => {
     if (nextIndex < 0 || nextIndex >= queue.length) return;
