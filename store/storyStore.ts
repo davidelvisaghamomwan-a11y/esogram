@@ -679,6 +679,10 @@ export const useStoryStore = create<StoryState>((set, get) => ({
                     replies: remote.replies,
                     userId: remote.userId ?? item.userId,
                     avatarUrl: remote.avatarUrl ?? item.avatarUrl,
+                    // A saved row can be older than the server row. Take the
+                    // live poster and clip URL so a backfilled poster paints.
+                    image: remote.image ?? item.image,
+                    video: remote.video ?? item.video,
                     replyPrivacy: remote.replyPrivacy,
                     canReply: remote.canReply,
                   }

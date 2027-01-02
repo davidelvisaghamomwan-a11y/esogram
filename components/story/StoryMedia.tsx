@@ -150,12 +150,12 @@ export function StoryMedia({ story, paused, muted = true, volume = 1, loop = fal
   if (story.kind === 'video' || story.kind === 'boomerang') {
     // An empty Android player reports STATE_ENDED. That fired playToEnd as
     // soon as the viewer opened, and the last slide then closed back to Home.
-    // Keep the skeleton up until the real clip URL is ready, and never mount
-    // the player with a null source.
+    // Never mount the player with a null source. While the source resolves,
+    // show the poster frame if there is one; the skeleton is the last resort.
     if (!source && !sourceFailed) {
       return (
         <View style={[styles.fill, { backgroundColor: '#000000' }]}>
-          <StorySkeleton />
+          {story.image ? <StoryThumbnail uri={story.image} style={styles.fill} onLoad={onLoaded} /> : <StorySkeleton />}
         </View>
       );
     }
@@ -272,6 +272,15 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
     return 'loading'; // pending resolution is loading, not error
   });
   const poster = story.image;
+  // The poster frame counts as a shown frame: the old slide must get out of
+  // the way as soon as the poster paints, not wait for the video decoder.
+  const [posterLoaded, setPosterLoaded] = useState(false);
+  const [posterFailed, setPosterFailed] = useState(false);
+  useEffect(() => {
+    setPosterLoaded(false);
+    setPosterFailed(false);
+    loadedNotified.current = false;
+  }, [poster]);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
 
@@ -368,8 +377,11 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
 
   // A clip can become ready while its page is still a warm, paused neighbour.
   // When the page becomes active, tell the viewer without reloading the clip.
+  // A loaded poster also counts as a shown frame, so a slow clip no longer
+  // holds the previous slide on screen. Only the player itself marks the
+  // slide ready, so the progress bar and timer start with the real clip.
   useEffect(() => {
-    if (status !== 'ready') {
+    if (status !== 'ready' && !posterLoaded) {
       loadedNotified.current = false;
       readyNotified.current = false;
       return;
@@ -378,6 +390,7 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
       loadedNotified.current = true;
       onLoaded();
     }
+    if (status !== 'ready') return;
     if (!onReady) {
       readyNotified.current = false;
       return;
@@ -385,27 +398,10 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
     if (readyNotified.current) return;
     readyNotified.current = true;
     onReady();
-  }, [status, onLoaded, onReady]);
+  }, [status, posterLoaded, onLoaded, onReady]);
 
-  // A clip that never becomes ready must not hold the viewer on a skeleton.
-  // Also covers the case where protected media never resolves.
-  useEffect(() => {
-    if (status !== 'loading') return;
-    const timer = setTimeout(() => {
-      try {
-        if (player.status === 'readyToPlay' || player.playing) {
-          setStatus('ready');
-          callbacks.current.onReady?.();
-          return;
-        }
-      } catch {
-        // Fall through to the error path.
-      }
-      setStatus('error');
-      callbacks.current.onError?.();
-    }, 12000);
-    return () => clearTimeout(timer);
-  }, [status, player]);
+  // A slow clip stays in the loading state for as long as it needs. It is
+  // never treated as an error: an error advances or closes the viewer.
 
   useEffect(() => {
     try {
@@ -424,7 +420,6 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
 
   return (
     <View style={[styles.fill, { backgroundColor: '#000000' }]}>
-      {poster ? <StoryThumbnail uri={poster} style={styles.fill} /> : null}
       {status !== 'error' ? (
         <VideoView
           player={player}
@@ -438,18 +433,28 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
           pointerEvents="none"
         />
       ) : null}
-      {/* The poster holds the screen while the clip loads. Show the dark
-          skeleton only when there is no poster image to show. */}
-      {status === 'loading' && !playingEvent.isPlaying && !poster ? <StorySkeleton /> : null}
+      {/* The poster sits above the player, not behind it: an empty native
+          player draws an opaque black frame and would hide it. The poster
+          leaves as soon as the clip plays. The dark skeleton is the last
+          resort, only when there is no poster or the poster failed. */}
+      {poster && !playingEvent.isPlaying && status !== 'error' ? (
+        <StoryThumbnail
+          uri={poster}
+          style={styles.fill}
+          onLoad={() => setPosterLoaded(true)}
+          onError={() => setPosterFailed(true)}
+        />
+      ) : null}
+      {status === 'loading' && !playingEvent.isPlaying && (!poster || posterFailed) ? <StorySkeleton /> : null}
       {status === 'error' ? <StoryFallback /> : null}
     </View>
   );
 }
 
-export function StoryThumbnail({ uri, style }: { uri?: string | number; style?: StyleProp<ImageStyle> }) {
+export function StoryThumbnail({ uri, style, onLoad, onError }: { uri?: string | number; style?: StyleProp<ImageStyle>; onLoad?: () => void; onError?: () => void }) {
   const source = useStorySource(uri);
   if (!source) return null;
-  return <Image source={typeof source === 'object' ? source : toImageSource(source)} style={style} resizeMode="cover" />;
+  return <Image source={typeof source === 'object' ? source : toImageSource(source)} style={style} resizeMode="cover" onLoad={onLoad} onError={onError} />;
 }
 
 /** Authenticated media needs headers on native and a blob URL in browsers. */
