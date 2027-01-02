@@ -92,6 +92,11 @@ const musicSource = ts.transpileModule(fs.readFileSync('lib/media/photoMusic.ts'
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 new Function('module', 'exports', musicSource)(musicModule, musicModule.exports);
+const durationModule = { exports: {} };
+new Function('module', 'exports', ts.transpileModule(fs.readFileSync('lib/storyDuration.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText)(durationModule, durationModule.exports);
+const STORY_PHOTO_DB_MUSIC_SECONDS = durationModule.exports.STORY_PHOTO_DB_MUSIC_SECONDS;
 
 (async () => {
   // The real story handler rejects a successfully uploaded post key.
@@ -148,7 +153,7 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
       preparePostMedia: async (media) => ({ uri: media.uri, kind: media.type, fileName: 'editor-media', mimeType: media.type === 'image' ? 'image/jpeg' : 'video/mp4' }),
       validateMedia: () => null, optimizeMedia: async (media) => ({ media }),
       uploadMedia: uploadModule.exports.uploadMedia, uploadStoryMedia: uploadModule.exports.uploadStoryMedia,
-      music, ...musicModule.exports, musicMuted: false, musicVolume: 1, videoVolume: 1,
+      music, ...musicModule.exports, STORY_PHOTO_DB_MUSIC_SECONDS, musicMuted: false, musicVolume: 1, videoVolume: 1,
       createStory: async (body, signal) => {
         assert.ok(signal instanceof AbortSignal);
         assert.equal(signal.aborted, false);
@@ -175,7 +180,9 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
     assert.equal(uploadKinds.at(-1), 'story', `${type} upload uses the story namespace`);
     assert.equal(calls.payload.media_key, 'story/owner/editor-media');
     assert.equal(calls.payload.media_type, type === 'photo' ? 'IMAGE' : 'VIDEO');
-    assert.equal(calls.payload.duration, type === 'photo' ? 15 : 5);
+    const catalogueMusic = Boolean(music && music.isOriginal !== true);
+    const expectedDuration = type === 'video' ? 5 : catalogueMusic ? STORY_PHOTO_DB_MUSIC_SECONDS : 15;
+    assert.equal(calls.payload.duration, expectedDuration);
     if (type === 'video') {
       assert.deepEqual(calls.mixes.map(([kind]) => kind), ['voice', 'effects']);
       assert.equal(calls.mixes[0][3].videoVolume, 0, 'muted original audio does not mute the voiceover');
@@ -186,7 +193,9 @@ new Function('module', 'exports', musicSource)(musicModule, musicModule.exports)
     if (music) {
       assert.equal(calls.payload.music.trackId, music.id);
       assert.equal(calls.payload.music.startAt, 4);
-      assert.equal(calls.payload.duration, 15);
+      assert.equal(calls.payload.duration, expectedDuration);
+      assert.equal(calls.payload.music.fromDatabase, catalogueMusic);
+      assert.equal(calls.payload.music.duration, expectedDuration);
     }
   }
   assert.equal(inserted, 3);
