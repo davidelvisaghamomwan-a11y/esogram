@@ -64,26 +64,31 @@ function StoryFallback() {
  * Every surface is black or dark so a loading or failed slide never flashes white.
  */
 export function StoryMedia({ story, paused, muted = true, volume = 1, loop = false, surfaceType, onReady, onError, onProgress, onEnded }: Props) {
-  const source = useStorySource(story.kind === 'video' || story.kind === 'boomerang' ? story.video : story.image);
+  const media = story.kind === 'video' || story.kind === 'boomerang' ? story.video : story.image;
+  const { source, failed: sourceFailed } = useStorySourceState(media);
   const [frame, setFrame] = useState({ width: 0, height: 0 });
   const [photoLoaded, setPhotoLoaded] = useState(false);
   const [photoFailed, setPhotoFailed] = useState(false);
-  const mediaKey = JSON.stringify(source ?? null);
+  const mediaKey = JSON.stringify(source ?? null) + String(sourceFailed);
   const isPhoto = story.kind !== 'video' && story.kind !== 'boomerang' && story.kind !== 'text';
   useEffect(() => {
     setPhotoLoaded(false);
     setPhotoFailed(false);
   }, [mediaKey]);
 
-  // A missing photo URL is an error, not a black slide that still counts down.
+  // Only treat a missing source as an error after resolution has failed
+  // (or for a permanently missing URL). A null source while authenticated
+  // media is still resolving is loading, not failure.
   useEffect(() => {
-    if (!isPhoto || source) return;
-    setPhotoFailed(true);
-    onError?.();
-  }, [isPhoto, source, onError]);
+    if (!isPhoto) return;
+    if (sourceFailed || (!source && !isProtectedPending(media))) {
+      setPhotoFailed(true);
+      onError?.();
+    }
+  }, [isPhoto, source, sourceFailed, media, onError]);
 
   if (story.kind === 'video' || story.kind === 'boomerang') {
-    return <StoryVideo story={story} paused={paused} muted={muted} volume={volume} loop={loop} surfaceType={surfaceType} source={source}
+    return <StoryVideo story={story} paused={paused} muted={muted} volume={volume} loop={loop} surfaceType={surfaceType} source={source} sourceFailed={sourceFailed}
       onReady={onReady} onError={onError} onProgress={onProgress} onEnded={onEnded} />;
   }
 
@@ -133,7 +138,13 @@ export function StoryMedia({ story, paused, muted = true, volume = 1, loop = fal
   );
 }
 
-function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, surfaceType, source, onReady, onError, onProgress, onEnded }: Props & { source: VideoSource }) {
+function isProtectedPending(media: string | number | undefined): boolean {
+  if (typeof media !== 'string' || !API_BASE_URL) return false;
+  if (/\/media\/ai-character\//.test(media)) return false;
+  return media.startsWith(`${API_BASE_URL}/media/`);
+}
+
+function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, surfaceType, source, sourceFailed = false, onReady, onError, onProgress, onEnded }: Props & { source: VideoSource; sourceFailed?: boolean }) {
   // Latest callbacks for the player listeners, which are attached once per player.
   const callbacks = useRef<MediaCallbacks>({});
   callbacks.current = { onReady, onError, onProgress, onEnded };
@@ -167,21 +178,29 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
     // Time updates run only while the clip is playing in the foreground.
     instance.timeUpdateEventInterval = 0;
   });
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(
-    playerSource ? 'loading' : 'error'
-  );
+  // Stay in 'loading' while the source is still resolving for protected media.
+  // Only go to 'error' after resolution has explicitly failed or the player errors.
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(() => {
+    if (sourceFailed) return 'error';
+    if (playerSource) return 'loading';
+    return 'loading'; // pending resolution is loading, not error
+  });
   const poster = story.image;
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
 
   useEffect(() => {
-    setStatus(playerSource ? 'loading' : 'error');
-  }, [playerSource]);
+    if (sourceFailed) {
+      setStatus('error');
+      return;
+    }
+    setStatus(playerSource ? 'loading' : 'loading');
+  }, [playerSource, sourceFailed]);
 
   useEffect(() => {
-    if (!playerSource || status !== 'error') return;
+    if (status !== 'error') return;
     callbacks.current.onError?.();
-  }, [playerSource, status]);
+  }, [status]);
 
   useEffect(() => {
     try {
@@ -241,6 +260,7 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
   }, [player]);
 
   // A clip that never becomes ready must not hold the viewer on a skeleton.
+  // Also covers the case where protected media never resolves.
   useEffect(() => {
     if (status !== 'loading') return;
     const timer = setTimeout(() => {
