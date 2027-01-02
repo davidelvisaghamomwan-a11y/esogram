@@ -141,7 +141,9 @@ export default function StoryViewerScreen() {
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
   const followingList = useProfileStore((state) => state.following[state.me]);
-  const followingHydrated = Array.isArray(followingList);
+  // A signed-out viewer has no follow list. Treat that as loaded and empty
+  // so a direct story link cannot skip the follow gate.
+  const followingHydrated = !me || Array.isArray(followingList);
   const following = useMemo(() => followingList ?? [], [followingList]);
   const blocked = useProfileStore((state) => state.blocked);
 
@@ -163,7 +165,7 @@ export default function StoryViewerScreen() {
         normalizeId(name) === normalizeId(raw) ||
         normalizeId(direct?.username) === normalizeId(name)
       );
-      if (!(openingThisOwner && !followingHydrated)) return false;
+      if (!(openingThisOwner && Boolean(me) && !followingHydrated)) return false;
     }
     if (blocked.includes(name) || blockedEntries.some((entry) => entry.username === name) || blockedByOthers.includes(name)) return false;
     if (name !== me && mutedAccounts.some((entry) => entry.username === name && entry.muteStory)) return false;
