@@ -198,6 +198,23 @@ export default function StoryViewerV2() {
     setFailed(false);
   }, []);
 
+  useEffect(() => {
+    if (!story) return;
+    const createdAt = Date.parse(story.createdAt);
+    if (!Number.isFinite(createdAt)) return;
+    const remaining = createdAt + 86_400_000 - Date.now();
+    const expire = () => {
+      if (isOwner && me) router.replace(`/profile/${encodeURIComponent(me)}/archive/stories` as never);
+      else close();
+    };
+    if (remaining <= 0) {
+      expire();
+      return;
+    }
+    const timer = setTimeout(expire, remaining + 250);
+    return () => clearTimeout(timer);
+  }, [story?.id, story?.createdAt, isOwner, me, close]);
+
   const previousRouteTarget = useRef(routeTarget);
   useEffect(() => {
     if (previousRouteTarget.current === routeTarget) return;
