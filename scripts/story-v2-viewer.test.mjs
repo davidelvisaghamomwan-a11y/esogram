@@ -48,6 +48,16 @@ test('tap navigation and user swipes have independent handlers', () => {
   assert.match(viewer, /gesture\.dy > 90/);
 });
 
+test('playback pause reasons compose across hold, reply, sticker input, manual pause, and app background', () => {
+  assert.match(viewer, /const \[pauseReasons, setPauseReasons\]/);
+  assert.match(viewer, /const setPauseReason = useCallback/);
+  assert.match(viewer, /setPauseReason\('hold', true\)/);
+  assert.match(viewer, /setPauseReason\('reply', true\)/);
+  assert.match(viewer, /setPauseReason\('sticker-answer', value\)/);
+  assert.match(viewer, /setPauseReason\('app-background', !active\)/);
+  assert.match(viewer, /paused=\{!focused \|\| !appActive \|\| paused \|\| !ready\}/);
+});
+
 test('reply, reaction, share, and privacy-aware controls are present', () => {
   assert.match(viewer, /sendStoryReply\(story\.id, text\)/);
   assert.match(viewer, /toggleLike\(story\.id\)/);
