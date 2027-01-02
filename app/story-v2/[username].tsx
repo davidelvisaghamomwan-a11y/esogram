@@ -176,7 +176,9 @@ export default function StoryViewerV2() {
   const isOwner = Boolean(me && owner === me);
   const profile = users[owner];
   const canReply = Boolean(story && !isOwner && story.replyPrivacy !== 'off' && story.canReply !== false && settings.replies !== 'off');
-  const durationMs = story?.kind === 'video' ? (videoDurationMs || storyPlaybackDuration(story)) : storyPlaybackDuration(story);
+  const durationMs = story?.kind === 'video'
+    ? storyPlaybackDuration(story, videoDurationMs || null)
+    : storyPlaybackDuration(story);
   const storyParams = useMemo(() => scaleParams(
     findBuiltIn(typeof story?.filter === 'string' ? story.filter : null)?.params ?? {
       brightness: 1, contrast: 1, saturation: 1, warmth: 0, vignette: 0, grain: 0,
@@ -284,9 +286,11 @@ export default function StoryViewerV2() {
 
   const onMediaProgress = useCallback((positionMs: number, actualDurationMs: number) => {
     if (generation.current !== activeGeneration || story?.kind !== 'video') return;
-    if (actualDurationMs > 0) setVideoDurationMs(actualDurationMs);
-    setProgressMs(positionMs);
-  }, [activeGeneration, story?.kind]);
+    const effectiveDuration = storyPlaybackDuration(story, actualDurationMs);
+    if (actualDurationMs > 0) setVideoDurationMs(effectiveDuration);
+    setProgressMs(Math.min(positionMs, effectiveDuration));
+    if (effectiveDuration > 0 && positionMs >= effectiveDuration) nextStory();
+  }, [activeGeneration, story, nextStory]);
 
   const onMediaEnded = useCallback(() => {
     if (generation.current === activeGeneration && ready && !paused && appActive && focused) nextStory();
