@@ -41,6 +41,7 @@ export default function StoryViewerV2() {
 
   const storiesByUser = useStoryStore((state) => state.stories);
   const seen = useStoryStore((state) => state.seen);
+  const storyStatus = useStoryStore((state) => state.status);
   const liked = useStoryStore((state) => state.liked);
   const markSeen = useStoryStore((state) => state.markSeen);
   const toggleLike = useStoryStore((state) => state.toggleLike);
@@ -55,10 +56,16 @@ export default function StoryViewerV2() {
   const blockedByOthers = useBlockedStore((state) => state.hasBlockedMe);
   const mutedAccounts = useBlockMuteStore((state) => state.muted);
   const seenSnapshot = useRef(seen);
+  const queueStarted = useRef(false);
   const routeKeyRef = useRef(routeTarget);
   if (routeKeyRef.current !== routeTarget) {
     routeKeyRef.current = routeTarget;
     seenSnapshot.current = seen;
+    queueStarted.current = false;
+  }
+  if (storyStatus === 'ready' && !queueStarted.current) {
+    seenSnapshot.current = seen;
+    queueStarted.current = true;
   }
 
   const queue = useMemo<StoryQueueEntry<Story>[]>(() => {
@@ -83,7 +90,7 @@ export default function StoryViewerV2() {
       },
     }) : [];
     return [...own, ...others];
-  }, [storiesByUser, me, following, followingHydrated, blocked, blockedEntries, blockedByOthers, mutedAccounts, users]);
+  }, [storiesByUser, me, following, followingHydrated, blocked, blockedEntries, blockedByOthers, mutedAccounts, users, storyStatus, routeTarget]);
 
   const initialIndex = useMemo(() => {
     if (!queue.length) return -1;
