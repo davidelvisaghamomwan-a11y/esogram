@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+
+const viewer = fs.readFileSync('app/story-v2/[username].tsx', 'utf8');
+
+test('V2 is a separate route and does not import the legacy viewer navigation', () => {
+  assert.ok(viewer.includes('orderStoryQueue'));
+  assert.ok(!viewer.includes('storyViewerNav'));
+  assert.ok(!viewer.includes('tapNext'));
+  assert.ok(!viewer.includes('tapPrevious'));
+});
+
+test('photo timing starts only after media is ready and the screen is focused', () => {
+  assert.match(viewer, /if \(!story \|\| !ready \|\| !focused \|\| paused \|\| holding \|\| failed/);
+  assert.match(viewer, /elapsed\.current \+= Math\.max\(0, now - lastTick\.current\)/);
+  assert.match(viewer, /if \(elapsed\.current >= durationMs\) nextStory\(\)/);
+});
+
+test('text stories become ready without waiting for a media callback', () => {
+  assert.match(viewer, /if \(story\?\.kind === 'text'\) setReady\(true\)/);
+});
+
+test('story seen state is written only after first-frame readiness', () => {
+  assert.match(viewer, /if \(story && ready && readyGeneration\.current !== generation\.current\)/);
+  assert.ok(!viewer.includes('markSeen(story.id);\n  const'));
+});
+
+test('tap navigation and user swipes have independent handlers', () => {
+  assert.match(viewer, /onPress=\{previousStory\}/);
+  assert.match(viewer, /onPress=\{nextStory\}/);
+  assert.match(viewer, /Math\.abs\(gesture\.dx\) > 70/);
+  assert.match(viewer, /gesture\.dy > 90/);
+});
+
+test('reply, reaction, share, and privacy-aware controls are present', () => {
+  assert.match(viewer, /sendStoryReply\(story\.id, text\)/);
+  assert.match(viewer, /toggleLike\(story\.id\)/);
+  assert.match(viewer, /Share\.share/);
+  assert.match(viewer, /story\.replyPrivacy !== 'off'/);
+});
+
+test('media failure displays an error and does not advance or close the viewer', () => {
+  assert.match(viewer, /onError=\{\(\) => setFailed\(true\)\}/);
+  assert.match(viewer, /This story couldn't load/);
+  assert.doesNotMatch(viewer, /onError=\{\(\) => \{[^}]*nextStory/);
+});
+
+test('stickers and text layers remain interactive above the navigation tap zones', () => {
+  const tapZones = viewer.indexOf('style={styles.tapZones}');
+  const sticker = viewer.indexOf('<StoryStickerView');
+  assert.ok(tapZones >= 0 && sticker > tapZones);
+  assert.match(viewer, /<StoryText layer=\{layer\}/);
+});
