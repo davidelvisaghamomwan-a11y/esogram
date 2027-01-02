@@ -6813,6 +6813,13 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       onBack={() => { if (captionsOpen) closeCaptions(); else if (magicOpen) setMagicOpen(false); else if (panel === 'effects') setPanel(null); else leaveMultiTrack(); }} onNext={() => { leaveMultiTrack(false); goNext(); }}
       onAdd={() => { returnToMultiTrack.current = true; leaveMultiTrack(); setGalleryOpen(true); }}
       onAudio={openTimelineMusic} onMusicControl={openTimelineMusicControl}
+      onMusicTrim={(startTime, duration) => setMusic((current) => current ? ({
+        ...current,
+        startTime,
+        duration,
+        trimStart: startTime,
+        trimDuration: duration,
+      }) : current)}
       onSfxClip={openSfx} selectedSfx={sfxOpen ? selectedSfx : null}
       captions={captions} selectedCaptionId={captionsOpen ? selectedCaptionId : null}
       onSelectCaptionClip={(id) => {

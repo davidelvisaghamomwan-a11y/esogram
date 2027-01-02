@@ -40,6 +40,7 @@ type Props = {
   onSeek: (seconds: number, preservePlayback?: boolean) => void; onPlay: () => void; onMute: () => void;
   onBack: () => void; onNext: () => void; onAdd: () => void; onAudio: () => void;
   onMusicControl: (action: MusicAction) => void;
+  onMusicTrim: (startTime: number, duration: number) => void;
   onSfxClip: (id: string) => void;
   selectedSfx: string | null;
   onTool: (tool: Tool) => void; onTrim: (start: number, end: number) => void; onTrimInteraction: (active: boolean) => void; onUndo: () => void; onRedo: () => void;
@@ -126,10 +127,15 @@ function sourceAtTrimEdge(clip: EditorClip, speed: number, edge: 'left' | 'right
 }
 
 async function makeFrames(clip: EditorClip, signal: AbortSignal): Promise<string[]> {
-  const key = `${clip.uri}|${clip.start}|${clip.end}`;
+  // TikTok keeps the filmstrip visually continuous; sample roughly one frame per
+  // second, with a cap to avoid excessive thumbnail work on long clips.
+  const frameCount = Math.min(18, Math.max(3, Math.ceil(clip.end - clip.start)));
+  const key = `${clip.uri}|${clip.start}|${clip.end}|${frameCount}`;
   const cached = frameCache.get(key);
   if (cached) return cached;
-  const times = [0, 1, 2].map((i) => clip.start + (clip.end - clip.start) * i / 3);
+  const times = Array.from({ length: frameCount }, (_, index) =>
+    clip.start + (clip.end - clip.start) * (index + 0.5) / frameCount,
+  );
   const frames = Platform.OS === 'web' ? await readWebFilmstrip(clip.uri, times, signal) : [];
   if (Platform.OS !== 'web') {
     for (const time of times) {
@@ -206,7 +212,7 @@ function ReorderableClip({ index, total, width, images, selected, dragging, shif
 }
 
 export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, total, playhead, playing, music, musicWaveform, soundCues, voiceoverDuration, voiceoverStart, onVoiceoverEdit, muted, active,
-  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onMusicControl, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, onSplit, onDelete, onReorderClip, onOpenVoiceEffects, onOpenSpeed, onChangeSpeed, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, captionSheet, adjustSheetOpen, renderPreview, renderMagic, curveSession, motionBlurSession, onOpenMotionBlur, canAddVideoOverlay, videoOverlays = [], selectedVideoOverlay, onSelectVideoOverlay, onVideoOverlayEdit }: Props) {
+  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onMusicControl, onMusicTrim, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, onSplit, onDelete, onReorderClip, onOpenVoiceEffects, onOpenSpeed, onChangeSpeed, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, captionSheet, adjustSheetOpen, renderPreview, renderMagic, curveSession, motionBlurSession, onOpenMotionBlur, canAddVideoOverlay, videoOverlays = [], selectedVideoOverlay, onSelectVideoOverlay, onVideoOverlayEdit }: Props) {
   const { width, height } = useWindowDimensions();
   const keyboardPad = useKeyboardPadding();
   const insets = useSafeAreaInsets();
@@ -531,6 +537,24 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const voiceGesture = (mode: 'move' | 'start' | 'end') => Gesture.Pan().runOnJS(true).activeOffsetX([-5, 5])
     .blocksExternalGesture(scrollGesture)
     .onEnd(({ translationX }) => onVoiceoverEdit(mode, translationX / pixelsPerSecond));
+  const musicTrimGesture = (edge: 'start' | 'end') => Gesture.Pan().runOnJS(true).activeOffsetX([-5, 5])
+    .blocksExternalGesture(scrollGesture)
+    .onStart(() => { setActiveSelection('audio'); onTrimInteraction(true); })
+    .onEnd(({ translationX }) => {
+      if (!music) return;
+      const duration = Math.max(0.5, music.duration ?? Math.min(total, music.trackDuration ?? total));
+      const sourceStart = Math.max(0, music.startTime ?? 0);
+      const sourceDuration = Math.max(0.5, music.trackDuration ?? sourceStart + duration);
+      const delta = translationX / Math.max(1, pixelsPerSecond);
+      if (edge === 'start') {
+        const nextStart = Math.max(0, Math.min(sourceStart + duration - 0.5, sourceStart + delta));
+        onMusicTrim(nextStart, Math.max(0.5, sourceStart + duration - nextStart));
+      } else {
+        const nextDuration = Math.max(0.5, Math.min(sourceDuration - sourceStart, duration + delta));
+        onMusicTrim(sourceStart, nextDuration);
+      }
+    })
+    .onFinalize(() => onTrimInteraction(false));
   const videoLayerGesture = (id: string, mode: 'move' | 'start' | 'end') => Gesture.Pan().runOnJS(true).activeOffsetX([-5, 5])
     .blocksExternalGesture(scrollGesture)
     .onStart(() => { onSelectVideoOverlay?.(id); onTrimInteraction(true); })
@@ -677,7 +701,15 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                   <Ionicons name="musical-note" size={16} color={music ? '#FFFFFF' : '#D1D5DB'} />
                   <Text numberOfLines={1} style={[styles.audioText, !music && styles.audioEmptyText, music && styles.audioSelectedText]}>{music?.title ?? addSoundLabel}</Text>
                 </View>
-                {activeSelection === 'audio' && music ? <View style={styles.selectedMusicBorder} /> : null}
+                {activeSelection === 'audio' && music ? <>
+                  <View style={styles.selectedMusicBorder} />
+                  <GestureDetector gesture={musicTrimGesture('start')}>
+                    <View accessibilityLabel="Trim music start" style={[styles.musicTrimHandle, { left: 0 }]}><View style={styles.musicTrimGrip} /></View>
+                  </GestureDetector>
+                  <GestureDetector gesture={musicTrimGesture('end')}>
+                    <View accessibilityLabel="Trim music end" style={[styles.musicTrimHandle, { right: 0 }]}><View style={styles.musicTrimGrip} /></View>
+                  </GestureDetector>
+                </> : null}
               </Pressable>
               {voiceoverDuration > 0 && voiceoverStart < total ? <View style={[styles.extraAudio, {
                 marginLeft: voiceoverStart * pixelsPerSecond, width: Math.max(1, Math.min(total - voiceoverStart, voiceoverDuration) * pixelsPerSecond),
@@ -884,6 +916,8 @@ const styles = StyleSheet.create({
   musicActionText: { color: chrome.text, fontSize: 10, fontWeight: '600' },
   musicActionDelete: { color: '#FF6B75' },
   selectedMusicBorder: { position: 'absolute', top: -3, right: -3, bottom: -3, left: -3, borderWidth: 2, borderColor: '#0B1F1C', borderRadius: 12 },
+  musicTrimHandle: { position: 'absolute', top: 0, bottom: 0, width: 14, zIndex: 3, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF', borderRadius: 3 },
+  musicTrimGrip: { width: 3, height: 18, borderRadius: 2, backgroundColor: '#2867E8' },
   voiceMove: { width: 14, justifyContent: 'center' },
   voiceEdge: { width: 9, backgroundColor: 'rgba(255,255,255,0.45)', alignSelf: 'stretch' },
   extraAudio: { height: 22, marginTop: 4, borderRadius: 5, backgroundColor: '#5EEAD4', paddingHorizontal: 3, justifyContent: 'center' },
