@@ -12,7 +12,7 @@ import { useLanguage } from '@/lib/i18n';
 import { TOUCH_TARGET } from '@/lib/layout';
 import { editorChromeColors as chrome } from '@/lib/theme';
 import { MIN_CLIP_SECONDS, clipOutputDuration, effectiveClipSpeed, timelineAtSource, timelineStartOf, useEditorStore } from '@/src/store/editorStore';
-import type { EditorClip, VideoOverlay } from '@/src/types/create';
+import type { EditorClip, TextOverlay, VideoOverlay } from '@/src/types/create';
 import { formatDuration } from '@/src/utils/format';
 import { TIMELINE_SOUND_EFFECTS, type TimelineSoundCue } from '@/lib/media/timelineSoundEffects';
 import type { CaptionItem, MusicChoice } from './editorData';
@@ -35,7 +35,7 @@ type Tool = 'edit' | 'sound' | 'voiceover' | 'sfx' | 'text' | 'effects' | 'magic
 type Props = {
   clips: EditorClip[]; currentClip: number; onSelectClip: (index: number) => void; speed: number; total: number; playhead: number; playing: boolean;
   music: MusicChoice | null; musicWaveform?: number[]; soundCues: TimelineSoundCue[]; voiceoverDuration: number; voiceoverStart: number; onVoiceoverEdit: (mode: 'move' | 'start' | 'end', delta: number) => void; muted: boolean; active: boolean;
-  onSeek: (seconds: number) => void; onPlay: () => void; onMute: () => void;
+  onSeek: (seconds: number, preservePlayback?: boolean) => void; onPlay: () => void; onMute: () => void;
   onBack: () => void; onNext: () => void; onAdd: () => void; onAudio: () => void; onMusicControl?: (action: 'adjust' | 'replace' | 'beats' | 'volume' | 'delete' | 'fade') => void;
   onSfxClip: (id: string) => void;
   selectedSfx: string | null;
@@ -48,6 +48,7 @@ type Props = {
   onChangeSpeed: (clipId: string, speed: number) => boolean;
   canUndo: boolean; canRedo: boolean;
   captions?: CaptionItem[]; selectedCaptionId?: string | null; onSelectCaptionClip?: (id: string) => void;
+  texts?: TextOverlay[]; onTextEdit?: (id: string, mode: 'move' | 'start' | 'end', delta: number) => void;
   captionSheet?: ReactNode;
   adjustSheetOpen?: boolean;
   renderMagic?: (thumbnail?: string) => ReactNode;
@@ -87,14 +88,28 @@ const hitSlop = { top: 8, bottom: 8, left: 6, right: 6 };
 const TRIM_HANDLE_W = 24;
 /** Width taken by the add-clip button after the last clip. */
 const ADD_SLOT_WIDTH = 48;
+const TRACK_HEADER_W = 52;
 const frameCache = new Map<string, string[]>();
+
+function cachedFramesForClip(clip: EditorClip): string[] | undefined {
+  const prefix = `${clip.uri}|`;
+  for (const [key, frames] of frameCache) {
+    if (key.startsWith(prefix) && frames.length) return frames;
+  }
+  return undefined;
+}
 
 async function makeFrames(clip: EditorClip, signal: AbortSignal): Promise<string[]> {
   const key = `${clip.uri}|${clip.start}|${clip.end}`;
   const cached = frameCache.get(key);
   if (cached) return cached;
-  const times = [0, 1, 2].map((i) => clip.start + (clip.end - clip.start) * i / 3);
-  const frames = Platform.OS === 'web' ? await readWebFilmstrip(clip.uri, times, signal) : [];
+  const span = Math.max(MIN_CLIP_SECONDS, clip.end - clip.start);
+  // About one frame per second, so the strip reads like the TikTok filmstrip instead of three stills.
+  const count = Math.max(3, Math.min(12, Math.ceil(span)));
+  const times = Array.from({ length: count }, (_, index) => clip.start + span * (index + 0.5) / count);
+  let frames = Platform.OS === 'web' ? await readWebFilmstrip(clip.uri, times, signal) : [];
+  // A busy preview player can make the first hidden capture fail. Try once more before showing the film icon.
+  if (Platform.OS === 'web' && !frames.length && !signal.aborted) frames = await readWebFilmstrip(clip.uri, times, signal);
   if (Platform.OS !== 'web') {
     for (const time of times) {
       if (signal.aborted) return [];
@@ -154,12 +169,15 @@ function ReorderableClip({ index, total, width, images, selected, dragging, shif
 }
 
 export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, total, playhead, playing, music, soundCues, voiceoverDuration, voiceoverStart, onVoiceoverEdit, muted, active,
-  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, onSplit, onDelete, onReorderClip, onOpenVoiceEffects, onOpenSpeed, onChangeSpeed, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, captionSheet, adjustSheetOpen, renderPreview, renderMagic, curveSession, motionBlurSession, onOpenMotionBlur, canAddVideoOverlay, videoOverlays = [], selectedVideoOverlay, onSelectVideoOverlay, onVideoOverlayEdit }: Props) {
+  onSeek, onPlay, onMute, onBack, onNext, onAdd, onAudio, onSfxClip, selectedSfx, onTool, onTrim, onTrimInteraction, onUndo, onRedo, onSplit, onDelete, onReorderClip, onOpenVoiceEffects, onOpenSpeed, onChangeSpeed, canUndo, canRedo, captions, selectedCaptionId, onSelectCaptionClip, texts = [], onTextEdit, captionSheet, adjustSheetOpen, renderPreview, renderMagic, curveSession, motionBlurSession, onOpenMotionBlur, canAddVideoOverlay, videoOverlays = [], selectedVideoOverlay, onSelectVideoOverlay, onVideoOverlayEdit }: Props) {
   const { width, height } = useWindowDimensions();
   const keyboardPad = useKeyboardPadding();
   const insets = useSafeAreaInsets();
   const { language } = useLanguage();
   const compact = height < 450;
+  const narrowTransport = width - insets.left - insets.right < 392;
+  const transportPad = narrowTransport ? 10 : 14;
+  const transportGap = narrowTransport ? 0 : 2;
   const toolWidth = Math.max(TOUCH_TARGET, Math.min(72, Math.floor((width - insets.left - insets.right - 24 - 5 * 6) / 6)));
   const names = labels[language.code as keyof typeof labels] ?? labels.en;
   const addSoundLabel = 'Add sound';
@@ -171,6 +189,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const [voiceClipId, setVoiceClipId] = useState<string | null>(null);
   const [speedClipId, setSpeedClipId] = useState<string | null>(null);
   const [musicSelected, setMusicSelected] = useState(false);
+  const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
   const [curveCustomOpen, setCurveCustomOpen] = useState(false);
   const curveSessionRef = useRef(curveSession);
   curveSessionRef.current = curveSession;
@@ -199,7 +218,8 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     clipOutputDuration(item, speed),
     (item.type === 'video' ? item.sourceDuration : item.end) / Math.max(0.25, Math.abs(effectiveClipSpeed(item, speed))),
   ), 0);
-  const defaultPps = timelineDefaultPixelsPerSecond(Math.max(total, untrimmedTotal), trackWidth);
+  // TikTok scales the strip to the full screen, with the playhead on the screen centre.
+  const defaultPps = timelineDefaultPixelsPerSecond(Math.max(total, untrimmedTotal), width);
   const pixelsPerSecond = zoom === 'default'
     ? Math.max(0.02, Math.min(maxPps, defaultPps))
     : zoom === 'fit'
@@ -220,7 +240,8 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const playheadRef = useRef(playhead);
   playheadRef.current = playhead;
   const pinchStart = useRef({ pps: pixelsPerSecond, screenX: 0, playhead: 0 });
-  const followStarted = useRef(false);
+  const syncingScroll = useRef(false);
+  const dragSettle = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onSeekRef = useRef(onSeek);
   onSeekRef.current = onSeek;
   const onTrimRef = useRef(onTrim);
@@ -309,34 +330,41 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   }), []);
   const clipKey = clips.map((clip) => `${clip.id}|${clip.uri}|${clip.start}|${clip.end}`).join('\n');
 
+  const frameAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => frameAbort.current?.abort(), []);
   useEffect(() => {
     if (!active) return;
-    const request = new AbortController();
+    // Keep an in-flight capture alive across a clip-id refresh so its frames can be reused.
+    if (!frameAbort.current || frameAbort.current.signal.aborted) frameAbort.current = new AbortController();
+    const request = frameAbort.current;
     // Wait for the finger to rest before making new thumbnails, so edge dragging stays smooth.
     const timer = setTimeout(() => {
       void (async () => {
         for (const clip of clips) {
           if (request.signal.aborted) break;
           const images = await makeFrames(clip, request.signal);
-          if (request.signal.aborted) break;
+          if (request.signal.aborted || !images.length) continue;
           setFrames((previous) => ({ ...previous, [clip.id]: images }));
         }
       })();
     }, 140);
-    return () => { clearTimeout(timer); request.abort(); };
+    return () => { clearTimeout(timer); };
   // Only regenerate if a source or trim changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clipKey, active]);
 
   useEffect(() => {
     if (!active) isDragging.current = false;
+    return () => { if (dragSettle.current) clearTimeout(dragSettle.current); };
   }, [active]);
 
   const scrollTimelineTo = useCallback((x: number) => {
     const next = Math.max(0, x);
+    syncingScroll.current = true;
     scrollXRef.current = next;
     setScrollX(next);
     scrollRef.current?.scrollTo({ x: next, animated: false });
+    requestAnimationFrame(() => { syncingScroll.current = false; });
   }, []);
 
   /** Zoom around the playhead: the playhead keeps its time and stays at the same screen point when possible. */
@@ -344,52 +372,35 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     const nextPps = clampTimelinePixelsPerSecond(nextRaw, totalRef.current, trackWidthRef.current);
     setZoom(nextPps);
     if (!anchor) return;
-    const viewport = trackWidthRef.current;
-    const screenX = Math.max(0, Math.min(viewport, anchor.screenX));
-    const maxScroll = Math.max(0, totalRef.current * nextPps + ADD_SLOT_WIDTH - viewport);
-    scrollTimelineTo(Math.max(0, Math.min(maxScroll, anchor.playhead * nextPps - screenX)));
+    // The playhead stays in the centre, so zoom keeps the same time under that line.
+    const maxScroll = Math.max(0, totalRef.current * nextPps + ADD_SLOT_WIDTH);
+    scrollTimelineTo(Math.max(0, Math.min(maxScroll, anchor.playhead * nextPps)));
   }, [scrollTimelineTo]);
 
   const fitWholeVideo = useCallback(() => {
     setZoom('fit');
-    scrollTimelineTo(0);
+    const pps = timelineMinPixelsPerSecond(totalRef.current, trackWidthRef.current);
+    scrollTimelineTo(playheadRef.current * pps);
   }, [scrollTimelineTo]);
 
   const seekAtRulerX = useCallback((x: number) => {
     onSeekRef.current(timeAtOffset(x, ppsRef.current, totalRef.current));
   }, []);
 
-  // Keep the playhead in view while playing or seeking; a fitting timeline does not scroll.
+  // TikTok keeps the playhead fixed in the centre. Playback and seeks move the strip under it.
   useEffect(() => {
-    // The first view starts at 0:00 (first 30s or 45s on long videos), even if the player paused near the end.
-    if (!followStarted.current) { followStarted.current = true; return; }
-    if (!active || isDragging.current || isTrimmingRef.current) return;
-    const pps = ppsRef.current;
-    const viewport = Math.max(1, trackWidthRef.current);
-    const timelineWidthNow = totalRef.current * pps;
-    if (timelineWidthNow <= viewport + 0.5) {
-      if (scrollXRef.current > 0.5) scrollTimelineTo(0);
-      return;
-    }
-    const maxScroll = Math.max(0, timelineWidthNow + ADD_SLOT_WIDTH - viewport);
-    const current = Math.min(scrollXRef.current, maxScroll);
-    const screenX = playhead * pps - current;
-    const rightMargin = Math.min(44, viewport * 0.14);
-    if (screenX < 0 || screenX > viewport - rightMargin) {
-      scrollTimelineTo(Math.max(0, Math.min(maxScroll, playhead * pps - viewport * 0.5)));
-    }
-  // The zoom handlers place the scroll themselves; this effect only follows the playhead.
+    if (!active || isDragging.current || isTrimmingRef.current || pinching) return;
+    const target = Math.max(0, playhead * ppsRef.current);
+    if (Math.abs(scrollXRef.current - target) > 0.75) scrollTimelineTo(target);
+  // The finger owns the scroll while the strip is being dragged. Recenter when a trim ends.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playhead, active]);
+  }, [playhead, active, pixelsPerSecond, trackWidth, trimDragging]);
 
-  // After a duration or viewport change, keep the scroll inside the new content.
+  // After a duration or viewport change, keep the current time under the centre playhead.
   useEffect(() => {
-    const pps = ppsRef.current;
-    const viewport = Math.max(1, trackWidth);
-    const widthNow = total * pps;
-    const maxScroll = Math.max(0, widthNow + ADD_SLOT_WIDTH - viewport);
-    const next = widthNow <= viewport + 0.5 ? 0 : Math.min(scrollXRef.current, maxScroll);
-    if (Math.abs(next - scrollXRef.current) > 0.5) scrollTimelineTo(next);
+    if (isDragging.current || isTrimmingRef.current) return;
+    const target = Math.max(0, playheadRef.current * ppsRef.current);
+    if (Math.abs(scrollXRef.current - target) > 0.75) scrollTimelineTo(target);
   }, [total, trackWidth, scrollTimelineTo]);
 
   const scrollGesture = useMemo(() => Gesture.Native(), []);
@@ -398,15 +409,36 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     .onStart(() => {
       const pps = ppsRef.current;
       const viewport = trackWidthRef.current;
-      const rawScreenX = playheadRef.current * pps - scrollXRef.current;
-      const screenX = rawScreenX < 0 || rawScreenX > viewport ? viewport / 2 : rawScreenX;
-      pinchStart.current = { pps, screenX, playhead: playheadRef.current };
+      pinchStart.current = { pps, screenX: viewport / 2, playhead: playheadRef.current };
       setPinching(true);
     })
     .onUpdate((event) => {
       if (event.scale > 0) applyZoom(pinchStart.current.pps * event.scale, pinchStart.current);
     })
     .onFinalize(() => setPinching(false)), [applyZoom, scrollGesture]);
+  const webDrag = useRef<{ x: number; scroll: number; moved: boolean } | null>(null);
+  const webScrubProps: ViewProps = Platform.OS !== 'web' ? {} : {
+    onPointerDown: (event) => {
+      if (isTrimmingRef.current || pinching) return;
+      webDrag.current = { x: event.nativeEvent.clientX, scroll: scrollXRef.current, moved: false };
+    },
+    onPointerMove: (event) => {
+      const drag = webDrag.current;
+      if (!drag || isTrimmingRef.current || pinching) return;
+      const dx = event.nativeEvent.clientX - drag.x;
+      if (!drag.moved && Math.abs(dx) < 4) return;
+      drag.moved = true;
+      isDragging.current = true;
+      const maxScroll = Math.max(0, totalRef.current * ppsRef.current);
+      const next = Math.max(0, Math.min(maxScroll, drag.scroll - dx));
+      scrollTimelineTo(next);
+      const time = timeAtOffset(next, ppsRef.current, totalRef.current);
+      playheadRef.current = time;
+      onSeekRef.current(time, true);
+    },
+    onPointerUp: () => { webDrag.current = null; isDragging.current = false; },
+    onPointerCancel: () => { webDrag.current = null; isDragging.current = false; },
+  };
   const timelineGesture = useMemo(() => Gesture.Simultaneous(pinch, scrollGesture), [pinch, scrollGesture]);
   const rulerSingleTap = useMemo(() => Gesture.Tap().maxDuration(250).runOnJS(true)
     .onEnd((event, success) => { if (success) seekAtRulerX(event.x); }), [seekAtRulerX]);
@@ -436,6 +468,11 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     .onStart(() => { onSelectVideoOverlay?.(id); onTrimInteraction(true); })
     .onEnd(({ translationX }) => onVideoOverlayEdit?.(id, mode, translationX / pixelsPerSecond))
     .onFinalize(() => onTrimInteraction(false));
+  const textLayerGesture = (id: string, mode: 'move' | 'start' | 'end') => Gesture.Pan().runOnJS(true).activeOffsetX([-5, 5])
+    .blocksExternalGesture(scrollGesture)
+    .onStart(() => { setSelectedTextId(id); onTrimInteraction(true); })
+    .onEnd(({ translationX }) => onTextEdit?.(id, mode, translationX / pixelsPerSecond))
+    .onFinalize(() => onTrimInteraction(false));
   const rulerSteps = timelineRulerSteps(pixelsPerSecond);
   const rulerLabelCount = Math.min(2000, Math.floor(total / rulerSteps.major) + 1);
   const rulerMinorCount = Math.min(4000, Math.floor(total / rulerSteps.minor) + 1);
@@ -456,9 +493,15 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const previewWidth = curveCustomOpen ? previewHeight * 9 / 16 : captionSheet || renderMagic || adjustSheetOpen ? width : standardPreview.width;
   const sheetOverlayOpen = Boolean(captionSheet || renderMagic || adjustSheetOpen);
   const hideTimelineChrome = Boolean(adjustSheetOpen || captionSheet);
-  const trimLeftX = (activeClip ? timelineStartOf(clips, currentClip, speed) : 0) * pixelsPerSecond - scrollX;
-  const trimRightX = trimLeftX + (activeClip ? clipOutputDuration(activeClip, speed) * pixelsPerSecond : 0) - TRIM_HANDLE_W;
-  const playheadX = playhead * pixelsPerSecond - scrollX;
+  // Screen-centre playhead. The mute column sits left of the strip, so the pad is measured from the window centre.
+  const centerPad = Math.max(1, width / 2 - TRACK_HEADER_W);
+  const clipStartX = centerPad + (activeClip ? timelineStartOf(clips, currentClip, speed) : 0) * pixelsPerSecond - scrollX;
+  const clipSpan = activeClip ? clipOutputDuration(activeClip, speed) * pixelsPerSecond : 0;
+  // TikTok centres each trim handle on the clip edge, so the playhead bisects the handle at the start.
+  const trimLeftX = clipStartX - TRIM_HANDLE_W / 2;
+  const trimRightX = clipStartX + clipSpan - TRIM_HANDLE_W / 2;
+  // TikTok keeps the add button on the right until the end of the clip scrolls into view.
+  const addPinned = centerPad + timelineWidth - scrollX >= trackWidth - 8;
 
   const clipWidths = clips.map((clip) => Math.max(1, clipOutputDuration(clip, speed) * pixelsPerSecond));
   const clipStarts: number[] = [];
@@ -505,20 +548,20 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     <View style={[styles.preview, { width: previewWidth, height: previewHeight }, sheetOverlayOpen && styles.adjustPreview, speedClipId && styles.speedPreview]}>
       {previewWidth > 0 && previewHeight > 0 ? renderPreview(previewWidth, previewHeight) : null}
     </View>
-    <View style={[styles.transport, compact && styles.compactBar, captionSheet ? styles.captionTransport : undefined, hideTimelineChrome && styles.hiddenSheetContent]}>
-      <Text style={styles.time}>{formatDuration(playhead)} / {formatDuration(total)}</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} hitSlop={hitSlop} onPress={onPlay} style={styles.play}>
-        <Ionicons name={playing ? 'pause' : 'play'} size={25} color="#FFFFFF" />
-      </Pressable>
-      <View style={styles.transportActions}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Undo" disabled={!canUndo} accessibilityState={{ disabled: !canUndo }} style={styles.historyButton} onPress={onUndo}><Ionicons name="arrow-undo-outline" size={28} color={canUndo ? '#FFFFFF' : '#666666'} /></Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Redo" disabled={!canRedo} accessibilityState={{ disabled: !canRedo }} style={styles.historyButton} onPress={onRedo}><Ionicons name="arrow-redo-outline" size={28} color={canRedo ? '#FFFFFF' : '#666666'} /></Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={expanded ? 'Reduce preview' : 'Expand preview'} hitSlop={hitSlop} onPress={() => setExpanded(!expanded)}><Ionicons name={expanded ? 'contract-outline' : 'expand-outline'} size={21} color="#FFFFFF" /></Pressable>
+    <View style={[styles.transport, compact && styles.compactBar, captionSheet ? styles.captionTransport : undefined, hideTimelineChrome && styles.hiddenSheetContent, { paddingHorizontal: transportPad }]}>
+      <View style={[styles.transportSide, styles.transportTimeSide]}><Text style={styles.time} numberOfLines={1}>{formatDuration(playhead)} / {formatDuration(total)}</Text></View>
+      <View style={[styles.transportSide, styles.transportActions, { gap: transportGap }]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Undo" disabled={!canUndo} accessibilityState={{ disabled: !canUndo }} style={styles.historyButton} onPress={onUndo}><Ionicons name="arrow-undo-outline" size={28} color={canUndo ? chrome.text : chrome.subtle} /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Redo" disabled={!canRedo} accessibilityState={{ disabled: !canRedo }} style={styles.historyButton} onPress={onRedo}><Ionicons name="arrow-redo-outline" size={28} color={canRedo ? chrome.text : chrome.subtle} /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={expanded ? 'Reduce preview' : 'Expand preview'} hitSlop={hitSlop} onPress={() => setExpanded(!expanded)} style={styles.historyButton}><Ionicons name={expanded ? 'contract-outline' : 'expand-outline'} size={21} color={chrome.text} /></Pressable>
       </View>
+      <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} hitSlop={hitSlop} onPress={onPlay} style={styles.play}>
+        <Ionicons name={playing ? 'pause' : 'play'} size={compact ? 22 : 25} color={chrome.text} />
+      </Pressable>
     </View>
     <View style={[styles.timelineRow, (hideTimelineChrome || curveCustomOpen) && styles.hiddenSheetContent]}>
       <View style={styles.trackHeader}>
-        <Pressable accessibilityRole="button" accessibilityLabel={muted ? 'Unmute original audio' : 'Mute original audio'} hitSlop={hitSlop} onPress={onMute}>
+        <Pressable accessibilityRole="button" accessibilityLabel={muted ? 'Unmute audio output' : 'Mute audio output'} accessibilityHint="Controls original clip audio in the timeline" hitSlop={hitSlop} onPress={onMute}>
           <Ionicons name={muted ? 'volume-mute-outline' : 'volume-high-outline'} color="#FFFFFF" size={22} />
         </Pressable>
       </View>
@@ -533,15 +576,25 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
               const x = Math.max(0, event.nativeEvent.contentOffset.x);
               scrollXRef.current = x;
               setScrollX(x);
+              // Playback scrollTo stays aligned with the playhead. A user drag moves the strip away, then we seek.
+              if (syncingScroll.current || isTrimmingRef.current || pinching) return;
+              const expected = Math.max(0, playheadRef.current * ppsRef.current);
+              if (!isDragging.current && Math.abs(x - expected) < 1.5) return;
+              isDragging.current = true;
+              if (dragSettle.current) clearTimeout(dragSettle.current);
+              dragSettle.current = setTimeout(() => { isDragging.current = false; }, 140);
+              const time = timeAtOffset(x, ppsRef.current, totalRef.current);
+              playheadRef.current = time;
+              onSeekRef.current(time, true);
             }}>
-            <View style={{ width: Math.max(timelineWidth, 80) + ADD_SLOT_WIDTH }}>
+            <View {...webScrubProps} style={{ width: centerPad + Math.max(timelineWidth, 80) + ADD_SLOT_WIDTH + centerPad, paddingLeft: centerPad }}>
               <GestureDetector gesture={rulerGesture}>
                 <View style={[styles.ruler, { width: timelineWidth }]}>
                   {rulerMinorTicks.map((time) => <View key={`minor-${time}`} pointerEvents="none" style={[styles.minorTick, { left: time * pixelsPerSecond }]} />)}
                   {rulerLabels.map((time) => {
                     const x = time * pixelsPerSecond;
-                    const labelLeft = Math.min(x, Math.max(0, timelineWidth - 40));
-                    return <Text key={`label-${time}`} numberOfLines={1} pointerEvents="none" style={[styles.tickText, { left: labelLeft }]}>{formatDuration(time)}</Text>;
+                    // Centre the label on its tick, including 0:00, which sits on the playhead at the start.
+                    return <Text key={`label-${time}`} numberOfLines={1} pointerEvents="none" style={[styles.tickText, { left: x - 20 }]}>{formatDuration(time)}</Text>;
                   })}
                   {rulerLabels.map((time) => <View key={`major-${time}`} pointerEvents="none" style={[styles.tickMark, { left: time * pixelsPerSecond }]} />)}
                 </View>
@@ -549,7 +602,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
               <View style={styles.videoTrack}>
                 {clips.map((clip, clipIndex) => (
                   <ReorderableClip key={clip.id} index={clipIndex} total={clips.length} width={clipWidths[clipIndex]}
-                    images={frames[clip.id] ?? []} selected={clipIndex === currentClip}
+                    images={frames[clip.id] ?? frameCache.get(`${clip.uri}|${clip.start}|${clip.end}`) ?? cachedFramesForClip(clip) ?? []} selected={clipIndex === currentClip}
                     dragging={reorderDrag?.from === clipIndex} shift={reorderDrag?.from === clipIndex ? reorderDrag.dx : 0}
                     dropTarget={Boolean(reorderDrag && reorderDrag.from !== clipIndex && reorderDrag.to === clipIndex)}
                     onSelect={() => onSelectClip(clipIndex)}
@@ -557,7 +610,8 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                     onMove={(dx) => moveClipReorder(clipIndex, dx)}
                     onDrop={(dx, success) => dropClipReorder(clipIndex, dx, success)} />
                 ))}
-                <Pressable accessibilityRole="button" accessibilityLabel="Add clips" hitSlop={hitSlop} onPress={onAdd} style={styles.add}><Ionicons name="add" size={24} color="#FFFFFF" /></Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel="Add clips" hitSlop={hitSlop} onPress={onAdd}
+                  pointerEvents={addPinned ? 'none' : 'auto'} style={[styles.add, addPinned && styles.addHidden]}><Ionicons name="add" size={24} color="#111111" /></Pressable>
               </View>
               <Pressable accessibilityRole="button" accessibilityLabel={music ? `Edit sound ${music.title}` : 'Add sound'} onPress={onAudio}
                 style={[styles.audio, !music && styles.audioEmpty, { width: Math.max(80, Math.min(total, music?.duration ?? total) * pixelsPerSecond) }]}>
@@ -606,6 +660,23 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
                     }]}><Ionicons name="musical-note" size={12} color="#101326" /></Pressable>;
                 })}
               </View> : null}
+              {texts.some((item) => item.text.trim() && item.end > item.start && item.start < total) ? <View style={[styles.captionLane, { width: timelineWidth }]}>
+                {texts.filter((item) => item.text.trim() && item.start < total && item.end > 0).map((item) => {
+                  const left = Math.max(0, item.start) * pixelsPerSecond;
+                  const width = Math.max(24, (Math.min(total, item.end) - Math.max(0, item.start)) * pixelsPerSecond);
+                  const selected = item.id === selectedTextId;
+                  return <View key={item.id} style={[styles.textClip, selected && styles.textClipSelected, { left, width }]}>
+                    {selected ? <GestureDetector gesture={textLayerGesture(item.id, 'start')}><View accessibilityLabel="Trim text start" style={styles.voiceEdge} /></GestureDetector> : null}
+                    <GestureDetector gesture={textLayerGesture(item.id, 'move')}>
+                      <Pressable accessibilityRole="button" accessibilityLabel={`Text clip ${item.text}`} accessibilityState={{ selected }}
+                        onPress={() => { setSelectedTextId(item.id); onSeek(item.start); }} style={styles.textClipBody}>
+                        <Text numberOfLines={1} style={styles.captionClipText}>{item.text}</Text>
+                      </Pressable>
+                    </GestureDetector>
+                    {selected ? <GestureDetector gesture={textLayerGesture(item.id, 'end')}><View accessibilityLabel="Trim text end" style={styles.voiceEdge} /></GestureDetector> : null}
+                  </View>;
+                })}
+              </View> : null}
               {captions && captions.length > 0 ? <View style={[styles.captionLane, { width: timelineWidth }]}>
                 {captions.filter((item) => item.start < total && item.end > 0).map((item) => {
                   const left = Math.max(0, item.start) * pixelsPerSecond;
@@ -621,7 +692,11 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
             </View>
           </ScrollView>
         </GestureDetector>
-        <View pointerEvents="none" style={[styles.playhead, { left: playheadX - 1 }]} />
+        <View pointerEvents="none" style={[styles.playhead, { left: centerPad - 1 }]}>
+          <View style={styles.playheadCap} />
+        </View>
+        {addPinned ? <Pressable accessibilityRole="button" accessibilityLabel="Add clips" hitSlop={hitSlop} onPress={onAdd}
+          style={[styles.add, styles.addPinned]}><Ionicons name="add" size={24} color="#111111" /></Pressable> : null}
         {activeClip?.type === 'video' ? <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
           <View accessibilityRole="adjustable" accessibilityLabel="Trim clip start" accessibilityHint="Drag left or right to shorten or lengthen the start of the clip" {...leftTrimPan.panHandlers}
             style={[styles.trimHandle, { left: trimLeftX, top: 29 }]}>
@@ -632,8 +707,8 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
             <View style={styles.trimGrip} />
           </View>
         </View> : null}
-        {activeClip?.type === 'video' ? <View pointerEvents="none" style={styles.trimDuration}>
-          <Text style={styles.trimDurationText}>{formatDuration(clipOutputDuration(activeClip, speed))}</Text>
+        {activeClip?.type === 'video' ? <View pointerEvents="none" style={[styles.trimDuration, { left: clipStartX + TRIM_HANDLE_W / 2 + 6 }]}>
+          <Text style={styles.trimDurationText}>{clipOutputDuration(activeClip, speed).toFixed(1)}s</Text>
         </View> : null}
       </View>
     </View>
@@ -731,17 +806,19 @@ const styles = StyleSheet.create({
   adjustPreview: { alignSelf: 'stretch', borderRadius: 0 },
   hiddenSheetContent: { display: 'none' },
   captionSheetOverlay: { position: 'absolute', left: 0, right: 0, zIndex: 50, elevation: 50 },
-  transport: { height: 52, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14 },
-  captionTransport: { height: 40 },
-  time: { color: '#FFFFFF', fontSize: 12, fontVariant: ['tabular-nums'], flex: 1 },
-  play: { position: 'absolute', left: '50%', marginLeft: -22, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  transportActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  historyButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  transport: { position: 'relative', height: TOUCH_TARGET + 4, flexDirection: 'row', alignItems: 'center' },
+  captionTransport: { height: TOUCH_TARGET },
+  transportSide: { flex: 1, minWidth: 0, maxWidth: '50%', flexDirection: 'row', alignItems: 'center' },
+  transportTimeSide: { paddingRight: TOUCH_TARGET / 2 },
+  time: { color: chrome.text, fontSize: 12, fontVariant: ['tabular-nums'], flexShrink: 1 },
+  play: { position: 'absolute', left: '50%', marginLeft: -TOUCH_TARGET / 2, width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center', zIndex: 2 },
+  transportActions: { justifyContent: 'flex-end', paddingLeft: TOUCH_TARGET / 2, overflow: 'hidden' },
+  historyButton: { width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   timelineRow: { flex: 1, minHeight: 0, flexDirection: 'row', overflow: 'hidden' },
-  trackHeader: { width: 52, paddingTop: 42, alignItems: 'center' },
+  trackHeader: { width: TRACK_HEADER_W, paddingTop: 42, alignItems: 'center' },
   timelineViewport: { flex: 1, overflow: 'hidden' },
-  ruler: { height: 29 },
-  tickText: { position: 'absolute', top: 0, width: 40, color: '#AAAAAA', fontSize: 10 },
+  ruler: { height: 29, overflow: 'visible' },
+  tickText: { position: 'absolute', top: 0, width: 40, color: '#AAAAAA', fontSize: 10, textAlign: 'center' },
   tickMark: { position: 'absolute', top: 15, width: 1, height: 8, backgroundColor: '#AAAAAA' },
   minorTick: { position: 'absolute', top: 19, width: 1, height: 4, backgroundColor: '#555555' },
   videoTrack: { flexDirection: 'row', height: 58, alignItems: 'center' },
@@ -749,7 +826,9 @@ const styles = StyleSheet.create({
   filmstrip: { height: 56, flexDirection: 'row', overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: '#232326', borderRadius: 5 },
   clipDragging: { zIndex: 8, elevation: 8, opacity: 0.94, borderRadius: 7 },
   clipDropTarget: { borderWidth: 2, borderColor: chrome.primary },
-  add: { width: 44, height: 44, marginLeft: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: '#232326', borderRadius: 8 },
+  add: { width: 44, height: 44, marginLeft: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF', borderRadius: 22 },
+  addHidden: { opacity: 0 },
+  addPinned: { position: 'absolute', right: 8, top: 36, marginLeft: 0, zIndex: 4, elevation: 4 },
   audio: { height: 34, flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, paddingHorizontal: 9, borderRadius: 8, backgroundColor: '#2DD4BF' },
   audioEmpty: { backgroundColor: '#202124', borderStyle: 'dashed', borderWidth: 1, borderColor: '#555' },
   audioText: { color: '#0B1F1C', flex: 1, fontSize: 12, fontWeight: '600' },
@@ -763,12 +842,16 @@ const styles = StyleSheet.create({
   captionLane: { height: 26, marginTop: 6 },
   captionClip: { position: 'absolute', top: 0, height: 26, borderRadius: 6, backgroundColor: '#7C3AED', paddingHorizontal: 6, justifyContent: 'center', overflow: 'hidden' },
   captionClipSelected: { backgroundColor: '#A78BFA' },
+  textClip: { position: 'absolute', top: 0, height: 26, borderRadius: 6, backgroundColor: chrome.primary, flexDirection: 'row', alignItems: 'center', overflow: 'hidden' },
+  textClipSelected: { borderWidth: 2, borderColor: '#FFFFFF' },
+  textClipBody: { flex: 1, height: '100%', justifyContent: 'center', paddingHorizontal: 6 },
   captionClipText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
-  playhead: { position: 'absolute', top: 20, bottom: 16, width: 2, backgroundColor: '#FFFFFF', borderRadius: 1 },
+  playhead: { position: 'absolute', top: 20, bottom: 16, width: 2, backgroundColor: chrome.text, borderRadius: 1 },
+  playheadCap: { position: 'absolute', top: -5, left: -4, width: 10, height: 10, borderRadius: 5, backgroundColor: chrome.text },
   trimHandle: { position: 'absolute', width: TRIM_HANDLE_W, height: 58, borderRadius: 9, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', zIndex: 6, elevation: 6, borderWidth: 1, borderColor: 'rgba(0,0,0,0.28)' },
   trimGrip: { width: 4, height: 26, borderRadius: 2, backgroundColor: chrome.primary },
   trimGhost: { position: 'absolute', top: 29, bottom: 29, backgroundColor: 'rgba(0,0,0,0.15)', zIndex: 5, pointerEvents: 'none' },
-  trimDuration: { position: 'absolute', top: 32, alignSelf: 'center', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: 'rgba(18,18,18,0.85)', zIndex: 7, elevation: 7 },
+  trimDuration: { position: 'absolute', top: 32, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: 'rgba(18,18,18,0.85)', zIndex: 7, elevation: 7 },
   trimDurationText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] },
   dock: { flexGrow: 0, maxHeight: 80 },
   dockContent: { gap: 6, paddingHorizontal: 12, paddingTop: 6 },

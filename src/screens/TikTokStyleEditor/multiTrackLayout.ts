@@ -12,13 +12,16 @@ export function timelineScrubTime(originTime: number, translationX: number, pixe
 
 /** Seconds that fill the timeline viewport by default for a video of this length. */
 export function timelineDefaultSeconds(duration: number): number {
-  if (!Number.isFinite(duration) || duration <= 0) return 15;
-  if (duration <= 30) return Math.max(duration, 1);
+  if (!Number.isFinite(duration) || duration <= 0) return 6;
+  // Short clips keep a TikTok studio scale: about 6s across the viewport, so 1s ruler labels fit
+  // and a clip longer than the window scrolls under the centre playhead.
+  if (duration <= 6) return Math.max(duration, 1);
+  if (duration <= 30) return 6;
   if (duration <= 120) return 30;
   return 45;
 }
 
-/** Default zoom: 0-30s fits the whole clip, 30s-2min shows 30s, longer shows 45s. */
+/** Default zoom: clips up to 6s fit, longer short clips show 6s, 30s-2min shows 30s, longer shows 45s. */
 export function timelineDefaultPixelsPerSecond(duration: number, viewportWidth: number): number {
   const viewport = Math.max(1, viewportWidth);
   return viewport / timelineDefaultSeconds(duration);
