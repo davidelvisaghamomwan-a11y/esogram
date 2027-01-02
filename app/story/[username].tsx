@@ -156,6 +156,9 @@ export default function StoryViewerScreen() {
     () => followingMap[meRaw] ?? followingMap[me] ?? Object.entries(followingMap).find(([key]) => normalizeId(key) === me)?.[1],
     [followingMap, meRaw, me]
   );
+  // A signed-out viewer has no follow list. Treat that as loaded and empty
+  // so a direct story link cannot skip the follow gate.
+  const followingHydrated = !me || Array.isArray(followingList);
   const following = useMemo(() => (followingList ?? []).map((name) => normalizeId(name)), [followingList]);
   const blockedRaw = useProfileStore((state) => state.blocked);
   const blocked = useMemo(() => (blockedRaw ?? []).map((name) => normalizeId(name)), [blockedRaw]);
@@ -189,22 +192,34 @@ export default function StoryViewerScreen() {
   // it, never strangers. Own stories stay at the front for the owner's ring.
   const storyAllowed = useMemo(() => (name: string, item: Story) => {
     const who = normalizeId(name);
-    if (who !== me && !following.includes(who)) return false;
-    if (name !== me && !following.includes(name)) return false;
+    if (name !== me && !following.includes(name)) {
+      // Home already filtered the tray. While the follow list is still
+      // loading, keep the account the user just opened in the queue.
+      const openingThisOwner = Boolean(raw) && (
+        who === normalizeId(raw) ||
+        normalizeId(direct?.username) === who
+      );
+      const followedNormally = who === me || following.includes(who);
+      if (!followedNormally && !(openingThisOwner && Boolean(me) && !followingHydrated)) return false;
+    }
     if (blocked.includes(who) || blockedEntries.some((entry) => normalizeId(entry.username) === who) || blockedByOthers.some((entry) => normalizeId(entry) === who)) return false;
     if (who !== me && mutedAccounts.some((entry) => normalizeId(entry.username) === who && entry.muteStory)) return false;
     if (item.audience === 'close_friends' && who !== me && !item.visibilityVerified && !canSeeCloseFriendsContent(who, me)) return false;
     return true;
-  }, [me, following, blocked, blockedEntries, blockedByOthers, mutedAccounts]);
+  }, [me, following, followingHydrated, raw, direct?.username, blocked, blockedEntries, blockedByOthers, mutedAccounts]);
 
   const routeKey = routeName ?? '';
   const queueRouteRef = useRef(routeKey);
   const queueSeenRef = useRef(seen);
   const openedCountRef = useRef(0);
+  const closed = useRef(false);
+  const openedAt = useRef(Date.now());
   if (queueRouteRef.current !== routeKey) {
     queueRouteRef.current = routeKey;
     openedCountRef.current = 0;
     queueSeenRef.current = seen;
+    openedAt.current = Date.now();
+    closed.current = false;
   } else if (openedCountRef.current === 0) {
     // Before the first story plays, keep the snapshot in step with server seen flags.
     queueSeenRef.current = seen;
@@ -242,7 +257,7 @@ export default function StoryViewerScreen() {
   );
   const stories = sortStoriesChronologically(ownerQueueStories.length ? ownerQueueStories : ownerStories);
   const currentUser = { id: users[me]?.id ?? '', username: me };
-  const activeStory: Story | undefined = currentEntry?.story ?? (queueIndex < 0 ? (direct ?? (normalizeId(queueOwner) === normalizeId(me) ? ownerStories[0] : undefined)) : undefined);
+  const activeStory: Story | undefined = currentEntry?.story ?? (queueIndex < 0 ? (direct ?? ownerStories[0]) : undefined);
   // Ownership is recomputed from the active story on every change. A local
   // story can be saved before the profile id exists, so the owner username is
   // also a reliable owner check.
@@ -292,11 +307,11 @@ export default function StoryViewerScreen() {
   const canReply = Boolean(story) && !isOwner && story?.replyPrivacy !== 'off' && story?.canReply !== false;
   const typingReply = reply.trim().length > 0;
   const locationSticker = story?.stickers.find((item) => item.type === 'location');
-  const canViewStory = Boolean(story) && owner !== me && !following.includes(owner) ? false : Boolean(story) && (isMine || (
+  const canViewStory = Boolean(story) && owner !== me && followingHydrated && !following.includes(owner) ? false : Boolean(story) && (isMine || (
     !blocked.includes(owner) &&
     !blockedEntries.some((entry) => normalizeId(entry.username) === owner) &&
     !blockedByOthers.some((entry) => normalizeId(entry) === owner) &&
-    (!user?.isPrivate || following.includes(owner)) &&
+    (!user?.isPrivate || !followingHydrated || following.includes(owner)) &&
     (story?.audience !== 'close_friends' || story.visibilityVerified || canSeeCloseFriendsContent(owner, me))
   ));
   // The rows load when the sheet opens; the count is already in the feed.
@@ -315,7 +330,6 @@ export default function StoryViewerScreen() {
   const replyInputRef = useRef<TextInput>(null);
   const elapsed = useRef(0);
   const held = useRef(false);
-  const closed = useRef(false);
   const sendingReply = useRef(false);
   const aiTimers = useRef<ReturnType<typeof setInterval>[]>([]);
   const alive = useRef(true);
@@ -571,7 +585,12 @@ export default function StoryViewerScreen() {
   // Tap right: next slide (or the next person's first slide). Tap left:
   // previous slide (or the previous person's last slide). The end of the last
   // person closes the viewer. Swipe left/right jumps a whole person at a time.
-  const next = () => applyMove(tapNext(queue, queueIndex), 'next');
+  const next = () => {
+    // A player "ended" event can arrive before the queue index is ready.
+    // Closing then would drop the user back on Home as the story opens.
+    if (queueIndex < 0 || queueIndex >= queue.length || !queue[queueIndex]) return;
+    applyMove(tapNext(queue, queueIndex), 'next');
+  };
   const previous = () => applyMove(tapPrevious(queue, queueIndex), 'previous');
   const nextUser = (drag?: DragTurn) => applyMove(swipeNextUser(queue, queueIndex), 'skip', drag);
   const previousUser = (drag?: DragTurn) => applyMove(swipePreviousUser(queue, queueIndex), 'previous', drag);
@@ -669,12 +688,8 @@ export default function StoryViewerScreen() {
     return true;
   };
 
-  // A failed slide skips to the next one after 2 seconds, with no error text.
-  useEffect(() => {
-    if (!mediaError) return;
-    const timer = setTimeout(() => nextRef.current(), 2000);
-    return () => clearTimeout(timer);
-  }, [mediaError, slideToken]);
+  // A failed slide stays on the fallback. Skipping used to walk the queue
+  // and close the viewer back to Home as soon as the last clip failed.
 
   // Preload the next slide, the previous one, the next person's first slide
   // and the previous person's last slide, so a tap, an automatic advance or
@@ -722,8 +737,14 @@ export default function StoryViewerScreen() {
           }
         },
         onPanResponderRelease: (_event, gesture) => {
-          // Swipe down: close with the slide away.
+          // Swipe down: close with the slide away. Ignore the leftover finger
+          // motion from the tap that opened the viewer.
           if (gesture.dy > 110) {
+            if (Date.now() - openedAt.current < 450) {
+              finishTurn(null, true);
+              Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
+              return;
+            }
             Animated.timing(fade, { toValue: 0, duration: 150, useNativeDriver: true }).start(close);
             return;
           }
@@ -915,7 +936,7 @@ export default function StoryViewerScreen() {
   }
 
   // The story queue is for your own stories and accounts you follow only.
-  if (owner && owner !== me && !following.includes(owner)) {
+  if (owner && owner !== me && followingHydrated && !following.includes(owner)) {
     return (
       <View style={[styles.empty, { paddingTop: insets.top + 24 }]}>
         <Ionicons name="person-add-outline" size={44} color={STORY.muted} />
@@ -1113,7 +1134,7 @@ export default function StoryViewerScreen() {
           onMediaReady={() => setReadyToken(slideToken)}
           onMediaError={() => setErrorToken(slideToken)}
           onMediaProgress={(positionMs, durationMs) => { if (durationMs > 0) setProgress(Math.min(1, positionMs / Math.min(60000, durationMs))); if (durationMs > 0) setMediaDurationMs(durationMs); }}
-          onMediaEnded={() => nextRef.current()}
+          onMediaEnded={() => { if (mediaReady) nextRef.current(); }}
           toggleMute={toggleMute}
           setPaused={setPaused}
           setReply={setReply}
@@ -1488,6 +1509,25 @@ function StoryPage(props: StoryPageProps) {
   const onMediaError = props.onMediaError ?? noop;
   const onMediaProgress = props.onMediaProgress ?? noopProgress;
   const onMediaEnded = props.onMediaEnded ?? noop;
+  // Keep the previous slide mounted until the next one has a frame. A same-person
+  // advance is a cut, and remounting the player otherwise paints the black skeleton.
+  const [mediaLayers, setMediaLayers] = useState(() => [{ key: mediaKey, story }]);
+  useLayoutEffect(() => {
+    setMediaLayers((current) => {
+      const top = current[current.length - 1];
+      if (top?.key === mediaKey) {
+        if (top.story === story) return current;
+        return [...current.slice(0, -1), { key: mediaKey, story }];
+      }
+      // Text cards paint immediately and never report a media frame.
+      if (story.kind === 'text' || !top) return [{ key: mediaKey, story }];
+      return [top, { key: mediaKey, story }];
+    });
+  }, [mediaKey, story]);
+  const holdingPrevious = mediaLayers.length > 1 && mediaLayers[mediaLayers.length - 1]?.key === mediaKey;
+  const visibleLayers = holdingPrevious
+    ? [mediaLayers[mediaLayers.length - 1], ...mediaLayers.slice(0, -1)]
+    : mediaLayers;
 
   // The editor saved the filter name and the strength; draw the same numbers.
   const storyParams = scaleParams(
@@ -1520,19 +1560,39 @@ function StoryPage(props: StoryPageProps) {
           loop={story.kind === 'video' || story.kind === 'boomerang'}
           duration={story.kind === 'video' || story.kind === 'boomerang' ? undefined : barMs / 1000}
           playing={soundtrackPlaying} /> : null}
-        <StoryMedia key={mediaKey} story={story} muted={muted} volume={story.videoVolume ?? 1}
-          paused={mediaPaused}
-          onReady={onMediaReady}
-          onError={onMediaError}
-          onProgress={onMediaProgress}
-          onEnded={onMediaEnded} />
+        {visibleLayers.map((layer) => {
+          const current = layer.key === mediaKey;
+          return (
+            <View
+              key={layer.key}
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, current ? null : styles.heldSlide]}>
+              <StoryMedia
+                story={layer.story}
+                muted={current ? muted : true}
+                volume={layer.story.videoVolume ?? 1}
+                paused={current ? mediaPaused : true}
+                onReady={current ? () => {
+                  setMediaLayers((layers) => layers.filter((item) => item.key === mediaKey).slice(-1));
+                  onMediaReady();
+                } : undefined}
+                onError={current ? () => {
+                  setMediaLayers((layers) => layers.filter((item) => item.key === mediaKey).slice(-1));
+                  onMediaError();
+                } : undefined}
+                onProgress={current ? onMediaProgress : undefined}
+                onEnded={current ? onMediaEnded : undefined}
+              />
+            </View>
+          );
+        })}
       </View>
 
       {/* The editor filter, redrawn from the same numbers, at the same intensity. */}
       <FilterOverlay params={storyParams} />
 
       {/* Drawn strokes from the editor, as round brush dots. */}
-      {story.drawings?.map((stroke) =>
+      {!holdingPrevious && story.drawings?.map((stroke) =>
         stroke.points.map((point, pointIndex) => (
           <View
             key={`${stroke.id}-${pointIndex}`}
@@ -1560,7 +1620,7 @@ function StoryPage(props: StoryPageProps) {
       )}
 
       {/* Text stories: the words sit over their colour. */}
-      {story.kind === 'text' && story.text ? (
+      {!holdingPrevious && story.kind === 'text' && story.text ? (
         <View style={styles.textStory} pointerEvents="none">
           <Text style={styles.textStoryText}>{story.text}</Text>
         </View>
@@ -1623,7 +1683,7 @@ function StoryPage(props: StoryPageProps) {
       </View>
 
       {/* Text links sit above the story navigation tap zones. */}
-      {story.texts?.map((layer) => (
+      {!holdingPrevious && story.texts?.map((layer) => (
         <View key={layer.id} pointerEvents={parseCaption(layer.text).some((part) => part.type !== 'text') ? 'box-none' : 'none'} style={[styles.textLayer, { left: `${layer.x * 100}%`, top: `${layer.y * 100}%` }]}>
           <StoryText layer={layer} interactive paused={overlaysPaused} />
         </View>
@@ -1695,7 +1755,7 @@ function StoryPage(props: StoryPageProps) {
 
       {/* Every sticker on the slide. */}
       <View style={styles.stickers} pointerEvents="box-none">
-        {story.stickers.map((sticker) => (
+        {!holdingPrevious && story.stickers.map((sticker) => (
           <StoryStickerView
             key={sticker.id}
             storyId={story.remoteId ?? story.id}
@@ -1882,6 +1942,10 @@ const styles = StyleSheet.create({
   },
   cubeShade: {
     backgroundColor: '#000000',
+  },
+  heldSlide: {
+    zIndex: 2,
+    elevation: 2,
   },
   topFade: {
     position: 'absolute',

@@ -127,11 +127,14 @@ test('the viewer walks the full tray queue and turns like a cube between people'
   assert.ok(viewer.includes('ownerStart(queue, queueIndex)'), 'the previous person slide is preloaded');
 });
 
-test('video progress follows the player, and a failed slide skips after 2 seconds', () => {
+test('video progress follows the player, and a failed or unfinished clip cannot close the viewer', () => {
   assert.match(viewer, /onMediaProgress=\{\(positionMs, durationMs\) => \{ if \(durationMs > 0\) setProgress/);
-  assert.match(viewer, /onMediaEnded=\{\(\) => nextRef\.current\(\)\}/);
-  assert.match(viewer, /setTimeout\(\(\) => nextRef\.current\(\), 2000\)/);
+  assert.match(viewer, /onMediaEnded=\{\(\) => \{ if \(mediaReady\) nextRef\.current\(\); \}\}/);
+  assert.doesNotMatch(viewer, /setTimeout\(\(\) => nextRef\.current\(\), 2000\)/);
+  assert.match(viewer, /if \(queueIndex < 0 \|\| queueIndex >= queue\.length \|\| !queue\[queueIndex\]\) return;/);
   assert.match(media, /addListener\('playToEnd'/);
+  assert.match(media, /duration < 0\.25/);
+  assert.match(media, /never mount|null source|real clip URL/);
   assert.match(media, /addListener\('timeUpdate'/);
 });
 
@@ -139,4 +142,12 @@ test('the next slide is prefetched, and the sound choice is kept for the session
   assert.match(viewer, /Image\.prefetch\(uri\)/);
   assert.match(viewer, /let sessionMuted: boolean \| null = null;/);
   assert.match(viewer, /onPress=\{toggleMute\}/);
+});
+
+test('advancing to the next slide keeps the previous frame until the new media is ready', () => {
+  assert.match(viewer, /holdingPrevious/);
+  assert.match(viewer, /styles\.heldSlide/);
+  assert.match(viewer, /setMediaLayers/);
+  assert.match(media, /cachedStorySource/);
+  assert.match(media, /rememberStorySource/);
 });

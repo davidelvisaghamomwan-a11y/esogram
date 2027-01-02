@@ -897,8 +897,10 @@ function RootNavigator() {
           options={{
             contentStyle: { backgroundColor: '#000000' },
             animation: 'fade',
-            gestureEnabled: true,
-            fullScreenGestureEnabled: true,
+            // The viewer closes with swipe-down or X. A stack back-swipe
+            // during the opening tap was popping straight back to Home.
+            gestureEnabled: false,
+            fullScreenGestureEnabled: false,
           }}
         />
         <Stack.Screen
