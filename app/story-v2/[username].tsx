@@ -458,7 +458,7 @@ export default function StoryViewerV2() {
           </View>
         </View>
 
-        {failed ? <View style={styles.errorPill}><Text style={styles.errorText}>This story couldn't load</Text></View> : null}
+        {failed ? <View style={styles.errorPill}><Text style={styles.errorText}>This story could not load</Text></View> : null}
 
         <View style={styles.footer}>
           {canReply ? (
