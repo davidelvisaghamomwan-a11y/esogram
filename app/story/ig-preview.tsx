@@ -21,6 +21,9 @@ export default function InstagramStoryPreviewRoute() {
   const username = typeof params.username === 'string' ? params.username : '';
   const allStories = useStoryStore((state) => state.stories);
   const seen = useStoryStore((state) => state.seen);
+  const liked = useStoryStore((state) => state.liked);
+  const deleteStory = useStoryStore((state) => state.deleteStory);
+  const toggleLike = useStoryStore((state) => state.toggleLike);
   const seenOrder = useStoryStore((state) => state.seenOrder ?? {});
   const me = useProfileStore((state) => state.me);
   const following = useProfileStore((state) => state.following);
@@ -45,7 +48,7 @@ export default function InstagramStoryPreviewRoute() {
   const items = useMemo<IgStoryItem[]>(
     () =>
       liveStories(personStories).flatMap<IgStoryItem>((story) => {
-        const base = { id: story.id, remoteId: story.remoteId, createdAt: story.createdAt, durationMs: story.durationMs };
+        const base = { id: story.id, remoteId: story.remoteId, liked: Boolean(liked[story.id]), createdAt: story.createdAt, durationMs: story.durationMs };
         if (story.kind === 'text' && story.text) {
           return [{ ...base, kind: 'text', text: story.text, background: story.background ?? '#000000' }];
         }
@@ -57,7 +60,7 @@ export default function InstagramStoryPreviewRoute() {
         }
         return [];
       }),
-    [personStories]
+    [personStories, liked]
   );
   const avatarUrl = personStories.find((story) => story.avatarUrl)?.avatarUrl ?? null;
   const live = liveStories(personStories);
@@ -99,6 +102,16 @@ export default function InstagramStoryPreviewRoute() {
         onPreviousOwner={previousPerson}
         onClose={close}
         onItemShown={(item) => useStoryStore.getState().markSeen(item.id)}
+        onLike={(item) => {
+          toggleLike(item.id);
+        }}
+        onDelete={(item) => {
+          void deleteStory(item.id).then(() => {
+            if (personStories.length <= 1) close();
+          });
+        }}
+        onOpenSettings={() => router.push('/story/settings' as never)}
+        onCreate={() => router.push('/story/ig-create' as never)}
         onOpenInsights={(item) => {
           router.push({ pathname: '/story/ig-insights', params: { storyId: item.remoteId ?? item.id } } as never);
         }}

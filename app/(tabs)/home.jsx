@@ -42,7 +42,7 @@ import { openCreateCamera } from '@/src/navigation/createFlow';
 import { PostSkeleton } from '@/components/posts/PostSkeleton';
 import { useVideoVisibility } from '@/lib/hooks/useVideoVisibility';
 import { notifyScroll } from '@/lib/hooks/useOnScreen';
-import { StoryTray } from '@/components/StoryTray';
+import { IgStoryTray as StoryTray } from '@/components/igstory/ui/StoryTray';
 import { UploadProgressBanner } from '@/components/UploadProgressBanner';
 import { useAiUploadStore } from '@/store/aiUploadStore';
 import { AiCharacterPostCard } from '@/components/feed/AiCharacterPostCard';
@@ -996,14 +996,16 @@ const Home = () => {
     [showNote, t.home]
   );
 
+  // Stories open in the Instagram-style viewer (branch new-instagram-design).
   const handleOpenStory = useCallback(
-    // The viewer route takes the name as a path segment, not a query.
-    (story) => router.push(`/story/${encodeURIComponent(story.author.username)}`),
+    (story) => router.push({ pathname: '/story/ig-preview', params: { username: story.author.username } }),
     [router]
   );
   const handleOpenOwnStory = useCallback(() => {
-    router.push(`/story/${encodeURIComponent(me)}`);
-  }, [me, router]);
+    const hasLive = liveStories(storyBuckets?.[me] ?? []).length > 0;
+    if (hasLive) router.push({ pathname: '/story/ig-preview', params: { username: me } });
+    else openCreateCamera('story');
+  }, [me, router, storyBuckets]);
   const handleAddStory = useCallback(() => {
     // The "Your story" plus opens the same Create picker as the centre +,
     // with Story mode already selected.

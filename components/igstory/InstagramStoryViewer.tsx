@@ -26,6 +26,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { timeAgoLabel } from '@/lib/mockStoryViewers';
+import { Ionicons } from '@expo/vector-icons';
 import { StoryHeader, StoryProgressBar, StoryReplyBar, type StoryRingState } from './ui';
 
 /** Touch target size used across the app (lib/layout.ts). */
@@ -44,6 +45,7 @@ export type IgStoryItem =
       id: string;
       /** Server id, used for the insights screen. */
       remoteId?: string;
+      liked?: boolean;
       kind: 'photo';
       /** Photo URL. */
       mediaUrl: string;
@@ -53,6 +55,7 @@ export type IgStoryItem =
   | {
       id: string;
       remoteId?: string;
+      liked?: boolean;
       kind: 'video';
       /** Video URL, or a bundled asset (number). */
       source: VideoSource;
@@ -65,6 +68,7 @@ export type IgStoryItem =
   | {
       id: string;
       remoteId?: string;
+      liked?: boolean;
       kind: 'text';
       text: string;
       background: string;
@@ -79,7 +83,7 @@ export type IgStoryOwner = {
   ringState?: StoryRingState;
   /** Opens the person's profile when their name or avatar is tapped. */
   onPress?: () => void;
-  /** True when the signed-in person owns these stories: shows the Insights button. */
+  /** True when the signed-in person owns these stories: shows the owner bar. */
   isMine?: boolean;
 };
 
@@ -98,6 +102,14 @@ export type InstagramStoryViewerProps = {
   onItemShown?: (item: IgStoryItem) => void;
   /** Opens the insights screen (viewers and likes) for the item on screen. Owner only. */
   onOpenInsights?: (item: IgStoryItem) => void;
+  /** Heart button: like or unlike the item on screen. */
+  onLike?: (item: IgStoryItem) => void;
+  /** More sheet: delete the item on screen (owner only). */
+  onDelete?: (item: IgStoryItem) => void;
+  /** More sheet: open story settings (owner only). */
+  onOpenSettings?: () => void;
+  /** Owner bar: start a new story. */
+  onCreate?: () => void;
   /** Sends a short reply to the item on screen. Optional: hides the reply bar when not given. */
   onReply?: (text: string, item: IgStoryItem) => void;
 };
@@ -113,8 +125,13 @@ export function InstagramStoryViewer({
   onClose,
   onItemShown,
   onOpenInsights,
+  onLike,
+  onDelete,
+  onOpenSettings,
+  onCreate,
   onReply,
 }: InstagramStoryViewerProps) {
+  const [moreOpen, setMoreOpen] = useState(false);
   const insets = useSafeAreaInsets();
   const [index, setIndex] = useState(() => Math.min(Math.max(startIndex, 0), Math.max(items.length - 1, 0)));
   const [paused, setPaused] = useState(false);
@@ -260,26 +277,134 @@ export function InstagramStoryViewer({
         />
       </View>
 
-      {owner.isMine && onOpenInsights ? (
-        <Pressable
-          onPress={() => onOpenInsights(current)}
-          style={[styles.insights, { bottom: insets.bottom + 16 }]}
-          accessibilityRole="button"
-          accessibilityLabel="Story insights"
-        >
-          <Text style={styles.insightsText}>Insights</Text>
-        </Pressable>
-      ) : onReply ? (
-        <StoryReplyBar
-          placeholder={`Reply to ${owner.username}…`}
-          bottomInset={insets.bottom}
-          onFocusChange={setPaused}
-          onSend={(text) => {
-            if (current) onReply(text, current);
+      {owner.isMine ? (
+        <OwnerBar
+          bottom={insets.bottom + 12}
+          onActivity={() => current && onOpenInsights?.(current)}
+          onCreate={onCreate}
+          onMore={() => {
+            setPaused(true);
+            setMoreOpen(true);
           }}
+        />
+      ) : onReply ? (
+        <View style={[styles.replyRow, { bottom: insets.bottom + 8 }]}>
+          <StoryReplyBar
+            placeholder="Send message"
+            bottomInset={0}
+            onFocusChange={setPaused}
+            onSend={(text) => {
+              if (current) onReply(text, current);
+            }}
+          />
+          {onLike && current ? (
+            <Pressable
+              onPress={() => onLike(current)}
+              style={styles.iconTarget}
+              accessibilityRole="button"
+              accessibilityLabel={current.liked ? 'Unlike story' : 'Like story'}
+            >
+              <Ionicons name={current.liked ? 'heart' : 'heart-outline'} size={28} color={current.liked ? '#EF4444' : '#FFFFFF'} />
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+
+      {owner.isMine && moreOpen ? (
+        <MoreSheet
+          bottom={insets.bottom}
+          onClose={() => {
+            setMoreOpen(false);
+            setPaused(false);
+          }}
+          onDelete={
+            onDelete && current
+              ? () => {
+                  setMoreOpen(false);
+                  setPaused(false);
+                  onDelete(current);
+                }
+              : undefined
+          }
+          onSettings={
+            onOpenSettings
+              ? () => {
+                  setMoreOpen(false);
+                  setPaused(false);
+                  onOpenSettings();
+                }
+              : undefined
+          }
         />
       ) : null}
     </Animated.View>
+  );
+}
+
+/** Bottom row for your own story: Activity (viewers), Create, More. */
+function OwnerBar({
+  bottom,
+  onActivity,
+  onCreate,
+  onMore,
+}: {
+  bottom: number;
+  onActivity: () => void;
+  onCreate?: () => void;
+  onMore: () => void;
+}) {
+  return (
+    <View style={[styles.ownerBar, { bottom }]}>
+      <Pressable onPress={onActivity} style={styles.ownerItem} accessibilityRole="button" accessibilityLabel="Activity">
+        <Ionicons name="eye-outline" size={24} color="#FFFFFF" />
+        <Text style={styles.ownerLabel}>Activity</Text>
+      </Pressable>
+      {onCreate ? (
+        <Pressable onPress={onCreate} style={styles.ownerItem} accessibilityRole="button" accessibilityLabel="Create a story">
+          <Ionicons name="add-circle-outline" size={24} color="#FFFFFF" />
+          <Text style={styles.ownerLabel}>Create</Text>
+        </Pressable>
+      ) : null}
+      <Pressable onPress={onMore} style={styles.ownerItem} accessibilityRole="button" accessibilityLabel="More">
+        <Ionicons name="ellipsis-horizontal" size={24} color="#FFFFFF" />
+        <Text style={styles.ownerLabel}>More</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+/** Bottom sheet from "More": Delete (red), Story settings. */
+function MoreSheet({
+  bottom,
+  onClose,
+  onDelete,
+  onSettings,
+}: {
+  bottom: number;
+  onClose: () => void;
+  onDelete?: () => void;
+  onSettings?: () => void;
+}) {
+  return (
+    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+      <Pressable style={styles.sheetBackdrop} onPress={onClose} accessibilityLabel="Close menu" />
+      <View style={[styles.sheet, { paddingBottom: bottom + 12 }]}>
+        <View style={styles.sheetHandle} />
+        {onDelete ? (
+          <Pressable onPress={onDelete} style={styles.sheetRow} accessibilityRole="button">
+            <Text style={[styles.sheetText, { color: '#EF4444' }]}>Delete</Text>
+          </Pressable>
+        ) : null}
+        {onSettings ? (
+          <Pressable onPress={onSettings} style={styles.sheetRow} accessibilityRole="button">
+            <Text style={styles.sheetText}>Story settings</Text>
+          </Pressable>
+        ) : null}
+        <Pressable onPress={onClose} style={styles.sheetRow} accessibilityRole="button">
+          <Text style={styles.sheetText}>Cancel</Text>
+        </Pressable>
+      </View>
+    </View>
   );
 }
 
@@ -409,6 +534,72 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: '600',
     fontSize: 14,
+  },
+  ownerBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    zIndex: 4,
+  },
+  ownerItem: {
+    minWidth: TOUCH_TARGET,
+    minHeight: TOUCH_TARGET,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ownerLabel: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  replyRow: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    zIndex: 4,
+  },
+  iconTarget: {
+    width: TOUCH_TARGET,
+    height: TOUCH_TARGET,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+  },
+  sheet: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: '#262626',
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    paddingTop: 8,
+    zIndex: 6,
+  },
+  sheetHandle: {
+    alignSelf: 'center',
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#6B7280',
+    marginBottom: 8,
+  },
+  sheetRow: {
+    minHeight: TOUCH_TARGET + 8,
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+  },
+  sheetText: {
+    color: '#FFFFFF',
+    fontSize: 16,
   },
   empty: {
     flex: 1,
