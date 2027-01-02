@@ -3,6 +3,12 @@ import fs from 'node:fs';
 import test from 'node:test';
 
 const viewer = fs.readFileSync('app/story-v2/[username].tsx', 'utf8');
+const canonicalRoute = fs.readFileSync('app/story/[username].tsx', 'utf8');
+
+test('the canonical story route now delegates to V2 while the old viewer remains available for rollback', () => {
+  assert.match(canonicalRoute, /story-v2/);
+  assert.ok(fs.existsSync('app/story-legacy/[username].tsx'));
+});
 
 test('V2 is a separate route and does not import the legacy viewer navigation', () => {
   assert.ok(viewer.includes('orderStoryQueue'));
