@@ -1,26 +1,42 @@
 /**
- * Top row of a story, as in Instagram: avatar (with a blue + badge on your own
- * story), username in bold, time posted in grey. No close button: swipe down or
- * the Android back button closes the story. Sits under the progress bar.
+ * Top row of a story, as in Instagram: avatar (a blue + badge on your own story),
+ * username in bold, time posted in grey ("11m", "3h"), and the song line below
+ * ("♪ artist • title") when the story has music. A ⋮ on the right opens the
+ * story's menu. There is no close button: swipe down or Android back closes it.
  */
+import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { StoryRing, type StoryRingState } from './StoryRing';
 
 const AVATAR = 32;
 const BADGE = 14;
+const TOUCH_TARGET = 48;
 
 export type StoryHeaderProps = {
   username: string;
   avatarUrl?: string | null;
+  /** Short time posted, such as "11m" or "3h". */
   timeLabel: string;
+  /** Song line, such as "Jidenna • Bambi". */
+  music?: string;
   /** Your own story shows a blue + badge on the avatar. */
   ownBadge?: boolean;
   ringState?: StoryRingState;
   onPressOwner?: () => void;
+  onMore?: () => void;
 };
 
-export function StoryHeader({ username, avatarUrl, timeLabel, ownBadge = false, ringState = 'seen', onPressOwner }: StoryHeaderProps) {
+export function StoryHeader({
+  username,
+  avatarUrl,
+  timeLabel,
+  music,
+  ownBadge = false,
+  ringState = 'seen',
+  onPressOwner,
+  onMore,
+}: StoryHeaderProps) {
   return (
     <View style={styles.row}>
       <Pressable
@@ -40,11 +56,28 @@ export function StoryHeader({ username, avatarUrl, timeLabel, ownBadge = false, 
             </View>
           ) : null}
         </View>
-        <Text style={styles.name} numberOfLines={1}>
-          {username}
-        </Text>
-        <Text style={styles.time}>{timeLabel}</Text>
+        <View style={styles.text}>
+          <View style={styles.nameLine}>
+            <Text style={styles.name} numberOfLines={1}>
+              {username}
+            </Text>
+            <Text style={styles.time}>{timeLabel}</Text>
+          </View>
+          {music ? (
+            <View style={styles.musicLine}>
+              <Ionicons name="musical-notes" size={12} color="#FFFFFF" />
+              <Text style={styles.music} numberOfLines={1}>
+                {music}
+              </Text>
+            </View>
+          ) : null}
+        </View>
       </Pressable>
+      {onMore ? (
+        <Pressable onPress={onMore} style={styles.more} accessibilityRole="button" accessibilityLabel="Story menu">
+          <Ionicons name="ellipsis-vertical" size={20} color="#FFFFFF" />
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -53,16 +86,16 @@ const styles = StyleSheet.create({
   row: {
     position: 'absolute',
     left: 12,
-    right: 12,
+    right: 4,
     flexDirection: 'row',
     alignItems: 'center',
     zIndex: 3,
   },
   owner: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    flexShrink: 1,
   },
   avatar: {
     width: AVATAR,
@@ -92,14 +125,39 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     lineHeight: 14,
   },
+  text: {
+    flexShrink: 1,
+  },
+  nameLine: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 6,
+  },
   name: {
     color: '#FFFFFF',
     fontWeight: '700',
     fontSize: 14,
-    maxWidth: 170,
+    maxWidth: 200,
   },
   time: {
     color: '#D1D5DB',
     fontSize: 13,
+  },
+  musicLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 1,
+  },
+  music: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    flexShrink: 1,
+  },
+  more: {
+    width: TOUCH_TARGET,
+    height: TOUCH_TARGET,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

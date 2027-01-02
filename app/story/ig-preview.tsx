@@ -49,7 +49,14 @@ export default function InstagramStoryPreviewRoute() {
   const items = useMemo<IgStoryItem[]>(
     () =>
       liveStories(personStories).flatMap<IgStoryItem>((story) => {
-        const base = { id: story.id, remoteId: story.remoteId, liked: Boolean(liked[story.id]), createdAt: story.createdAt, durationMs: story.durationMs };
+        const base = {
+          id: story.id,
+          remoteId: story.remoteId,
+          liked: Boolean(liked[story.id]),
+          music: story.music ? { title: story.music.title, artist: story.music.artist } : undefined,
+          createdAt: story.createdAt,
+          durationMs: story.durationMs,
+        };
         if (story.kind === 'text' && story.text) {
           return [{ ...base, kind: 'text', text: story.text, background: story.background ?? '#000000' }];
         }

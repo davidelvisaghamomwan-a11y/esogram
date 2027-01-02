@@ -28,7 +28,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { timeAgoLabel } from '@/lib/mockStoryViewers';
+import { shortAgo } from './storyInsights';
 import { StoryHeader, StoryProgressBar, StoryReplyBar, type StoryRingState } from './ui';
 
 /** Touch target size used across the app (lib/layout.ts). */
@@ -48,6 +48,8 @@ export type IgStoryItem =
       /** Server id, used for the insights screen. */
       remoteId?: string;
       liked?: boolean;
+      /** Song on the story, shown under the name. */
+      music?: { title: string; artist: string };
       kind: 'photo';
       /** Photo URL. */
       mediaUrl: string;
@@ -58,6 +60,8 @@ export type IgStoryItem =
       id: string;
       remoteId?: string;
       liked?: boolean;
+      /** Song on the story, shown under the name. */
+      music?: { title: string; artist: string };
       kind: 'video';
       /** Video URL, or a bundled asset (number). */
       source: VideoSource;
@@ -71,6 +75,8 @@ export type IgStoryItem =
       id: string;
       remoteId?: string;
       liked?: boolean;
+      /** Song on the story, shown under the name. */
+      music?: { title: string; artist: string };
       kind: 'text';
       text: string;
       background: string;
@@ -267,8 +273,10 @@ export function InstagramStoryViewer({
         <StoryHeader
           username={owner.username}
           avatarUrl={owner.avatarUrl}
-          timeLabel={timeAgoLabel(current.createdAt)}
+          timeLabel={shortAgo(current.createdAt)}
+          music={current.music ? `${current.music.artist} • ${current.music.title}` : undefined}
           ownBadge={owner.isMine}
+          onMore={owner.isMine ? undefined : () => shareItem(current)}
           ringState={owner.ringState ?? 'seen'}
           onPressOwner={owner.onPress}
         />
@@ -299,8 +307,7 @@ export function InstagramStoryViewer({
           onActivity={() => current && onOpenInsights?.(current)}
           onCreate={onCreate}
           onSend={() => {
-            const url = current?.kind === 'photo' ? current.mediaUrl : current?.kind === 'video' && typeof current.source === 'string' ? current.source : '';
-            if (url) void Share.share({ message: url });
+            if (current) shareItem(current);
           }}
           onMore={() => {
             setPaused(true);
@@ -308,10 +315,9 @@ export function InstagramStoryViewer({
           }}
         />
       ) : onReply ? (
-        <View style={[styles.replyRow, { bottom: insets.bottom + 8 }]}>
+        <View style={[styles.replyRow, { bottom: insets.bottom + 10 }]}>
           <StoryReplyBar
             placeholder="Send message"
-            bottomInset={0}
             onFocusChange={setPaused}
             onSend={(text) => {
               if (current) onReply(text, current);
@@ -325,6 +331,11 @@ export function InstagramStoryViewer({
               accessibilityLabel={current.liked ? 'Unlike story' : 'Like story'}
             >
               <Ionicons name={current.liked ? 'heart' : 'heart-outline'} size={28} color={current.liked ? '#EF4444' : '#FFFFFF'} />
+            </Pressable>
+          ) : null}
+          {current ? (
+            <Pressable onPress={() => shareItem(current)} style={styles.iconTarget} accessibilityRole="button" accessibilityLabel="Send story">
+              <Ionicons name="paper-plane-outline" size={26} color="#FFFFFF" />
             </Pressable>
           ) : null}
         </View>
@@ -359,6 +370,12 @@ export function InstagramStoryViewer({
       ) : null}
     </Animated.View>
   );
+}
+
+/** The link to share for a story item: its photo, or its video when it is a URL. */
+function shareItem(item: IgStoryItem) {
+  const url = item.kind === 'photo' ? item.mediaUrl : item.kind === 'video' && typeof item.source === 'string' ? item.source : '';
+  if (url) void Share.share({ message: url });
 }
 
 /** Bottom row for your own story: Activity (viewer avatars), Create, Send, More. */
