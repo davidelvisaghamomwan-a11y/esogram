@@ -56,6 +56,13 @@ test('progress is monotonic and clamped to the active media duration', () => {
   assert.equal(state.progressMs, 5000);
 });
 
+test('late progress callbacks cannot move the bar while paused', () => {
+  let state = ready();
+  state = storyV2Reducer(state, { type: 'pause', reason: 'app-background' });
+  const paused = storyV2Reducer(state, { type: 'progress', generation: state.generation, positionMs: 3000 });
+  assert.equal(paused.progressMs, 0);
+});
+
 test('media failure never implicitly closes or advances the viewer', () => {
   let state = ready();
   state = storyV2Reducer(state, { type: 'media-failed', generation: state.generation });
