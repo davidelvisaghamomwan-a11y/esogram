@@ -12,17 +12,23 @@ export type ViewerMove =
 
 type Entry = { owner: string; seen?: boolean };
 
+function validIndex(queue: readonly Entry[], index: number): boolean {
+  return index >= 0 && index < queue.length && queue[index] != null;
+}
+
 /** First queue index of the person that holds `index`. */
 export function ownerStart(queue: readonly Entry[], index: number): number {
+  if (!validIndex(queue, index)) return Math.max(0, Math.min(index, queue.length - 1));
   let start = index;
-  while (start > 0 && queue[start - 1].owner === queue[index].owner) start -= 1;
+  while (start > 0 && queue[start - 1]?.owner === queue[index].owner) start -= 1;
   return start;
 }
 
 /** Last queue index of the person that holds `index`. */
 export function ownerEnd(queue: readonly Entry[], index: number): number {
+  if (!validIndex(queue, index)) return Math.max(0, Math.min(index, queue.length - 1));
   let end = index;
-  while (end + 1 < queue.length && queue[end + 1].owner === queue[index].owner) end += 1;
+  while (end + 1 < queue.length && queue[end + 1]?.owner === queue[index].owner) end += 1;
   return end;
 }
 
@@ -31,9 +37,10 @@ export function ownerEnd(queue: readonly Entry[], index: number): number {
  * seen. The queue keeps one person's slides together.
  */
 function firstUnseenOfOwner(queue: readonly Entry[], start: number): number {
+  if (!validIndex(queue, start)) return start;
   const end = ownerEnd(queue, start);
   for (let at = start; at <= end; at += 1) {
-    if (!queue[at].seen) return at;
+    if (!queue[at]?.seen) return at;
   }
   return start;
 }
@@ -43,9 +50,9 @@ function firstUnseenOfOwner(queue: readonly Entry[], start: number): number {
  * belongs to another person, open at that person's first unseen story.
  */
 export function tapNext(queue: readonly Entry[], index: number): ViewerMove {
-  if (index < 0 || index + 1 >= queue.length) return { kind: 'close' };
+  if (index < 0 || index + 1 >= queue.length || !validIndex(queue, index)) return { kind: 'close' };
   const next = index + 1;
-  if (queue[next].owner !== queue[index].owner) {
+  if (!validIndex(queue, next) || queue[next].owner !== queue[index].owner) {
     return { kind: 'slide', index: firstUnseenOfOwner(queue, next) };
   }
   return { kind: 'slide', index: next };
@@ -53,14 +60,14 @@ export function tapNext(queue: readonly Entry[], index: number): ViewerMove {
 
 /** Tap left: the previous slide, crossing to the previous person's last slide. First slide restarts. */
 export function tapPrevious(queue: readonly Entry[], index: number): ViewerMove {
-  if (index < 0) return { kind: 'close' };
+  if (index < 0 || !validIndex(queue, index)) return { kind: 'close' };
   if (index === 0) return { kind: 'restart' };
   return { kind: 'slide', index: index - 1 };
 }
 
 /** Swipe left: the first slide of the next person, or close after the last person. */
 export function swipeNextUser(queue: readonly Entry[], index: number): ViewerMove {
-  if (index < 0) return { kind: 'close' };
+  if (index < 0 || !validIndex(queue, index)) return { kind: 'close' };
   const end = ownerEnd(queue, index);
   if (end + 1 >= queue.length) return { kind: 'close' };
   return { kind: 'slide', index: end + 1 };
@@ -68,7 +75,7 @@ export function swipeNextUser(queue: readonly Entry[], index: number): ViewerMov
 
 /** Swipe right: the first slide of the previous person; for the first person, the slide restarts. */
 export function swipePreviousUser(queue: readonly Entry[], index: number): ViewerMove {
-  if (index < 0) return { kind: 'close' };
+  if (index < 0 || !validIndex(queue, index)) return { kind: 'close' };
   const start = ownerStart(queue, index);
   if (start === 0) return { kind: 'restart' };
   return { kind: 'slide', index: ownerStart(queue, start - 1) };
