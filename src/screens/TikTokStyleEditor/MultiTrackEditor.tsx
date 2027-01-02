@@ -24,9 +24,6 @@ import {
   timelineMaxPixelsPerSecond,
   timelineMinPixelsPerSecond,
   timelineRulerSteps,
-  timelineTransportSeek,
-  transportFitsInline,
-  transportInlineNavSize,
 } from './multiTrackLayout';
 import { readWebFilmstrip } from './webFilmstrip';
 import { VoiceEffectsSheet } from './VoiceEffectsSheet';
@@ -73,13 +70,6 @@ const labels = {
   fr: ['Modifier', 'Son', 'Voix off', 'SFX', 'Texte', 'Effets', 'Magie', 'Sous-titres', 'Réglages', 'Superposer'],
   de: ['Bearbeiten', 'Ton', 'Voiceover', 'SFX', 'Text', 'Effekte', 'Magie', 'Untertitel', 'Anpassen', 'Overlay'],
   pt: ['Editar', 'Som', 'Narração', 'SFX', 'Texto', 'Efeitos', 'Mágica', 'Legendas', 'Ajustar', 'Sobreposição'],
-} as const;
-const transportLabels = {
-  en: ['Jump to start', 'Step back', 'Step forward', 'Jump to end'],
-  es: ['Ir al inicio', 'Retroceder', 'Avanzar', 'Ir al final'],
-  fr: ['Aller au début', 'Reculer', 'Avancer', 'Aller à la fin'],
-  de: ['Zum Anfang', 'Schritt zurück', 'Schritt vor', 'Zum Ende'],
-  pt: ['Ir ao início', 'Voltar', 'Avançar', 'Ir ao fim'],
 } as const;
 const editLabels = {
   en: ['Split', 'Speed', 'Delete', 'Voice effect', 'Motion blur', 'Close edit tools', 'Move the playhead inside the clip to split it.', 'Could not read the video position. Try again.', 'Move earlier', 'Move later'],
@@ -189,15 +179,6 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const names = labels[language.code as keyof typeof labels] ?? labels.en;
   const addSoundLabel = 'Add sound';
   const editNames = editLabels[language.code as keyof typeof editLabels] ?? editLabels.en;
-  const transportNames = transportLabels[language.code as keyof typeof transportLabels] ?? transportLabels.en;
-  const transportSeek = useCallback((action: 'start' | 'end' | 'stepBack' | 'stepForward') => {
-    onSeekRef.current(timelineTransportSeek(playheadRef.current, totalRef.current, action));
-  }, []);
-  const transportContentWidth = Math.max(0, width - insets.left - insets.right - 28);
-  const transportInline = transportFitsInline(transportContentWidth);
-  const transportNavSize = transportInline ? transportInlineNavSize(transportContentWidth) : TOUCH_TARGET;
-  const transportNavIcon = compact ? 18 : transportNavSize >= 44 ? 20 : 18;
-  const transportPlayIcon = compact ? 22 : transportNavSize >= 44 ? 25 : 22;
   const [expanded, setExpanded] = useState(false);
   const [editMode, setEditMode] = useState(true);
   const [editNotice, setEditNotice] = useState('');
@@ -564,38 +545,16 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     <View style={[styles.preview, { width: previewWidth, height: previewHeight }, sheetOverlayOpen && styles.adjustPreview, speedClipId && styles.speedPreview]}>
       {previewWidth > 0 && previewHeight > 0 ? renderPreview(previewWidth, previewHeight) : null}
     </View>
-    <View style={[styles.transport, transportInline ? styles.transportInline : styles.transportStacked, Boolean(captionSheet) && styles.captionTransport, hideTimelineChrome && styles.hiddenSheetContent]}>
-      {transportInline ? null : <View style={styles.transportMetaRow}>
-        <Text style={styles.time} numberOfLines={1}>{formatDuration(playhead)} / {formatDuration(total)}</Text>
-        <View style={styles.transportActions}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Undo" disabled={!canUndo} accessibilityState={{ disabled: !canUndo }} style={styles.historyButton} onPress={onUndo}><Ionicons name="arrow-undo-outline" size={28} color={canUndo ? chrome.text : chrome.subtle} /></Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Redo" disabled={!canRedo} accessibilityState={{ disabled: !canRedo }} style={styles.historyButton} onPress={onRedo}><Ionicons name="arrow-redo-outline" size={28} color={canRedo ? chrome.text : chrome.subtle} /></Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={expanded ? 'Reduce preview' : 'Expand preview'} hitSlop={hitSlop} onPress={() => setExpanded(!expanded)} style={styles.historyButton}><Ionicons name={expanded ? 'contract-outline' : 'expand-outline'} size={21} color={chrome.text} /></Pressable>
-        </View>
-      </View>}
-      {transportInline ? <Text style={styles.timeInline} numberOfLines={1}>{formatDuration(playhead)} / {formatDuration(total)}</Text> : null}
-      <View style={[styles.transportNavRow, transportInline && styles.transportNavRowInline]}>
-        <Pressable accessibilityRole="button" accessibilityLabel={transportNames[0]} hitSlop={hitSlop} onPress={() => transportSeek('start')} style={[styles.transportNavButton, { width: transportNavSize, height: transportNavSize }]}>
-          <Ionicons name="play-skip-back-outline" size={transportNavIcon} color={chrome.text} />
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={transportNames[1]} hitSlop={hitSlop} onPress={() => transportSeek('stepBack')} style={[styles.transportNavButton, { width: transportNavSize, height: transportNavSize }]}>
-          <Ionicons name="play-back-outline" size={transportNavIcon} color={chrome.text} />
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} hitSlop={hitSlop} onPress={onPlay} style={[styles.transportNavButton, { width: transportNavSize, height: transportNavSize }]}>
-          <Ionicons name={playing ? 'pause' : 'play'} size={transportPlayIcon} color={chrome.text} />
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={transportNames[2]} hitSlop={hitSlop} onPress={() => transportSeek('stepForward')} style={[styles.transportNavButton, { width: transportNavSize, height: transportNavSize }]}>
-          <Ionicons name="play-forward-outline" size={transportNavIcon} color={chrome.text} />
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={transportNames[3]} hitSlop={hitSlop} onPress={() => transportSeek('end')} style={[styles.transportNavButton, { width: transportNavSize, height: transportNavSize }]}>
-          <Ionicons name="play-skip-forward-outline" size={transportNavIcon} color={chrome.text} />
-        </Pressable>
-      </View>
-      {transportInline ? <View style={styles.transportActions}>
+    <View style={[styles.transport, compact && styles.compactBar, captionSheet ? styles.captionTransport : undefined, hideTimelineChrome && styles.hiddenSheetContent]}>
+      <View style={styles.transportSide}><Text style={styles.time} numberOfLines={1}>{formatDuration(playhead)} / {formatDuration(total)}</Text></View>
+      <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} hitSlop={hitSlop} onPress={onPlay} style={styles.play}>
+        <Ionicons name={playing ? 'pause' : 'play'} size={compact ? 22 : 25} color={chrome.text} />
+      </Pressable>
+      <View style={[styles.transportSide, styles.transportActions]}>
         <Pressable accessibilityRole="button" accessibilityLabel="Undo" disabled={!canUndo} accessibilityState={{ disabled: !canUndo }} style={styles.historyButton} onPress={onUndo}><Ionicons name="arrow-undo-outline" size={28} color={canUndo ? chrome.text : chrome.subtle} /></Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Redo" disabled={!canRedo} accessibilityState={{ disabled: !canRedo }} style={styles.historyButton} onPress={onRedo}><Ionicons name="arrow-redo-outline" size={28} color={canRedo ? chrome.text : chrome.subtle} /></Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel={expanded ? 'Reduce preview' : 'Expand preview'} hitSlop={hitSlop} onPress={() => setExpanded(!expanded)} style={styles.historyButton}><Ionicons name={expanded ? 'contract-outline' : 'expand-outline'} size={21} color={chrome.text} /></Pressable>
-      </View> : null}
+      </View>
     </View>
     <View style={[styles.timelineRow, (hideTimelineChrome || curveCustomOpen) && styles.hiddenSheetContent]}>
       <View style={styles.trackHeader}>
@@ -844,17 +803,12 @@ const styles = StyleSheet.create({
   adjustPreview: { alignSelf: 'stretch', borderRadius: 0 },
   hiddenSheetContent: { display: 'none' },
   captionSheetOverlay: { position: 'absolute', left: 0, right: 0, zIndex: 50, elevation: 50 },
-  transport: { paddingHorizontal: 14, paddingVertical: 2 },
-  transportInline: { flexDirection: 'row', alignItems: 'center', minHeight: TOUCH_TARGET },
-  transportStacked: { flexDirection: 'column', minHeight: TOUCH_TARGET * 2 },
-  captionTransport: { minHeight: TOUCH_TARGET * 2 },
-  transportMetaRow: { flexDirection: 'row', alignItems: 'center', minHeight: TOUCH_TARGET },
-  transportNavRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: '100%', minHeight: TOUCH_TARGET },
-  transportNavRowInline: { flex: 1, justifyContent: 'center', gap: 2, minWidth: 0 },
-  time: { color: chrome.text, fontSize: 12, fontVariant: ['tabular-nums'], flex: 1, flexShrink: 1, paddingRight: 8 },
-  timeInline: { color: chrome.text, fontSize: 12, fontVariant: ['tabular-nums'], width: 76, flexShrink: 0 },
-  transportNavButton: { alignItems: 'center', justifyContent: 'center' },
-  transportActions: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0 },
+  transport: { height: TOUCH_TARGET + 4, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14 },
+  captionTransport: { height: TOUCH_TARGET },
+  transportSide: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center' },
+  time: { color: chrome.text, fontSize: 12, fontVariant: ['tabular-nums'], flexShrink: 1 },
+  play: { width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  transportActions: { justifyContent: 'flex-end', gap: 2 },
   historyButton: { width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   timelineRow: { flex: 1, minHeight: 0, flexDirection: 'row', overflow: 'hidden' },
   trackHeader: { width: TRACK_HEADER_W, paddingTop: 42, alignItems: 'center' },

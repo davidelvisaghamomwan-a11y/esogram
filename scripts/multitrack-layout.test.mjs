@@ -31,7 +31,7 @@ test('portrait preview fits while leaving room for controls, tracks and safe are
       const result = previewSize(width, height, top, bottom, expanded);
       assert.ok(result.height >= 0 && result.width <= width - 24);
       if (result.height) assert.ok(Math.abs(result.width / result.height - 9 / 16) < 0.001);
-      assert.ok(result.height + top + Math.max(bottom, 12) + (height < 450 ? 326 : 358) <= height || result.height === 0);
+      assert.ok(result.height + top + Math.max(bottom, 12) + (height < 450 ? 278 : 310) <= height || result.height === 0);
     }
   }
 });
