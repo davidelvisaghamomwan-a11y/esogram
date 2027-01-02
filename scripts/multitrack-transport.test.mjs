@@ -10,4 +10,7 @@ test('mobile transport row uses time, play, undo, redo, and expand only', () => 
   assert.doesNotMatch(timeline, /play-skip-back/);
   assert.doesNotMatch(timeline, /transportSeek/);
   assert.doesNotMatch(timeline, /transportStacked/);
+  assert.match(timeline, /narrowTransport/);
+  assert.match(timeline, /marginLeft: -TOUCH_TARGET \/ 2/);
+  assert.match(timeline, /maxWidth: '50%'/);
 });

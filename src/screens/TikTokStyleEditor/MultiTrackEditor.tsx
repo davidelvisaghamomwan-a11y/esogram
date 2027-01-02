@@ -175,6 +175,9 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
   const insets = useSafeAreaInsets();
   const { language } = useLanguage();
   const compact = height < 450;
+  const narrowTransport = width - insets.left - insets.right < 392;
+  const transportPad = narrowTransport ? 10 : 14;
+  const transportGap = narrowTransport ? 0 : 2;
   const toolWidth = Math.max(TOUCH_TARGET, Math.min(72, Math.floor((width - insets.left - insets.right - 24 - 5 * 6) / 6)));
   const names = labels[language.code as keyof typeof labels] ?? labels.en;
   const addSoundLabel = 'Add sound';
@@ -545,16 +548,16 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     <View style={[styles.preview, { width: previewWidth, height: previewHeight }, sheetOverlayOpen && styles.adjustPreview, speedClipId && styles.speedPreview]}>
       {previewWidth > 0 && previewHeight > 0 ? renderPreview(previewWidth, previewHeight) : null}
     </View>
-    <View style={[styles.transport, compact && styles.compactBar, captionSheet ? styles.captionTransport : undefined, hideTimelineChrome && styles.hiddenSheetContent]}>
-      <View style={styles.transportSide}><Text style={styles.time} numberOfLines={1}>{formatDuration(playhead)} / {formatDuration(total)}</Text></View>
-      <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} hitSlop={hitSlop} onPress={onPlay} style={styles.play}>
-        <Ionicons name={playing ? 'pause' : 'play'} size={compact ? 22 : 25} color={chrome.text} />
-      </Pressable>
-      <View style={[styles.transportSide, styles.transportActions]}>
+    <View style={[styles.transport, compact && styles.compactBar, captionSheet ? styles.captionTransport : undefined, hideTimelineChrome && styles.hiddenSheetContent, { paddingHorizontal: transportPad }]}>
+      <View style={[styles.transportSide, styles.transportTimeSide]}><Text style={styles.time} numberOfLines={1}>{formatDuration(playhead)} / {formatDuration(total)}</Text></View>
+      <View style={[styles.transportSide, styles.transportActions, { gap: transportGap }]}>
         <Pressable accessibilityRole="button" accessibilityLabel="Undo" disabled={!canUndo} accessibilityState={{ disabled: !canUndo }} style={styles.historyButton} onPress={onUndo}><Ionicons name="arrow-undo-outline" size={28} color={canUndo ? chrome.text : chrome.subtle} /></Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Redo" disabled={!canRedo} accessibilityState={{ disabled: !canRedo }} style={styles.historyButton} onPress={onRedo}><Ionicons name="arrow-redo-outline" size={28} color={canRedo ? chrome.text : chrome.subtle} /></Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel={expanded ? 'Reduce preview' : 'Expand preview'} hitSlop={hitSlop} onPress={() => setExpanded(!expanded)} style={styles.historyButton}><Ionicons name={expanded ? 'contract-outline' : 'expand-outline'} size={21} color={chrome.text} /></Pressable>
       </View>
+      <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} hitSlop={hitSlop} onPress={onPlay} style={styles.play}>
+        <Ionicons name={playing ? 'pause' : 'play'} size={compact ? 22 : 25} color={chrome.text} />
+      </Pressable>
     </View>
     <View style={[styles.timelineRow, (hideTimelineChrome || curveCustomOpen) && styles.hiddenSheetContent]}>
       <View style={styles.trackHeader}>
@@ -803,12 +806,13 @@ const styles = StyleSheet.create({
   adjustPreview: { alignSelf: 'stretch', borderRadius: 0 },
   hiddenSheetContent: { display: 'none' },
   captionSheetOverlay: { position: 'absolute', left: 0, right: 0, zIndex: 50, elevation: 50 },
-  transport: { height: TOUCH_TARGET + 4, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14 },
+  transport: { position: 'relative', height: TOUCH_TARGET + 4, flexDirection: 'row', alignItems: 'center' },
   captionTransport: { height: TOUCH_TARGET },
-  transportSide: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center' },
+  transportSide: { flex: 1, minWidth: 0, maxWidth: '50%', flexDirection: 'row', alignItems: 'center' },
+  transportTimeSide: { paddingRight: TOUCH_TARGET / 2 },
   time: { color: chrome.text, fontSize: 12, fontVariant: ['tabular-nums'], flexShrink: 1 },
-  play: { width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
-  transportActions: { justifyContent: 'flex-end', gap: 2 },
+  play: { position: 'absolute', left: '50%', marginLeft: -TOUCH_TARGET / 2, width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center', zIndex: 2 },
+  transportActions: { justifyContent: 'flex-end', paddingLeft: TOUCH_TARGET / 2, overflow: 'hidden' },
   historyButton: { width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' },
   timelineRow: { flex: 1, minHeight: 0, flexDirection: 'row', overflow: 'hidden' },
   trackHeader: { width: TRACK_HEADER_W, paddingTop: 42, alignItems: 'center' },
