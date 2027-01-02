@@ -79,6 +79,12 @@ test('reply, reaction, share, and privacy-aware controls are present', () => {
   assert.match(viewer, /story\.replyPrivacy !== 'off'/);
 });
 
+test('video duration follows the player but retains the shared 60-second cap', () => {
+  assert.match(viewer, /storyPlaybackDuration\(story, videoDurationMs \|\| null\)/);
+  assert.match(viewer, /const effectiveDuration = storyPlaybackDuration\(story, actualDurationMs\)/);
+  assert.match(viewer, /positionMs >= effectiveDuration\) nextStory\(\)/);
+});
+
 test('media callbacks from an older slide generation are ignored', () => {
   assert.match(viewer, /generation\.current !== activeGeneration/);
   assert.match(viewer, /generation\.current === activeGeneration && ready/);
