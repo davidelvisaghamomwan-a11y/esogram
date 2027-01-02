@@ -3,7 +3,7 @@ const fs = require('node:fs');
 
 // Static checks for the Story viewer, DM story cards and the stores they use.
 const read = (path) => fs.readFileSync(path, 'utf8');
-const viewer = read('app/story/[username].tsx');
+const viewer = read('app/story-legacy/[username].tsx');
 const viewerSheet = read('components/story/StoryViewersSheet.tsx');
 const messageBubble = read('components/dm/MessageBubble.tsx');
 const dmScreen = read('app/direct/t/[threadId]/index.tsx');
