@@ -8,25 +8,29 @@ import { useMemo } from 'react';
 import { View } from 'react-native';
 import { InstagramStoryViewer, type IgStoryItem } from '@/components/igstory/InstagramStoryViewer';
 import { liveStories } from '@/lib/storyNavigation';
-import { storiesFor, useStoryStore } from '@/store/storyStore';
+import { sendStoryReply, storiesFor, useStoryStore } from '@/store/storyStore';
 
 export default function InstagramStoryPreviewRoute() {
   const params = useLocalSearchParams<{ username?: string }>();
   const username = typeof params.username === 'string' ? params.username : '';
   const rawStories = useStoryStore((state) => storiesFor(state, username));
 
-  // First version: photo stories only (a photo URL). Video and text stories
-  // are left out until the new viewer supports them.
+  // Photo, video (and boomerang) and text stories. Sticker-only or empty rows are skipped.
   const items = useMemo<IgStoryItem[]>(
     () =>
-      liveStories(rawStories)
-        .filter((story) => typeof story.image === 'string' && story.image.length > 0)
-        .map((story) => ({
-          id: story.id,
-          mediaUrl: story.image as string,
-          createdAt: story.createdAt,
-          durationMs: story.durationMs,
-        })),
+      liveStories(rawStories).flatMap<IgStoryItem>((story) => {
+        const base = { id: story.id, createdAt: story.createdAt, durationMs: story.durationMs };
+        if (story.kind === 'text' && story.text) {
+          return [{ ...base, kind: 'text', text: story.text, background: story.background ?? '#000000' }];
+        }
+        if ((story.kind === 'video' || story.kind === 'boomerang') && story.video !== undefined) {
+          return [{ ...base, kind: 'video', source: story.video, posterUrl: story.image }];
+        }
+        if (typeof story.image === 'string' && story.image.length > 0) {
+          return [{ ...base, kind: 'photo', mediaUrl: story.image }];
+        }
+        return [];
+      }),
     [rawStories]
   );
   const avatarUrl = rawStories.find((story) => story.avatarUrl)?.avatarUrl ?? null;
@@ -44,6 +48,10 @@ export default function InstagramStoryPreviewRoute() {
         items={items}
         onFinishOwner={close}
         onClose={close}
+        onItemShown={(item) => useStoryStore.getState().markSeen(item.id)}
+        onReply={(text, item) => {
+          void sendStoryReply(item.id, text);
+        }}
       />
     </View>
   );
