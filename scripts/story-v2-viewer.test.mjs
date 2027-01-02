@@ -55,6 +55,12 @@ test('reply, reaction, share, and privacy-aware controls are present', () => {
   assert.match(viewer, /story\.replyPrivacy !== 'off'/);
 });
 
+test('media callbacks from an older slide generation are ignored', () => {
+  assert.match(viewer, /generation\.current !== activeGeneration/);
+  assert.match(viewer, /generation\.current === activeGeneration && ready/);
+  assert.match(viewer, /key=\{`\$\{story\.id\}:\$\{generation\.current\}`\}/);
+});
+
 test('media failure displays an error and does not advance or close the viewer', () => {
   assert.match(viewer, /onError=\{\(\) => setFailed\(true\)\}/);
   assert.match(viewer, /This story couldn't load/);
