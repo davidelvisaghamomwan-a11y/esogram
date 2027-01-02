@@ -68,6 +68,25 @@ export const TIMELINE_TRANSPORT_STEP_SECONDS = 1 / 30;
 export type TimelineTransportAction = 'start' | 'end' | 'stepBack' | 'stepForward';
 
 /** Seek targets for timeline transport buttons (jump and single-step). */
+/** Minimum width reserved for the current-time label in the transport row. */
+export const TRANSPORT_TIME_LABEL_WIDTH = 76;
+/** Match `TOUCH_TARGET` in `lib/layout.ts` for layout math in tests. */
+export const TRANSPORT_TOUCH_TARGET = 48;
+
+/** Inline row fits time, five nav buttons, and undo/redo/expand at full touch size. */
+export function transportFitsInline(contentWidth: number): boolean {
+  if (!Number.isFinite(contentWidth) || contentWidth <= 0) return false;
+  const historyWidth = TRANSPORT_TOUCH_TARGET * 3 + 12;
+  const navWidth = TRANSPORT_TOUCH_TARGET * 5;
+  return contentWidth >= TRANSPORT_TIME_LABEL_WIDTH + navWidth + historyWidth;
+}
+
+/** Nav button edge length when every control must share one row without overlap. */
+export function transportInlineNavSize(contentWidth: number): number {
+  const spare = contentWidth - TRANSPORT_TIME_LABEL_WIDTH - (TRANSPORT_TOUCH_TARGET * 3 + 12);
+  return Math.min(TRANSPORT_TOUCH_TARGET, Math.max(36, Math.floor(spare / 5)));
+}
+
 export function timelineTransportSeek(
   playhead: number,
   total: number,
@@ -86,7 +105,8 @@ export function timelineTransportSeek(
 }
 
 export function previewSize(width: number, height: number, top: number, bottom: number, expanded: boolean, extraLaneHeight = 0) {
-  const controls = height < 450 ? 278 : 310;
+  // Stacked transport (time/history + nav) is taller than the old single 52px bar.
+  const controls = height < 450 ? 326 : 358;
   const available = Math.max(0, Math.min(height * (expanded ? 0.57 : 0.44), height - top - Math.max(bottom, 12) - controls - extraLaneHeight));
   const previewHeight = Math.max(0, Math.min(available, Math.max(0, width - 24) * 16 / 9));
   return { width: Math.min(Math.max(0, width - 24), previewHeight * 9 / 16), height: previewHeight };
