@@ -41,6 +41,8 @@ type Props = {
   /** Texture-backed video lets Android composite editor layers over the clip. */
   surfaceType?: 'surfaceView' | 'textureView';
   paused: boolean;
+  /** False while this player is warming the next slide and must not drive the viewer. */
+  active?: boolean;
   muted?: boolean;
   /** 0 to 1: how loud the video's own sound is. */
   volume?: number;
@@ -89,7 +91,7 @@ function StoryFallback() {
  * The viewer owns the timer and sound setting; the player follows `paused`.
  * Every surface is black or dark so a loading or failed slide never flashes white.
  */
-export function StoryMedia({ story, paused, muted = true, volume = 1, loop = false, surfaceType, onReady, onError, onProgress, onEnded }: Props) {
+export function StoryMedia({ story, paused, active = true, muted = true, volume = 1, loop = false, surfaceType, onReady, onError, onProgress, onEnded }: Props) {
   const media = story.kind === 'video' || story.kind === 'boomerang' ? story.video : story.image;
   const { source, failed: sourceFailed } = useStorySourceState(media);
   const [frame, setFrame] = useState({ width: 0, height: 0 });
@@ -101,6 +103,16 @@ export function StoryMedia({ story, paused, muted = true, volume = 1, loop = fal
     setPhotoLoaded(false);
     setPhotoFailed(false);
   }, [mediaKey]);
+  const photoReadySent = useRef(false);
+  useEffect(() => {
+    if (!active) {
+      photoReadySent.current = false;
+      return;
+    }
+    if (!isPhoto || !photoLoaded || photoReadySent.current) return;
+    photoReadySent.current = true;
+    onReady?.();
+  }, [active, isPhoto, photoLoaded, onReady]);
 
   // Only treat a missing source as an error after resolution has failed
   // (or for a permanently missing URL). A null source while authenticated
@@ -138,7 +150,7 @@ export function StoryMedia({ story, paused, muted = true, volume = 1, loop = fal
         </View>
       );
     }
-    return <StoryVideo story={story} paused={paused} muted={muted} volume={volume} loop={loop} surfaceType={surfaceType} source={source} sourceFailed={sourceFailed}
+    return <StoryVideo story={story} paused={paused} active={active} muted={muted} volume={volume} loop={loop} surfaceType={surfaceType} source={source} sourceFailed={sourceFailed}
       onReady={onReady} onError={onError} onProgress={onProgress} onEnded={onEnded} />;
   }
 
@@ -156,12 +168,12 @@ export function StoryMedia({ story, paused, muted = true, volume = 1, loop = fal
         <StoryFallback />
       ) : (
         <>
-          {!photoLoaded ? <StorySkeleton /> : null}
+          {!photoLoaded && active ? <StorySkeleton /> : null}
           {source ? (
             <Image
               onLoad={() => {
                 setPhotoLoaded(true);
-                onReady?.();
+                if (active) onReady?.();
               }}
               onError={() => {
                 setPhotoFailed(true);
@@ -194,7 +206,7 @@ function isProtectedPending(media: string | number | undefined): boolean {
   return media.startsWith(`${API_BASE_URL}/media/`);
 }
 
-function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, surfaceType, source, sourceFailed = false, onReady, onError, onProgress, onEnded }: Props & { source: VideoSource; sourceFailed?: boolean }) {
+function StoryVideo({ story, paused, active = true, muted = true, volume = 1, loop = false, surfaceType, source, sourceFailed = false, onReady, onError, onProgress, onEnded }: Props & { source: VideoSource; sourceFailed?: boolean }) {
   // Latest callbacks for the player listeners, which are attached once per player.
   const callbacks = useRef<MediaCallbacks>({});
   callbacks.current = { onReady, onError, onProgress, onEnded };
@@ -343,6 +355,16 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
     return () => clearTimeout(timer);
   }, [status, player]);
 
+  const wasActive = useRef(active);
+  useEffect(() => {
+    const becameActive = active && !wasActive.current;
+    wasActive.current = active;
+    if (!becameActive) return;
+    // A warmed slide starts from the beginning when it becomes the one on screen.
+    try { player.currentTime = 0; } catch { /* released player */ }
+    if (status === 'ready') callbacks.current.onReady?.();
+  }, [active, player, status]);
+
   useEffect(() => {
     try {
       if (paused) {
@@ -374,8 +396,9 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
           pointerEvents="none"
         />
       ) : null}
-      {/* Dark poster/skeleton until the first frame, never a white flash. */}
-      {status === 'loading' && !playingEvent.isPlaying ? <StorySkeleton /> : null}
+      {/* Cover the empty texture only until this clip can paint. A warmed clip
+          is already ready, so the next slide does not flash the loading frame. */}
+      {active && status === 'loading' && !playingEvent.isPlaying ? <StorySkeleton /> : null}
       {status === 'error' ? <StoryFallback /> : null}
     </View>
   );
@@ -433,6 +456,12 @@ export function useStorySourceState(media: string | number | undefined): { sourc
         const headers = token ? { Authorization: `Bearer ${token}` } : getMediaAuthHeaders();
         if (Platform.OS !== 'web') {
           const source = nativeStorySource(media, headers);
+          const current = cachedStorySource(media);
+          const same = current && typeof current === 'object' && current !== null && 'uri' in current
+            && current.uri === media
+            && JSON.stringify(('headers' in current ? current.headers : null) ?? null) === JSON.stringify(headers ?? null);
+          // Replacing the source restarts the player and shows the loading frame again.
+          if (same) return;
           rememberStorySource(media, source);
           setResolved({ key: media, source, failed: false });
           return;

@@ -138,14 +138,14 @@ test('video progress follows the player, and a failed or unfinished clip cannot 
   assert.match(media, /addListener\('timeUpdate'/);
 });
 
-test('advancing to the next slide keeps the previous frame until the new clip is playing', () => {
-  assert.match(viewer, /holdingPrevious/);
-  assert.match(viewer, /styles\.heldSlide/);
-  assert.match(viewer, /setMediaLayers/);
-  assert.match(viewer, /positionMs > 0\) revealCurrent\(\)/);
-  assert.match(viewer, /readyToPlay can still be a black texture/);
+test('nearby slides stay mounted so the next story can start without the loading frame', () => {
+  assert.match(viewer, /warmStories=\{warmStories\}/);
+  assert.match(viewer, /styles\.warmHidden/);
+  assert.match(viewer, /key=\{item\.id\}/);
+  assert.match(viewer, /active=\{current\}/);
+  assert.doesNotMatch(viewer, /holdingPrevious/);
+  assert.match(media, /becameActive/);
   assert.match(media, /cachedStorySource/);
-  assert.match(media, /rememberStorySource/);
 });
 
 test('the next slide is prefetched, and the sound choice is kept for the session', () => {

@@ -610,17 +610,28 @@ export default function StoryViewerScreen() {
 
   // Media to warm up before the user advances: the next slide and the next
   // person's first slide (plus the previous slide as a cushion).
-  const preloadEntries = useMemo(() => {
-    if (queueIndex < 0) return [] as StoryQueueEntry<Story>[];
-    const end = ownerEnd(queue, queueIndex);
-    const nextUserFirst = end + 1 < queue.length ? end + 1 : -1;
-    const indexes = [queueIndex + 1, nextUserFirst, queueIndex - 1].filter(
-      (at, position, list) => at >= 0 && at < queue.length && list.indexOf(at) === position
-    );
-    return indexes
-      .map((at) => queue[at])
-      .filter((entry) => entry.story.id !== story?.id && entry.story.id !== (neighbor ? queue[neighbor.index]?.story.id : undefined));
-  }, [queue, queueIndex, story?.id, neighbor]);
+  // Keep the current slide and the slides a tap or cube turn can open next
+  // mounted at full size. A 1px hidden player never prepared the next frame,
+  // so every advance remounted and showed the loading picture again.
+  const warmStories = useMemo(() => {
+    if (!story) return [] as Story[];
+    const picked: Story[] = [];
+    const seen = new Set<string>();
+    const add = (item?: Story) => {
+      if (!item || seen.has(item.id)) return;
+      seen.add(item.id);
+      picked.push(item);
+    };
+    add(story);
+    if (queueIndex >= 0 && queueIndex < queue.length) {
+      add(queue[queueIndex + 1]?.story);
+      add(queue[queueIndex - 1]?.story);
+      add(queue[ownerEnd(queue, queueIndex) + 1]?.story);
+      const start = ownerStart(queue, queueIndex);
+      if (start > 0) add(queue[start - 1]?.story);
+    }
+    return picked;
+  }, [story, queue, queueIndex]);
 
   // The gesture handlers are created once; the refs keep the current queue moves.
   const canReplyRef = useRef(false);
@@ -1038,18 +1049,6 @@ export default function StoryViewerScreen() {
   return (
     <View style={styles.screen} {...swipe.panHandlers}>
       <StatusBar style="light" />
-      {/* Hidden paused players for the next slide and the next person's first
-          slide. They warm the media without showing or taking input. */}
-      <View style={styles.preloadLayer} pointerEvents="none">
-        {preloadEntries.map((entry) => (
-          <StoryMedia
-            key={`preload:${entry.story.id}`}
-            story={entry.story}
-            paused
-            muted
-          />
-        ))}
-      </View>
       <Animated.View
         style={[
           styles.page,
@@ -1071,6 +1070,7 @@ export default function StoryViewerScreen() {
           progress={progress}
           paused={paused}
           mediaKey={slideToken}
+          warmStories={warmStories}
           mediaPaused={!focused || isPaused || flipping || moreOpen || viewersOpen || shareOpen}
           soundtrackPlaying={focused && !muted && !isPaused && !moreOpen && !viewersOpen && !shareOpen}
           overlaysPaused={!focused || isPaused || moreOpen || viewersOpen || shareOpen}
@@ -1127,6 +1127,7 @@ export default function StoryViewerScreen() {
             progress={0}
             paused={false}
             mediaKey={`${neighbor.index}:${neighborStory.id}`}
+            warmStories={neighborStory ? [neighborStory] : []}
             mediaPaused
             soundtrackPlaying={false}
             overlaysPaused
@@ -1368,6 +1369,7 @@ type StoryPageProps = {
   progress: number;
   paused: boolean;
   mediaKey: string;
+  warmStories: Story[];
   mediaPaused: boolean;
   soundtrackPlaying: boolean;
   overlaysPaused: boolean;
@@ -1411,7 +1413,7 @@ function StoryPage(props: StoryPageProps) {
     index,
     progress,
     paused,
-    mediaKey,
+    warmStories,
     mediaPaused,
     soundtrackPlaying,
     overlaysPaused,
@@ -1461,37 +1463,9 @@ function StoryPage(props: StoryPageProps) {
   const onMediaError = props.onMediaError ?? noop;
   const onMediaProgress = props.onMediaProgress ?? noopProgress;
   const onMediaEnded = props.onMediaEnded ?? noop;
-  // Keep the previous slide mounted until the next one has a frame. A same-person
-  // advance is a cut, and remounting the player otherwise paints the black skeleton.
-  const [mediaLayers, setMediaLayers] = useState(() => [{ key: mediaKey, story }]);
-  useLayoutEffect(() => {
-    setMediaLayers((current) => {
-      const top = current[current.length - 1];
-      if (top?.key === mediaKey) {
-        if (top.story === story) return current;
-        return [...current.slice(0, -1), { key: mediaKey, story }];
-      }
-      // Text cards paint immediately and never report a media frame.
-      if (story.kind === 'text' || !top) return [{ key: mediaKey, story }];
-      return [top, { key: mediaKey, story }];
-    });
-  }, [mediaKey, story]);
-  const holdingPrevious = mediaLayers.length > 1 && mediaLayers[mediaLayers.length - 1]?.key === mediaKey;
-  const holdingRef = useRef(holdingPrevious);
-  holdingRef.current = holdingPrevious;
-  const visibleLayers = holdingPrevious
-    ? [mediaLayers[mediaLayers.length - 1], ...mediaLayers.slice(0, -1)]
-    : mediaLayers;
-  const revealCurrent = () => {
-    if (holdingRef.current) {
-      holdingRef.current = false;
-      setMediaLayers((layers) => {
-        const current = layers.find((item) => item.key === mediaKey);
-        return current ? [current] : layers;
-      });
-    }
-    onMediaReady();
-  };
+  // Keep nearby slides mounted and already loaded. Switching then shows the
+  // warmed player instead of freezing the last frame or replaying the skeleton.
+  const mountedStories = warmStories.some((item) => item.id === story.id) ? warmStories : [story, ...warmStories];
 
   // The editor saved the filter name and the strength; draw the same numbers.
   const storyParams = scaleParams(
@@ -1524,34 +1498,22 @@ function StoryPage(props: StoryPageProps) {
           loop={story.kind === 'video' || story.kind === 'boomerang'}
           duration={story.kind === 'video' || story.kind === 'boomerang' ? undefined : barMs / 1000}
           playing={soundtrackPlaying} /> : null}
-        {visibleLayers.map((layer) => {
-          const current = layer.key === mediaKey;
-          const video = layer.story.kind === 'video' || layer.story.kind === 'boomerang';
+        {mountedStories.map((item) => {
+          const current = item.id === story.id;
           return (
             <View
-              key={layer.key}
+              key={item.id}
               pointerEvents="none"
-              style={[StyleSheet.absoluteFill, current ? null : styles.heldSlide]}>
+              style={[StyleSheet.absoluteFill, current ? styles.warmCurrent : styles.warmHidden]}>
               <StoryMedia
-                story={layer.story}
+                story={item}
+                active={current}
                 muted={current ? muted : true}
-                volume={layer.story.videoVolume ?? 1}
+                volume={item.videoVolume ?? 1}
                 paused={current ? mediaPaused : true}
-                onReady={current ? () => {
-                  // readyToPlay can still be a black texture. Keep the previous
-                  // frame until this clip has actually moved forward.
-                  if (video && holdingRef.current) return;
-                  revealCurrent();
-                } : undefined}
-                onError={current ? () => {
-                  holdingRef.current = false;
-                  setMediaLayers((layers) => layers.filter((item) => item.key === mediaKey).slice(-1));
-                  onMediaError();
-                } : undefined}
-                onProgress={current ? (positionMs, durationMs) => {
-                  if (holdingRef.current && positionMs > 0) revealCurrent();
-                  onMediaProgress(positionMs, durationMs);
-                } : undefined}
+                onReady={current ? onMediaReady : undefined}
+                onError={current ? onMediaError : undefined}
+                onProgress={current ? onMediaProgress : undefined}
                 onEnded={current ? onMediaEnded : undefined}
               />
             </View>
@@ -1563,7 +1525,7 @@ function StoryPage(props: StoryPageProps) {
       <FilterOverlay params={storyParams} />
 
       {/* Drawn strokes from the editor, as round brush dots. */}
-      {!holdingPrevious && story.drawings?.map((stroke) =>
+      {story.drawings?.map((stroke) =>
         stroke.points.map((point, pointIndex) => (
           <View
             key={`${stroke.id}-${pointIndex}`}
@@ -1591,7 +1553,7 @@ function StoryPage(props: StoryPageProps) {
       )}
 
       {/* Text stories: the words sit over their colour. */}
-      {!holdingPrevious && story.kind === 'text' && story.text ? (
+      {story.kind === 'text' && story.text ? (
         <View style={styles.textStory} pointerEvents="none">
           <Text style={styles.textStoryText}>{story.text}</Text>
         </View>
@@ -1654,7 +1616,7 @@ function StoryPage(props: StoryPageProps) {
       </View>
 
       {/* Text links sit above the story navigation tap zones. */}
-      {!holdingPrevious && story.texts?.map((layer) => (
+      {story.texts?.map((layer) => (
         <View key={layer.id} pointerEvents={parseCaption(layer.text).some((part) => part.type !== 'text') ? 'box-none' : 'none'} style={[styles.textLayer, { left: `${layer.x * 100}%`, top: `${layer.y * 100}%` }]}>
           <StoryText layer={layer} interactive paused={overlaysPaused} />
         </View>
@@ -1726,7 +1688,7 @@ function StoryPage(props: StoryPageProps) {
 
       {/* Every sticker on the slide. */}
       <View style={styles.stickers} pointerEvents="box-none">
-        {!holdingPrevious && story.stickers.map((sticker) => (
+        {story.stickers.map((sticker) => (
           <StoryStickerView
             key={sticker.id}
             storyId={story.remoteId ?? story.id}
@@ -1914,9 +1876,11 @@ const styles = StyleSheet.create({
   cubeShade: {
     backgroundColor: '#000000',
   },
-  heldSlide: {
-    zIndex: 2,
-    elevation: 2,
+  warmCurrent: {
+    zIndex: 1,
+  },
+  warmHidden: {
+    zIndex: 0,
   },
   topFade: {
     position: 'absolute',
