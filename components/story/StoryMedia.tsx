@@ -33,7 +33,8 @@ function cachedStorySource(media: string | number | undefined): VideoSource | un
 }
 
 function nativeStorySource(media: string, headers?: Record<string, string>): VideoSource {
-  return headers ? { uri: media, headers } : { uri: media };
+  // Cache the file so the next slide, and a return to the previous one, can start from disk.
+  return headers ? { uri: media, headers, useCaching: true } : { uri: media, useCaching: true };
 }
 
 type Props = {
@@ -93,7 +94,19 @@ function StoryFallback() {
  */
 export function StoryMedia({ story, paused, active = true, muted = true, volume = 1, loop = false, surfaceType, onReady, onError, onProgress, onEnded }: Props) {
   const media = story.kind === 'video' || story.kind === 'boomerang' ? story.video : story.image;
-  const { source, failed: sourceFailed } = useStorySourceState(media);
+  const [retry, setRetry] = useState(0);
+  const { source, failed: sourceFailed } = useStorySourceState(media, retry);
+  const retried = useRef(false);
+  const retryLoad = () => {
+    if (retried.current) return false;
+    retried.current = true;
+    setRetry((count) => count + 1);
+    return true;
+  };
+  useEffect(() => {
+    retried.current = false;
+    setRetry(0);
+  }, [media]);
   const [frame, setFrame] = useState({ width: 0, height: 0 });
   const [photoLoaded, setPhotoLoaded] = useState(false);
   const [photoFailed, setPhotoFailed] = useState(false);
@@ -118,8 +131,10 @@ export function StoryMedia({ story, paused, active = true, muted = true, volume 
   // (or for a permanently missing URL). A null source while authenticated
   // media is still resolving is loading, not failure.
   useEffect(() => {
+    if (!active) return;
     if (isPhoto) {
       if (sourceFailed || (!source && !isProtectedPending(media))) {
+        if (retryLoad()) return;
         setPhotoFailed(true);
         onError?.();
       }
@@ -127,9 +142,10 @@ export function StoryMedia({ story, paused, active = true, muted = true, volume 
     }
     if (story.kind !== 'video' && story.kind !== 'boomerang') return;
     if (sourceFailed || (!source && !isProtectedPending(media))) {
+      if (retryLoad()) return;
       onError?.();
     }
-  }, [isPhoto, source, sourceFailed, media, onError, story.kind]);
+  }, [active, isPhoto, source, sourceFailed, media, onError, story.kind, retry]);
 
   if (story.kind === 'video' || story.kind === 'boomerang') {
     // An empty Android player reports STATE_ENDED. That fired playToEnd as
@@ -146,12 +162,12 @@ export function StoryMedia({ story, paused, active = true, muted = true, volume 
     if (sourceFailed || !source) {
       return (
         <View style={[styles.fill, { backgroundColor: '#000000' }]}>
-          <StoryFallback />
+          {active && retried.current ? <StoryFallback /> : <StorySkeleton />}
         </View>
       );
     }
-    return <StoryVideo story={story} paused={paused} active={active} muted={muted} volume={volume} loop={loop} surfaceType={surfaceType} source={source} sourceFailed={sourceFailed}
-      onReady={onReady} onError={onError} onProgress={onProgress} onEnded={onEnded} />;
+    return <StoryVideo key={retry} story={story} paused={paused} active={active} muted={muted} volume={volume} loop={loop} surfaceType={surfaceType} source={source} sourceFailed={sourceFailed}
+      onReady={onReady} onError={onError} onRetry={retryLoad} onProgress={onProgress} onEnded={onEnded} />;
   }
 
   if (story.kind === 'text') {
@@ -206,10 +222,12 @@ function isProtectedPending(media: string | number | undefined): boolean {
   return media.startsWith(`${API_BASE_URL}/media/`);
 }
 
-function StoryVideo({ story, paused, active = true, muted = true, volume = 1, loop = false, surfaceType, source, sourceFailed = false, onReady, onError, onProgress, onEnded }: Props & { source: VideoSource; sourceFailed?: boolean }) {
+function StoryVideo({ story, paused, active = true, muted = true, volume = 1, loop = false, surfaceType, source, sourceFailed = false, onReady, onError, onRetry, onProgress, onEnded }: Props & { source: VideoSource; sourceFailed?: boolean; onRetry?: () => boolean }) {
   // Latest callbacks for the player listeners, which are attached once per player.
-  const callbacks = useRef<MediaCallbacks>({});
-  callbacks.current = { onReady, onError, onProgress, onEnded };
+  const callbacks = useRef<MediaCallbacks & { onRetry?: () => boolean }>({});
+  callbacks.current = { onReady, onError, onRetry, onProgress, onEnded };
+  const activeRef = useRef(active);
+  activeRef.current = active;
   // Release the native player while another app is open; return loads lazily.
   const [appActive, setAppActive] = useState(() => AppState.currentState == null || AppState.currentState === 'active');
   useEffect(() => {
@@ -260,9 +278,11 @@ function StoryVideo({ story, paused, active = true, muted = true, volume = 1, lo
   }, [playerSource, sourceFailed]);
 
   useEffect(() => {
-    if (status !== 'error') return;
+    if (status !== 'error' || !active) return;
+    // A slide that failed while it was warming gets one fresh load when it is shown.
+    if (callbacks.current.onRetry?.()) return;
     callbacks.current.onError?.();
-  }, [status]);
+  }, [status, active]);
 
   useEffect(() => {
     try {
@@ -294,6 +314,9 @@ function StoryVideo({ story, paused, active = true, muted = true, volume = 1, lo
     };
     const markError = () => {
       setStatus('error');
+      // Hidden warm players recover when they become the slide on screen.
+      if (!activeRef.current) return;
+      if (callbacks.current.onRetry?.()) return;
       callbacks.current.onError?.();
     };
     const subscriptions = [
@@ -335,10 +358,10 @@ function StoryVideo({ story, paused, active = true, muted = true, volume = 1, lo
     return () => subscriptions.forEach((subscription) => subscription.remove());
   }, [player]);
 
-  // A clip that never becomes ready must not hold the viewer on a skeleton.
-  // Also covers the case where protected media never resolves.
+  // A slow clip is still loading. Marking it unavailable after 12 seconds
+  // made the next story, and a return to the previous one, show the failure page.
   useEffect(() => {
-    if (status !== 'loading') return;
+    if (!active || status !== 'loading') return;
     const timer = setTimeout(() => {
       try {
         if (player.status === 'readyToPlay' || player.playing) {
@@ -346,22 +369,31 @@ function StoryVideo({ story, paused, active = true, muted = true, volume = 1, lo
           callbacks.current.onReady?.();
           return;
         }
+        if (player.status === 'error') {
+          setStatus('error');
+          return;
+        }
       } catch {
-        // Fall through to the error path.
+        // The player is gone; the slide can try once more.
       }
-      setStatus('error');
-      callbacks.current.onError?.();
+      callbacks.current.onRetry?.();
     }, 12000);
     return () => clearTimeout(timer);
-  }, [status, player]);
+  }, [active, status, player]);
 
   const wasActive = useRef(active);
   useEffect(() => {
     const becameActive = active && !wasActive.current;
     wasActive.current = active;
     if (!becameActive) return;
+    if (status === 'error') {
+      callbacks.current.onRetry?.();
+      return;
+    }
     // A warmed slide starts from the beginning when it becomes the one on screen.
-    try { player.currentTime = 0; } catch { /* released player */ }
+    try {
+      if ((Number(player.currentTime) || 0) > 0.05) player.currentTime = 0;
+    } catch { /* released player */ }
     if (status === 'ready') callbacks.current.onReady?.();
   }, [active, player, status]);
 
@@ -399,7 +431,7 @@ function StoryVideo({ story, paused, active = true, muted = true, volume = 1, lo
       {/* Cover the empty texture only until this clip can paint. A warmed clip
           is already ready, so the next slide does not flash the loading frame. */}
       {active && status === 'loading' && !playingEvent.isPlaying ? <StorySkeleton /> : null}
-      {status === 'error' ? <StoryFallback /> : null}
+      {active && status === 'error' ? <StoryFallback /> : null}
     </View>
   );
 }
@@ -411,7 +443,7 @@ export function StoryThumbnail({ uri, style }: { uri?: string | number; style?: 
 }
 
 /** Authenticated media needs headers on native and a blob URL in browsers. */
-export function useStorySourceState(media: string | number | undefined): { source: VideoSource; failed: boolean } {
+export function useStorySourceState(media: string | number | undefined, retry = 0): { source: VideoSource; failed: boolean } {
   // AI-character story media is public, like avatars. It needs no session
   // header and must not wait for session restore before it starts loading.
   const publicAiMedia = typeof media === 'string' && /\/media\/ai-character\//.test(media);
@@ -483,7 +515,7 @@ export function useStorySourceState(media: string | number | undefined): { sourc
     return () => {
       active = false;
     };
-  }, [media, protectedMedia]);
+  }, [media, protectedMedia, retry]);
   if (resolved.key === media) return { source: resolved.source, failed: resolved.failed };
   const again = cachedStorySource(media);
   if (again) return { source: again, failed: false };

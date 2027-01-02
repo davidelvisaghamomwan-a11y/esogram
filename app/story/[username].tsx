@@ -331,33 +331,34 @@ export default function StoryViewerScreen() {
     };
   }, [viewerToast, viewerToastOpacity]);
 
-  // A deep link, or a ring drawn from the home feed before the story store
-  // answered, can open a story the store does not hold yet. Pull the feed
-  // once, then look the target up by story id or by username.
+  // A cached slide is not the whole tray. Refresh the feed and this person's
+  // live stories on every open, so Next and Previous have every slide to play.
+  const loadedRouteRef = useRef<string | null>(null);
   useEffect(() => {
-    if (direct || stories.length) return;
+    if (!raw || loadedRouteRef.current === raw) return;
+    loadedRouteRef.current = raw;
     void (async () => {
-      if (!raw) return;
       await useStoryStore.getState().syncFromServer().catch(() => false);
-      if (useStoryStore.getState().storyById(raw)) return;
       const looksLikeId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw);
+      const remember = (rows: StoryFeedRow[] | null) => {
+        if (!Array.isArray(rows)) return;
+        for (const item of rows) {
+          const row = item as Partial<StoryFeedRow>;
+          if (row && typeof row.id === 'string' && typeof row.media_type === 'string') {
+            useStoryStore.getState().receiveStory(storyFromRow(row as StoryFeedRow));
+          }
+        }
+      };
       if (looksLikeId) {
-        const row = await fetchStoryById(raw);
+        const known = useStoryStore.getState().storyById(raw);
+        const row = known ? null : await fetchStoryById(raw);
         if (row) useStoryStore.getState().receiveStory(storyFromRow(row));
+        const username = known?.username ?? row?.username;
+        if (username) remember(await fetchUserStories(username));
         return;
       }
-      // The segment is a username: load that account's live stories.
-      const rows = await fetchUserStories(raw);
-      if (!Array.isArray(rows)) return;
-      for (const item of rows) {
-        const row = item as Partial<StoryFeedRow>;
-        if (row && typeof row.id === 'string' && typeof row.media_type === 'string') {
-          useStoryStore.getState().receiveStory(storyFromRow(row as StoryFeedRow));
-        }
-      }
+      remember(await fetchUserStories(raw));
     })();
-    // Only the first miss triggers the call.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [raw]);
 
   // Start at the linked story, or at the owner's first unseen story. The
@@ -382,7 +383,9 @@ export default function StoryViewerScreen() {
   const mediaUri = story ? (story.kind === 'video' || story.kind === 'boomerang' ? story.video : story.image) : undefined;
   const awaitsMedia = Boolean(story) && story?.kind !== 'text';
   // A missing media URL is an error, and the timer waits until the media is drawn.
-  const mediaReady = !awaitsMedia || (Boolean(mediaUri) && readyToken === slideToken);
+  // The queue index can settle after the first frame. Readiness follows the
+  // story itself, so a late index does not leave the slide unable to advance.
+  const mediaReady = !awaitsMedia || (Boolean(mediaUri) && readyToken === story?.id);
   const mediaError = errorToken === slideToken;
 
   // A person change slides both pages side by side: the current page moves
@@ -554,6 +557,7 @@ export default function StoryViewerScreen() {
     elapsed.current = 0;
     setProgress(0);
     setMediaDurationMs(0);
+    setErrorToken('');
   }, [slideToken]);
 
   // A user-to-user turn is a fresh page: clear counters, reply text, hold and
@@ -1083,7 +1087,7 @@ export default function StoryViewerScreen() {
           heartScale={heartScale}
           resharing={resharing}
           replyInputRef={replyInputRef}
-          onMediaReady={() => setReadyToken(slideToken)}
+          onMediaReady={() => setReadyToken(story.id)}
           onMediaError={() => setErrorToken(slideToken)}
           onMediaProgress={(positionMs, durationMs) => { if (durationMs > 0) setProgress(Math.min(1, positionMs / Math.min(60000, durationMs))); if (durationMs > 0) setMediaDurationMs(durationMs); }}
           onMediaEnded={() => { if (mediaReady) nextRef.current(); }}

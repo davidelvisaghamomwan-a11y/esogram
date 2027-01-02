@@ -146,6 +146,12 @@ test('nearby slides stay mounted so the next story can start without the loading
   assert.doesNotMatch(viewer, /holdingPrevious/);
   assert.match(media, /becameActive/);
   assert.match(media, /cachedStorySource/);
+  assert.match(media, /useCaching: true/);
+  assert.match(media, /A slow clip is still loading/);
+  assert.doesNotMatch(media, /setStatus\('error'\);\s*callbacks\.current\.onError\?\.\(\);\s*\}, 12000\)/);
+  assert.match(viewer, /readyToken === story\?\.id/);
+  assert.match(viewer, /fetchUserStories\(raw\)/);
+  assert.doesNotMatch(viewer, /if \(direct \|\| stories\.length\) return;/);
 });
 
 test('the next slide is prefetched, and the sound choice is kept for the session', () => {
