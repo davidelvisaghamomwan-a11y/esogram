@@ -45,7 +45,7 @@ export default function InstagramStoryPreviewRoute() {
   const items = useMemo<IgStoryItem[]>(
     () =>
       liveStories(personStories).flatMap<IgStoryItem>((story) => {
-        const base = { id: story.id, createdAt: story.createdAt, durationMs: story.durationMs };
+        const base = { id: story.id, remoteId: story.remoteId, createdAt: story.createdAt, durationMs: story.durationMs };
         if (story.kind === 'text' && story.text) {
           return [{ ...base, kind: 'text', text: story.text, background: story.background ?? '#000000' }];
         }
@@ -93,12 +93,15 @@ export default function InstagramStoryPreviewRoute() {
       <StatusBar style="light" />
       <InstagramStoryViewer
         key={username}
-        owner={{ username, avatarUrl, ringState, onPress: openProfile }}
+        owner={{ username, avatarUrl, ringState, onPress: openProfile, isMine: username === me }}
         items={items}
         onFinishOwner={nextPerson}
         onPreviousOwner={previousPerson}
         onClose={close}
         onItemShown={(item) => useStoryStore.getState().markSeen(item.id)}
+        onOpenInsights={(item) => {
+          router.push({ pathname: '/story/ig-insights', params: { storyId: item.remoteId ?? item.id } } as never);
+        }}
         onReply={(text, item) => {
           void sendStoryReply(item.id, text);
         }}

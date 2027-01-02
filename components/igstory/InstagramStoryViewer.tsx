@@ -42,6 +42,8 @@ const SWIPE_CHANGE_PX = 60;
 export type IgStoryItem =
   | {
       id: string;
+      /** Server id, used for the insights screen. */
+      remoteId?: string;
       kind: 'photo';
       /** Photo URL. */
       mediaUrl: string;
@@ -50,6 +52,7 @@ export type IgStoryItem =
     }
   | {
       id: string;
+      remoteId?: string;
       kind: 'video';
       /** Video URL, or a bundled asset (number). */
       source: VideoSource;
@@ -61,6 +64,7 @@ export type IgStoryItem =
     }
   | {
       id: string;
+      remoteId?: string;
       kind: 'text';
       text: string;
       background: string;
@@ -75,6 +79,8 @@ export type IgStoryOwner = {
   ringState?: StoryRingState;
   /** Opens the person's profile when their name or avatar is tapped. */
   onPress?: () => void;
+  /** True when the signed-in person owns these stories: shows the Insights button. */
+  isMine?: boolean;
 };
 
 export type InstagramStoryViewerProps = {
@@ -90,6 +96,8 @@ export type InstagramStoryViewerProps = {
   onClose: () => void;
   /** Called when an item is shown on screen (for "seen"). */
   onItemShown?: (item: IgStoryItem) => void;
+  /** Opens the insights screen (viewers and likes) for the item on screen. Owner only. */
+  onOpenInsights?: (item: IgStoryItem) => void;
   /** Sends a short reply to the item on screen. Optional: hides the reply bar when not given. */
   onReply?: (text: string, item: IgStoryItem) => void;
 };
@@ -104,6 +112,7 @@ export function InstagramStoryViewer({
   onPreviousOwner,
   onClose,
   onItemShown,
+  onOpenInsights,
   onReply,
 }: InstagramStoryViewerProps) {
   const insets = useSafeAreaInsets();
@@ -251,7 +260,16 @@ export function InstagramStoryViewer({
         />
       </View>
 
-      {onReply ? (
+      {owner.isMine && onOpenInsights ? (
+        <Pressable
+          onPress={() => onOpenInsights(current)}
+          style={[styles.insights, { bottom: insets.bottom + 16 }]}
+          accessibilityRole="button"
+          accessibilityLabel="Story insights"
+        >
+          <Text style={styles.insightsText}>Insights</Text>
+        </Pressable>
+      ) : onReply ? (
         <StoryReplyBar
           placeholder={`Reply to ${owner.username}…`}
           bottomInset={insets.bottom}
@@ -374,6 +392,23 @@ const styles = StyleSheet.create({
   closeText: {
     color: '#FFFFFF',
     fontSize: 22,
+  },
+  insights: {
+    position: 'absolute',
+    left: 12,
+    minHeight: TOUCH_TARGET,
+    paddingHorizontal: 16,
+    borderRadius: 24,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.6)',
+    justifyContent: 'center',
+    zIndex: 4,
+  },
+  insightsText: {
+    color: '#FFFFFF',
+    fontWeight: '600',
+    fontSize: 14,
   },
   empty: {
     flex: 1,

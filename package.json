@@ -15,7 +15,8 @@
     "test:screens": "node scripts/screens.test.mts",
     "reels-format": "node scripts/reels-format-check.mjs",
     "reels-caption": "node scripts/reels-caption-check.mjs",
-    "test:brightdata-instagram": "node scripts/brightdata-instagram.test.mjs"
+    "test:brightdata-instagram": "node scripts/brightdata-instagram.test.mjs",
+    "test:igstory": "node --test scripts/igstory.test.mts"
   },
   "dependencies": {
     "@config-plugins/react-native-webrtc": "13.0.0",
