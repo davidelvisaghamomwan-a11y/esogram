@@ -1,30 +1,26 @@
 /**
- * Top row of a story: the person's ring and avatar, name, time posted, and close.
- * Tapping the name or avatar opens their profile (when onPressOwner is given).
+ * Top row of a story, as in Instagram: avatar (with a blue + badge on your own
+ * story), username in bold, time posted in grey. No close button: swipe down or
+ * the Android back button closes the story. Sits under the progress bar.
  */
 import { Image } from 'expo-image';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { StoryRing, type StoryRingState } from './StoryRing';
 
-const TOUCH_TARGET = 48;
+const AVATAR = 32;
+const BADGE = 14;
 
 export type StoryHeaderProps = {
   username: string;
   avatarUrl?: string | null;
   timeLabel: string;
+  /** Your own story shows a blue + badge on the avatar. */
+  ownBadge?: boolean;
   ringState?: StoryRingState;
   onPressOwner?: () => void;
-  onClose: () => void;
 };
 
-export function StoryHeader({
-  username,
-  avatarUrl,
-  timeLabel,
-  ringState = 'seen',
-  onPressOwner,
-  onClose,
-}: StoryHeaderProps) {
+export function StoryHeader({ username, avatarUrl, timeLabel, ownBadge = false, ringState = 'seen', onPressOwner }: StoryHeaderProps) {
   return (
     <View style={styles.row}>
       <Pressable
@@ -34,17 +30,20 @@ export function StoryHeader({
         accessibilityLabel={`Open ${username}'s profile`}
         style={styles.owner}
       >
-        <StoryRing state={ringState} size={36} gap={2}>
-          {avatarUrl ? <Image source={{ uri: avatarUrl }} style={styles.avatar} /> : <View style={styles.avatarEmpty} />}
-        </StoryRing>
+        <View>
+          <StoryRing state={ringState} size={AVATAR + 8} gap={2}>
+            {avatarUrl ? <Image source={{ uri: avatarUrl }} style={styles.avatar} /> : <View style={styles.avatarEmpty} />}
+          </StoryRing>
+          {ownBadge ? (
+            <View style={styles.badge} accessibilityLabel="Your story">
+              <Text style={styles.badgePlus}>+</Text>
+            </View>
+          ) : null}
+        </View>
         <Text style={styles.name} numberOfLines={1}>
           {username}
         </Text>
         <Text style={styles.time}>{timeLabel}</Text>
-      </Pressable>
-      <View style={styles.spacer} />
-      <Pressable onPress={onClose} style={styles.close} accessibilityRole="button" accessibilityLabel="Close story">
-        <Text style={styles.closeText}>✕</Text>
       </Pressable>
     </View>
   );
@@ -54,10 +53,9 @@ const styles = StyleSheet.create({
   row: {
     position: 'absolute',
     left: 12,
-    right: 8,
+    right: 12,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
     zIndex: 3,
   },
   owner: {
@@ -67,35 +65,41 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   avatar: {
-    width: 32,
-    height: 32,
+    width: AVATAR,
+    height: AVATAR,
   },
   avatarEmpty: {
-    width: 32,
-    height: 32,
+    width: AVATAR,
+    height: AVATAR,
     backgroundColor: '#4B4B4B',
+  },
+  badge: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: BADGE + 4,
+    height: BADGE + 4,
+    borderRadius: (BADGE + 4) / 2,
+    backgroundColor: '#0095F6',
+    borderWidth: 1.5,
+    borderColor: '#000000',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgePlus: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+    lineHeight: 14,
   },
   name: {
     color: '#FFFFFF',
-    fontWeight: '600',
+    fontWeight: '700',
     fontSize: 14,
-    maxWidth: 160,
+    maxWidth: 170,
   },
   time: {
     color: '#D1D5DB',
     fontSize: 13,
-  },
-  spacer: {
-    flex: 1,
-  },
-  close: {
-    width: TOUCH_TARGET,
-    height: TOUCH_TARGET,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  closeText: {
-    color: '#FFFFFF',
-    fontSize: 22,
   },
 });

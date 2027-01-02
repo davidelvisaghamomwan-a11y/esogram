@@ -13,11 +13,14 @@
  * old viewer keeps working untouched while this is built and tested.
  */
 import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Ionicons } from '@expo/vector-icons';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Dimensions,
+  Share,
   PanResponder,
   Pressable,
   StyleSheet,
@@ -26,7 +29,6 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { timeAgoLabel } from '@/lib/mockStoryViewers';
-import { Ionicons } from '@expo/vector-icons';
 import { StoryHeader, StoryProgressBar, StoryReplyBar, type StoryRingState } from './ui';
 
 /** Touch target size used across the app (lib/layout.ts). */
@@ -110,6 +112,8 @@ export type InstagramStoryViewerProps = {
   onOpenSettings?: () => void;
   /** Owner bar: start a new story. */
   onCreate?: () => void;
+  /** Owner bar: up to two viewer photo URLs for the Activity avatars. */
+  loadViewerAvatars?: (item: IgStoryItem) => Promise<string[]>;
   /** Sends a short reply to the item on screen. Optional: hides the reply bar when not given. */
   onReply?: (text: string, item: IgStoryItem) => void;
 };
@@ -129,9 +133,11 @@ export function InstagramStoryViewer({
   onDelete,
   onOpenSettings,
   onCreate,
+  loadViewerAvatars,
   onReply,
 }: InstagramStoryViewerProps) {
   const [moreOpen, setMoreOpen] = useState(false);
+  const [viewerAvatars, setViewerAvatars] = useState<string[]>([]);
   const insets = useSafeAreaInsets();
   const [index, setIndex] = useState(() => Math.min(Math.max(startIndex, 0), Math.max(items.length - 1, 0)));
   const [paused, setPaused] = useState(false);
@@ -169,6 +175,13 @@ export function InstagramStoryViewer({
   useEffect(() => {
     if (!current) return;
     onItemShown?.(current);
+    if (owner.isMine && loadViewerAvatars) {
+      let alive = true;
+      loadViewerAvatars(current).then((urls) => alive && setViewerAvatars(urls)).catch(() => alive && setViewerAvatars([]));
+      return () => {
+        alive = false;
+      };
+    }
     progress.setValue(0);
     remainingRef.current = durationFor(current);
     if (!paused) startBar(remainingRef.current);
@@ -248,16 +261,18 @@ export function InstagramStoryViewer({
     <Animated.View style={[styles.root, { transform: [{ translateY: swipeY }] }]} {...swipe.panHandlers}>
       <ItemMedia key={current.id} item={current} paused={paused} onBroken={skipBroken} />
 
-      <StoryProgressBar count={items.length} index={index} progress={progress} top={insets.top + 8} />
+      <StoryProgressBar count={items.length} index={index} progress={progress} top={insets.top + 6} />
 
-      <StoryHeader
-        username={owner.username}
-        avatarUrl={owner.avatarUrl}
-        timeLabel={timeAgoLabel(current.createdAt)}
-        ringState={owner.ringState ?? 'seen'}
-        onPressOwner={owner.onPress}
-        onClose={onClose}
-      />
+      <View style={[styles.headerPosition, { top: insets.top + 18 }]}>
+        <StoryHeader
+          username={owner.username}
+          avatarUrl={owner.avatarUrl}
+          timeLabel={timeAgoLabel(current.createdAt)}
+          ownBadge={owner.isMine}
+          ringState={owner.ringState ?? 'seen'}
+          onPressOwner={owner.onPress}
+        />
+      </View>
 
       {/* Tap zones. Press and hold pauses; a quick tap moves. */}
       <View style={styles.zones} pointerEvents="box-none">
@@ -279,9 +294,14 @@ export function InstagramStoryViewer({
 
       {owner.isMine ? (
         <OwnerBar
-          bottom={insets.bottom + 12}
+          bottom={insets.bottom + 8}
+          avatars={viewerAvatars}
           onActivity={() => current && onOpenInsights?.(current)}
           onCreate={onCreate}
+          onSend={() => {
+            const url = current?.kind === 'photo' ? current.mediaUrl : current?.kind === 'video' && typeof current.source === 'string' ? current.source : '';
+            if (url) void Share.share({ message: url });
+          }}
           onMore={() => {
             setPaused(true);
             setMoreOpen(true);
@@ -341,35 +361,57 @@ export function InstagramStoryViewer({
   );
 }
 
-/** Bottom row for your own story: Activity (viewers), Create, More. */
+/** Bottom row for your own story: Activity (viewer avatars), Create, Send, More. */
 function OwnerBar({
   bottom,
+  avatars,
   onActivity,
   onCreate,
+  onSend,
   onMore,
 }: {
   bottom: number;
+  avatars: string[];
   onActivity: () => void;
   onCreate?: () => void;
+  onSend: () => void;
   onMore: () => void;
 }) {
+  const faces = [avatars[0] ?? null, avatars[1] ?? null];
   return (
-    <View style={[styles.ownerBar, { bottom }]}>
-      <Pressable onPress={onActivity} style={styles.ownerItem} accessibilityRole="button" accessibilityLabel="Activity">
-        <Ionicons name="eye-outline" size={24} color="#FFFFFF" />
-        <Text style={styles.ownerLabel}>Activity</Text>
-      </Pressable>
-      {onCreate ? (
-        <Pressable onPress={onCreate} style={styles.ownerItem} accessibilityRole="button" accessibilityLabel="Create a story">
-          <Ionicons name="add-circle-outline" size={24} color="#FFFFFF" />
-          <Text style={styles.ownerLabel}>Create</Text>
+    <>
+      <LinearGradient
+        pointerEvents="none"
+        colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.65)']}
+        style={[styles.ownerShade, { height: bottom + 120 }]}
+      />
+      <View style={[styles.ownerBar, { bottom }]}>
+        <Pressable onPress={onActivity} style={styles.ownerItem} accessibilityRole="button" accessibilityLabel="Activity">
+          <View style={styles.faces}>
+            {faces.map((uri, i) => (
+              <View key={i} style={[styles.face, i > 0 ? styles.faceOverlap : null]}>
+                {uri ? <Image source={{ uri }} style={styles.faceImage} /> : null}
+              </View>
+            ))}
+          </View>
+          <Text style={styles.ownerLabel}>Activity</Text>
         </Pressable>
-      ) : null}
-      <Pressable onPress={onMore} style={styles.ownerItem} accessibilityRole="button" accessibilityLabel="More">
-        <Ionicons name="ellipsis-horizontal" size={24} color="#FFFFFF" />
-        <Text style={styles.ownerLabel}>More</Text>
-      </Pressable>
-    </View>
+        {onCreate ? (
+          <Pressable onPress={onCreate} style={styles.ownerItem} accessibilityRole="button" accessibilityLabel="Create a story">
+            <Ionicons name="film-outline" size={26} color="#FFFFFF" />
+            <Text style={styles.ownerLabel}>Create</Text>
+          </Pressable>
+        ) : null}
+        <Pressable onPress={onSend} style={styles.ownerItem} accessibilityRole="button" accessibilityLabel="Send">
+          <Ionicons name="paper-plane-outline" size={26} color="#FFFFFF" />
+          <Text style={styles.ownerLabel}>Send</Text>
+        </Pressable>
+        <Pressable onPress={onMore} style={styles.ownerItem} accessibilityRole="button" accessibilityLabel="More">
+          <Ionicons name="ellipsis-vertical" size={24} color="#FFFFFF" />
+          <Text style={styles.ownerLabel}>More</Text>
+        </Pressable>
+      </View>
+    </>
   );
 }
 
@@ -432,7 +474,7 @@ function ItemMedia({
     <Image
       source={{ uri: item.mediaUrl }}
       style={StyleSheet.absoluteFill}
-      contentFit="contain"
+      contentFit="cover"
       onError={onBroken}
     />
   );
@@ -468,8 +510,8 @@ function VideoItem({
 
   return (
     <View style={StyleSheet.absoluteFill}>
-      {posterUrl ? <Image source={{ uri: posterUrl }} style={StyleSheet.absoluteFill} contentFit="contain" /> : null}
-      <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="contain" nativeControls={false} />
+      {posterUrl ? <Image source={{ uri: posterUrl }} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
+      <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="cover" nativeControls={false} />
     </View>
   );
 }
@@ -535,24 +577,59 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontSize: 14,
   },
+  headerPosition: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    zIndex: 3,
+  },
+  ownerShade: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 3,
+  },
   ownerBar: {
     position: 'absolute',
     left: 0,
     right: 0,
     flexDirection: 'row',
-    justifyContent: 'space-around',
+    alignItems: 'flex-end',
     zIndex: 4,
   },
   ownerItem: {
-    minWidth: TOUCH_TARGET,
-    minHeight: TOUCH_TARGET,
+    flex: 1,
+    minHeight: TOUCH_TARGET + 12,
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'flex-end',
   },
   ownerLabel: {
     color: '#FFFFFF',
     fontSize: 12,
-    marginTop: 2,
+    fontWeight: '500',
+    marginTop: 4,
+  },
+  faces: {
+    flexDirection: 'row',
+    height: 26,
+    alignItems: 'center',
+  },
+  face: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    overflow: 'hidden',
+    backgroundColor: '#4B4B4B',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+  },
+  faceOverlap: {
+    marginLeft: -9,
+  },
+  faceImage: {
+    width: 26,
+    height: 26,
   },
   replyRow: {
     position: 'absolute',

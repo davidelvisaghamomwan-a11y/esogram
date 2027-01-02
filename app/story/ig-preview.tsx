@@ -14,6 +14,7 @@ import { storyPeopleOrder } from '@/components/igstory/storyPeopleOrder';
 import { liveStories } from '@/lib/storyNavigation';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { useProfileStore } from '@/store/profileStore';
+import { fetchStoryViewersRemote } from '@/lib/storyViewersApi';
 import { sendStoryReply, useStoryStore } from '@/store/storyStore';
 
 export default function InstagramStoryPreviewRoute() {
@@ -111,7 +112,11 @@ export default function InstagramStoryPreviewRoute() {
           });
         }}
         onOpenSettings={() => router.push('/story/settings' as never)}
-        onCreate={() => router.push('/story/ig-create' as never)}
+        onCreate={() => router.push({ pathname: '/create-flow/gallery', params: { mode: 'story' } } as never)}
+        loadViewerAvatars={async (item) => {
+          const rows = await fetchStoryViewersRemote(item.remoteId ?? item.id);
+          return (rows ?? []).map((row) => row.avatar_url ?? '').filter(Boolean).slice(0, 2);
+        }}
         onOpenInsights={(item) => {
           router.push({ pathname: '/story/ig-insights', params: { storyId: item.remoteId ?? item.id } } as never);
         }}
