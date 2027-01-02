@@ -22,7 +22,8 @@ test('media fills the screen: cover, never contain (no black bars)', () => {
 });
 
 test('a broken last story stays on a card and never closes by itself', () => {
-  assert.match(viewer, /brokenItemAction\(index, items\.length\)/);
+  assert.match(viewer, /brokenItemAction\(s\.index, s\.count\)/);
+  assert.match(viewer, /count: items\.length/);
   assert.match(viewer, /Story unavailable/);
 });
 
