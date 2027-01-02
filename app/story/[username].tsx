@@ -1463,6 +1463,25 @@ function StoryPage(props: StoryPageProps) {
   const onMediaError = props.onMediaError ?? noop;
   const onMediaProgress = props.onMediaProgress ?? noopProgress;
   const onMediaEnded = props.onMediaEnded ?? noop;
+  // Keep the previous slide mounted until the next one has a frame. A same-person
+  // advance is a cut, and remounting the player otherwise paints the black skeleton.
+  const [mediaLayers, setMediaLayers] = useState(() => [{ key: mediaKey, story }]);
+  useLayoutEffect(() => {
+    setMediaLayers((current) => {
+      const top = current[current.length - 1];
+      if (top?.key === mediaKey) {
+        if (top.story === story) return current;
+        return [...current.slice(0, -1), { key: mediaKey, story }];
+      }
+      // Text cards paint immediately and never report a media frame.
+      if (story.kind === 'text' || !top) return [{ key: mediaKey, story }];
+      return [top, { key: mediaKey, story }];
+    });
+  }, [mediaKey, story]);
+  const holdingPrevious = mediaLayers.length > 1 && mediaLayers[mediaLayers.length - 1]?.key === mediaKey;
+  const visibleLayers = holdingPrevious
+    ? [mediaLayers[mediaLayers.length - 1], ...mediaLayers.slice(0, -1)]
+    : mediaLayers;
 
   // The editor saved the filter name and the strength; draw the same numbers.
   const storyParams = scaleParams(
@@ -1495,19 +1514,39 @@ function StoryPage(props: StoryPageProps) {
           loop={story.kind === 'video' || story.kind === 'boomerang'}
           duration={story.kind === 'video' || story.kind === 'boomerang' ? undefined : barMs / 1000}
           playing={soundtrackPlaying} /> : null}
-        <StoryMedia key={mediaKey} story={story} muted={muted} volume={story.videoVolume ?? 1}
-          paused={mediaPaused}
-          onReady={onMediaReady}
-          onError={onMediaError}
-          onProgress={onMediaProgress}
-          onEnded={onMediaEnded} />
+        {visibleLayers.map((layer) => {
+          const current = layer.key === mediaKey;
+          return (
+            <View
+              key={layer.key}
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, current ? null : styles.heldSlide]}>
+              <StoryMedia
+                story={layer.story}
+                muted={current ? muted : true}
+                volume={layer.story.videoVolume ?? 1}
+                paused={current ? mediaPaused : true}
+                onReady={current ? () => {
+                  setMediaLayers((layers) => layers.filter((item) => item.key === mediaKey).slice(-1));
+                  onMediaReady();
+                } : undefined}
+                onError={current ? () => {
+                  setMediaLayers((layers) => layers.filter((item) => item.key === mediaKey).slice(-1));
+                  onMediaError();
+                } : undefined}
+                onProgress={current ? onMediaProgress : undefined}
+                onEnded={current ? onMediaEnded : undefined}
+              />
+            </View>
+          );
+        })}
       </View>
 
       {/* The editor filter, redrawn from the same numbers, at the same intensity. */}
       <FilterOverlay params={storyParams} />
 
       {/* Drawn strokes from the editor, as round brush dots. */}
-      {story.drawings?.map((stroke) =>
+      {!holdingPrevious && story.drawings?.map((stroke) =>
         stroke.points.map((point, pointIndex) => (
           <View
             key={`${stroke.id}-${pointIndex}`}
@@ -1535,7 +1574,7 @@ function StoryPage(props: StoryPageProps) {
       )}
 
       {/* Text stories: the words sit over their colour. */}
-      {story.kind === 'text' && story.text ? (
+      {!holdingPrevious && story.kind === 'text' && story.text ? (
         <View style={styles.textStory} pointerEvents="none">
           <Text style={styles.textStoryText}>{story.text}</Text>
         </View>
@@ -1598,7 +1637,7 @@ function StoryPage(props: StoryPageProps) {
       </View>
 
       {/* Text links sit above the story navigation tap zones. */}
-      {story.texts?.map((layer) => (
+      {!holdingPrevious && story.texts?.map((layer) => (
         <View key={layer.id} pointerEvents={parseCaption(layer.text).some((part) => part.type !== 'text') ? 'box-none' : 'none'} style={[styles.textLayer, { left: `${layer.x * 100}%`, top: `${layer.y * 100}%` }]}>
           <StoryText layer={layer} interactive paused={overlaysPaused} />
         </View>
@@ -1670,7 +1709,7 @@ function StoryPage(props: StoryPageProps) {
 
       {/* Every sticker on the slide. */}
       <View style={styles.stickers} pointerEvents="box-none">
-        {story.stickers.map((sticker) => (
+        {!holdingPrevious && story.stickers.map((sticker) => (
           <StoryStickerView
             key={sticker.id}
             storyId={story.remoteId ?? story.id}
@@ -1857,6 +1896,10 @@ const styles = StyleSheet.create({
   },
   cubeShade: {
     backgroundColor: '#000000',
+  },
+  heldSlide: {
+    zIndex: 2,
+    elevation: 2,
   },
   topFade: {
     position: 'absolute',

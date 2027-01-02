@@ -7,8 +7,34 @@ import type { Story } from '@/lib/storyData';
 import { toImageSource } from '@/lib/feed';
 import { STORY } from '@/lib/storyTheme';
 import { API_BASE_URL } from '@/lib/config';
+import { getMediaAuthHeaders } from '@/lib/media-auth';
 import { loadSession } from '@/lib/session';
 import { RESUME_MEDIA_DELAY_MS } from '@/lib/resumeOptimizer';
+
+/** Resolved story sources, so the next slide can start without a second blank load. */
+const resolvedStorySources = new Map<string, VideoSource>();
+
+function rememberStorySource(media: string, source: VideoSource) {
+  if (source == null) return;
+  resolvedStorySources.delete(media);
+  resolvedStorySources.set(media, source);
+  if (resolvedStorySources.size <= 8) return;
+  const oldest = resolvedStorySources.keys().next().value;
+  if (typeof oldest !== 'string') return;
+  const stale = resolvedStorySources.get(oldest);
+  resolvedStorySources.delete(oldest);
+  if (typeof stale === 'string' && stale.startsWith('blob:') && stale !== source) {
+    URL.revokeObjectURL(stale);
+  }
+}
+
+function cachedStorySource(media: string | number | undefined): VideoSource | undefined {
+  return typeof media === 'string' ? resolvedStorySources.get(media) : undefined;
+}
+
+function nativeStorySource(media: string, headers?: Record<string, string>): VideoSource {
+  return headers ? { uri: media, headers } : { uri: media };
+}
 
 type Props = {
   story: Pick<Story, 'kind' | 'image' | 'video' | 'background' | 'photoX' | 'photoY' | 'photoScale'>;
@@ -367,27 +393,48 @@ export function useStorySourceState(media: string | number | undefined): { sourc
   // header and must not wait for session restore before it starts loading.
   const publicAiMedia = typeof media === 'string' && /\/media\/ai-character\//.test(media);
   const protectedMedia = !publicAiMedia && typeof media === 'string' && Boolean(API_BASE_URL) && media.startsWith(`${API_BASE_URL}/media/`);
+  const cached = cachedStorySource(media);
+  const nativeHeaders = protectedMedia && Platform.OS !== 'web' ? getMediaAuthHeaders() : undefined;
+  const immediate = cached
+    ?? (protectedMedia && Platform.OS !== 'web' && typeof media === 'string' && nativeHeaders
+      ? nativeStorySource(media, nativeHeaders)
+      : protectedMedia ? null : (media ?? null));
   const [resolved, setResolved] = useState<{ key: string | number | undefined; source: VideoSource; failed: boolean }>({
     key: media,
-    source: protectedMedia ? null : (media ?? null),
+    source: immediate,
     failed: false,
   });
 
   useEffect(() => {
     let active = true;
-    let objectUrl: string | undefined;
     if (!protectedMedia || typeof media !== 'string') {
       setResolved({ key: media, source: media ?? null, failed: false });
       return;
     }
-    setResolved({ key: media, source: null, failed: false });
+    const ready = cachedStorySource(media);
+    if (ready) {
+      setResolved({ key: media, source: ready, failed: false });
+      return;
+    }
+    // A native clip can start with the token the feed already loaded. Clearing
+    // the source here left the next slide on the black loading skeleton.
+    const headersNow = Platform.OS !== 'web' ? getMediaAuthHeaders() : undefined;
+    if (Platform.OS !== 'web' && headersNow) {
+      const source = nativeStorySource(media, headersNow);
+      rememberStorySource(media, source);
+      setResolved({ key: media, source, failed: false });
+    } else {
+      setResolved({ key: media, source: null, failed: false });
+    }
     void (async () => {
       try {
         const token = await loadSession();
         if (!active) return;
-        const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
+        const headers = token ? { Authorization: `Bearer ${token}` } : getMediaAuthHeaders();
         if (Platform.OS !== 'web') {
-          setResolved({ key: media, source: { uri: media, headers }, failed: false });
+          const source = nativeStorySource(media, headers);
+          rememberStorySource(media, source);
+          setResolved({ key: media, source, failed: false });
           return;
         }
         const response = await fetch(media, { headers });
@@ -396,8 +443,9 @@ export function useStorySourceState(media: string | number | undefined): { sourc
           return;
         }
         const blob = await response.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        rememberStorySource(media, objectUrl);
         if (!active) return;
-        objectUrl = URL.createObjectURL(blob);
         setResolved({ key: media, source: objectUrl, failed: false });
       } catch {
         if (active) setResolved({ key: media, source: null, failed: true });
@@ -405,10 +453,11 @@ export function useStorySourceState(media: string | number | undefined): { sourc
     })();
     return () => {
       active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [media, protectedMedia]);
   if (resolved.key === media) return { source: resolved.source, failed: resolved.failed };
+  const again = cachedStorySource(media);
+  if (again) return { source: again, failed: false };
   return { source: protectedMedia ? null : (media ?? null), failed: false };
 }
 

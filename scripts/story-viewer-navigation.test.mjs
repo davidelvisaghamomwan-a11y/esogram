@@ -143,3 +143,11 @@ test('the next slide is prefetched, and the sound choice is kept for the session
   assert.match(viewer, /let sessionMuted: boolean \| null = null;/);
   assert.match(viewer, /onPress=\{toggleMute\}/);
 });
+
+test('advancing to the next slide keeps the previous frame until the new media is ready', () => {
+  assert.match(viewer, /holdingPrevious/);
+  assert.match(viewer, /styles\.heldSlide/);
+  assert.match(viewer, /setMediaLayers/);
+  assert.match(media, /cachedStorySource/);
+  assert.match(media, /rememberStorySource/);
+});
