@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useIsFocused } from '@react-navigation/native';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-native';
 import { SmartPressable as Pressable } from '@/components/SmartPressable';
 import { getAudiusStreamUrl, getTrendingAudiusTracks, searchAudiusTracks, type AudiusTrack } from '@/lib/audius';
@@ -23,16 +23,11 @@ export function StorySoundtrack({ trackId, playing, volume = 1, startTime = 0, d
   const focused = useIsFocused();
   const player = useAudioPlayer(isApiConfigured ? getAudiusStreamUrl(trackId) : null);
   const { isLoaded, currentTime } = useAudioPlayerStatus(player);
-  // Every visit starts at the saved start time of the selected clip. Seek only
-  // once per track: the player reports isLoaded=false again whenever it buffers
-  // more of the stream, and a second seek would restart the music.
-  const seekedRef = useRef('');
-  const seekKey = `${trackId}:${startTime}`;
+  // Every visit starts at the saved start time of the selected clip.
   useEffect(() => {
-    if (!isLoaded || seekedRef.current === seekKey) return;
-    seekedRef.current = seekKey;
-    if (startTime > 0) void player.seekTo(startTime).catch(() => {});
-  }, [isLoaded, player, startTime, seekKey]);
+    if (!isLoaded) return;
+    void player.seekTo(Math.max(0, startTime)).catch(() => {});
+  }, [isLoaded, player, startTime]);
   useEffect(() => {
     try {
       player.loop = loop || startTime === 0;

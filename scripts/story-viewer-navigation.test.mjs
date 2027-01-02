@@ -58,24 +58,6 @@ test('the last slide of the last person closes the viewer from every move', () =
   assert.equal(at2(tapNext(queue, 4)), 'close');
 });
 
-test('a tap right on the last slide of a person opens the next person at their first unseen slide', () => {
-  const partial = [
-    { owner: 'alice', seen: true },
-    { owner: 'alice', seen: true },
-    { owner: 'bob', seen: true },
-    { owner: 'bob', seen: false },
-    { owner: 'bob', seen: false },
-  ];
-  assert.deepEqual(tapNext(partial, 1), { kind: 'slide', index: 3 });
-  assert.deepEqual(tapNext(partial, 0), { kind: 'slide', index: 1 });
-  const allSeen = [
-    { owner: 'alice', seen: false },
-    { owner: 'bob', seen: true },
-    { owner: 'bob', seen: true },
-  ];
-  assert.deepEqual(tapNext(allSeen, 0), { kind: 'slide', index: 1 });
-});
-
 const viewer = fs.readFileSync('app/story/[username].tsx', 'utf8');
 const media = fs.readFileSync('components/story/StoryMedia.tsx', 'utf8');
 
@@ -99,37 +81,15 @@ test('reply typing and the menu or share sheet pause the timer and playback', ()
   assert.match(viewer, /moreOpen \|\| viewersOpen \|\| shareOpen/);
 });
 
-test('a slide is marked seen only when it finishes or is skipped past, and the ring needs every slide seen', () => {
-  assert.match(viewer, /const markStorySeen = \(entry[\s\S]*?markSeen\(entry\.story\.id\);/);
-  assert.match(viewer, /const markOwnerPastSeen = \(\) => \{[\s\S]*?ownerEnd\(queue, queueIndex\)[\s\S]*?markStorySeen\(queue\[at\], true\);/);
-  assert.ok(!viewer.includes('markSeen(story.id)'), 'no timer marks the story seen before it finishes');
+test('a viewed slide is marked seen when the viewer leaves it, and the ring needs every slide seen', () => {
+  assert.match(viewer, /const markCurrentSeen = \(\) => \{[\s\S]*?markSeen\(story\.id\);/);
   const home = fs.readFileSync('app/(tabs)/home.jsx', 'utf8');
   assert.match(home, /seen: visible\.every\(\(story\) => Boolean\(seenStories\[story\.id\]/);
 });
 
-test('the viewer walks the full tray queue and turns like a cube between people', () => {
-  assert.ok(viewer.includes('return [...own, ...followed];'), 'the viewer queue is the full tray queue');
-  assert.ok(!viewer.includes('entry.owner === openedOwner'), 'the viewer does not stop at one person');
-  assert.ok(viewer.includes('turnTo(move, direction, () => setQueueIndex(move.index))'), 'another person turns the page');
-  assert.ok(viewer.includes('translateX: currentX') && viewer.includes('turn.interpolate'), 'the next person slides in sideways');
-  assert.ok(viewer.includes('rotateY: currentRotateY'), 'the current page turns on its Y axis');
-  assert.ok(viewer.includes('rotateY: neighborRotateY'), 'the other page turns on its Y axis');
-  assert.ok(viewer.includes('perspective: cubePerspective'), 'the cube turn uses depth');
-  assert.ok(viewer.includes('styles.cubeShade'), 'a soft shadow follows the cube turn');
-  assert.ok(viewer.includes('TURN_MS = 360'), 'a tap or auto-advance turn takes 360 ms');
-  assert.ok(viewer.includes('Easing.out(Easing.cubic)'), 'the slide slows into place');
-  assert.ok(viewer.includes('setNeighbor(') && viewer.includes('neighborX'), 'both pages show side by side during the change');
-  assert.ok(viewer.includes('function StoryPage('), 'one page component is drawn twice for the slide');
-  assert.ok(viewer.includes('damping: 28, stiffness: 110, mass: 1.2'), 'a swipe settles with a damped spring');
-  assert.ok(viewer.includes('clampVelocity'), 'a fling speed is clamped');
-  assert.ok(viewer.includes('useNativeDriver: true'), 'the slide runs on the UI thread');
-  assert.ok(!viewer.includes('setQueueIndex(move.index);\n      turn'), 'same-person slide changes are a cut, not a turn');
-  assert.ok(viewer.includes('ownerStart(queue, queueIndex)'), 'the previous person slide is preloaded');
-});
-
 test('video progress follows the player, and a failed slide skips after 2 seconds', () => {
-  assert.match(viewer, /onMediaProgress=\{\(positionMs, durationMs\) => \{ if \(durationMs > 0\) setProgress/);
-  assert.match(viewer, /onMediaEnded=\{\(\) => nextRef\.current\(\)\}/);
+  assert.match(viewer, /onProgress=\{\(positionMs, durationMs\) => \{ if \(durationMs > 0\) setProgress/);
+  assert.match(viewer, /onEnded=\{\(\) => nextRef\.current\(\)\}/);
   assert.match(viewer, /setTimeout\(\(\) => nextRef\.current\(\), 2000\)/);
   assert.match(media, /addListener\('playToEnd'/);
   assert.match(media, /addListener\('timeUpdate'/);

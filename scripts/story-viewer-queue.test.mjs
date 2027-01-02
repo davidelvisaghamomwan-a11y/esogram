@@ -127,8 +127,7 @@ test('viewer marks only the current story after it plays, and blocks non-followe
   assert.ok(source.includes('if (owner && owner !== me && !following.includes(owner))'));
   assert.ok(!source.includes('markOwnerSeen'), 'closing or finishing a ring must not mark unplayed stories seen');
   assert.ok(!source.includes('finishOwner'), 'finishing a ring must not mark every story seen');
-  assert.match(source, /const markStorySeen = \(entry[\s\S]{0,320}markSeen\(entry\.story\.id\);/);
-  assert.ok(!source.includes('markSeen(story.id)'), 'a story is not marked seen by a quick timer');
+  assert.match(source, /setTimeout\(\(\) => \{[\s\S]{0,220}markSeen\(story\.id\);/);
   assert.ok(source.includes('tapNext(queue, queueIndex)'), 'tap right and auto-advance share one move');
   assert.ok(source.includes('tapPrevious(queue, queueIndex)'), 'tap left shares one move');
   assert.ok(source.includes('setQueueIndex(move.index)'));

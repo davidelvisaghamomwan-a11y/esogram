@@ -10,7 +10,7 @@ export type ViewerMove =
   /** Leave the viewer. */
   | { kind: 'close' };
 
-type Entry = { owner: string; seen?: boolean };
+type Entry = { owner: string };
 
 /** First queue index of the person that holds `index`. */
 export function ownerStart(queue: readonly Entry[], index: number): number {
@@ -26,29 +26,10 @@ export function ownerEnd(queue: readonly Entry[], index: number): number {
   return end;
 }
 
-/**
- * The next person's first unseen slide, or their first slide when all were
- * seen. The queue keeps one person's slides together.
- */
-function firstUnseenOfOwner(queue: readonly Entry[], start: number): number {
-  const end = ownerEnd(queue, start);
-  for (let at = start; at <= end; at += 1) {
-    if (!queue[at].seen) return at;
-  }
-  return start;
-}
-
-/**
- * Tap right, or the end of a slide: the next slide. When the next slide
- * belongs to another person, open at that person's first unseen story.
- */
+/** Tap right, or the end of a slide: the next slide, crossing to the next person. */
 export function tapNext(queue: readonly Entry[], index: number): ViewerMove {
   if (index < 0 || index + 1 >= queue.length) return { kind: 'close' };
-  const next = index + 1;
-  if (queue[next].owner !== queue[index].owner) {
-    return { kind: 'slide', index: firstUnseenOfOwner(queue, next) };
-  }
-  return { kind: 'slide', index: next };
+  return { kind: 'slide', index: index + 1 };
 }
 
 /** Tap left: the previous slide, crossing to the previous person's last slide. First slide restarts. */

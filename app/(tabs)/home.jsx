@@ -313,7 +313,7 @@ const Home = () => {
         author: {
           id: username,
           username,
-          avatar: users[username]?.avatar ?? latest.avatarUrl ?? latest.image ?? '',
+          avatar: users[username]?.avatar ?? latest.image ?? '',
         },
         image: latest.image,
         createdAt: latest.createdAt,

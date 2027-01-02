@@ -6971,8 +6971,6 @@ async function storyMediaKeysStillUsed(env, keys, deletedStoryIds) {
       OR EXISTS (SELECT 1 FROM stories s WHERE s.id NOT IN (${storyPlaceholders})
         AND candidate.value IN (s.media_key, s.poster_key))
       OR EXISTS (SELECT 1 FROM story_archive a WHERE a.story_id NOT IN (${storyPlaceholders}) AND a.media_key = candidate.value)
-      OR EXISTS (SELECT 1 FROM story_highlights h WHERE h.cover_key = candidate.value
-        AND EXISTS (SELECT 1 FROM story_highlight_items hi WHERE hi.highlight_id = h.id AND hi.story_id NOT IN (${storyPlaceholders})))
       OR EXISTS (SELECT 1 FROM messages m WHERE candidate.value = m.media_key)
       OR EXISTS (SELECT 1 FROM users u WHERE u.avatar_key = candidate.value)
       OR EXISTS (SELECT 1 FROM ai_characters c WHERE c.avatar_key = candidate.value)
@@ -7008,19 +7006,7 @@ async function deleteStoriesRigid(env, userId, ids, notice = null) {
   );
   if (!owned.length) return { deleted: 0, ids: [], media_deleted: true };
   const deletedIds = owned.map((row) => row.id);
-  const idPlaceholders = deletedIds.map(() => '?').join(',');
-  // Highlights whose last items are in this delete lose their cover file too.
-  const emptiedHighlights = await all(env,
-    `SELECT h.id, h.cover_key FROM story_highlights h
-      WHERE h.user_id=? AND h.cover_key IS NOT NULL
-        AND EXISTS (SELECT 1 FROM story_highlight_items hi WHERE hi.highlight_id=h.id AND hi.story_id IN (${idPlaceholders}))
-        AND NOT EXISTS (SELECT 1 FROM story_highlight_items hi WHERE hi.highlight_id=h.id AND hi.story_id NOT IN (${idPlaceholders}))`,
-    userId, ...deletedIds, ...deletedIds
-  );
-  const allKeys = [...new Set([
-    ...owned.flatMap((row) => [row.media_key, row.poster_key]),
-    ...emptiedHighlights.map((row) => row.cover_key),
-  ].filter(Boolean))];
+  const allKeys = [...new Set(owned.flatMap((row) => [row.media_key, row.poster_key]).filter(Boolean))];
   // A Story fallback used to share its R2 key with an AI character post. Keep
   // any key that a post or another live row still uses before deleting.
   let keys = allKeys;
@@ -7031,6 +7017,7 @@ async function deleteStoriesRigid(env, userId, ids, notice = null) {
     } catch { keys = []; }
   }
   for (const key of keys) await env.FILES.delete(key);
+  const idPlaceholders = deletedIds.map(() => '?').join(',');
   const keyPlaceholders = allKeys.map(() => '?').join(',');
   const statements = [];
   if (notice) {
@@ -7059,9 +7046,6 @@ async function deleteStoriesRigid(env, userId, ids, notice = null) {
   );
   if (allKeys.length) {
     statements.push(env.DB.prepare(`UPDATE story_highlights SET cover_key = NULL WHERE user_id = ? AND cover_key IN (${keyPlaceholders})`).bind(userId, ...allKeys));
-  }
-  for (const highlight of emptiedHighlights) {
-    statements.push(env.DB.prepare('DELETE FROM story_highlights WHERE id = ?').bind(highlight.id));
   }
   statements.push(env.DB.prepare(`DELETE FROM story_highlights WHERE user_id = ? AND NOT EXISTS (
     SELECT 1 FROM story_highlight_items hi WHERE hi.highlight_id = story_highlights.id)`).bind(userId));
@@ -7514,60 +7498,21 @@ async function archiveExpiredStories(env) {
 }
 
 // A story that was never archived is ephemeral: it lives until its 24h
-// expires_at, then the row and its R2 media are removed. The loop clears the
-// whole backlog in one tick, not only the first 100 rows.
+// expires_at, then the row and its R2 media are removed.
 async function pruneExpiredStories(env) {
-  for (let round = 0; round < 20; round += 1) {
-    const rows = await all(env, `SELECT user_id, id FROM stories
-      WHERE expires_at<=?
-        AND (COALESCE(save_to_archive, 0)!=1 OR user_id IN (SELECT id FROM ai_characters))
-      ORDER BY expires_at LIMIT 100`, now());
-    if (!rows.length) break;
-    const byUser = new Map();
-    for (const row of rows) {
-      if (!byUser.has(row.user_id)) byUser.set(row.user_id, []);
-      byUser.get(row.user_id).push(row.id);
-    }
-    let failed = false;
-    for (const [userId, ids] of byUser) {
-      try {
-        await deleteStoriesRigid(env, userId, ids);
-      } catch { failed = true; /* Best effort: the next tick retries. */ }
-    }
-    if (failed || rows.length < 100) break;
+  const rows = await all(env, `SELECT user_id, id FROM stories
+    WHERE expires_at<=? AND save_to_archive!=1
+    ORDER BY expires_at LIMIT 100`, now());
+  if (!rows.length) return;
+  const byUser = new Map();
+  for (const row of rows) {
+    if (!byUser.has(row.user_id)) byUser.set(row.user_id, []);
+    byUser.get(row.user_id).push(row.id);
   }
-  await pruneUnreferencedStoryMedia(env).catch(() => {});
-}
-
-// Wipe old story files from R2 when no live story, highlight or archive row
-// points at them anymore. Fresh uploads stay untouched so an upload in
-// progress is never removed.
-async function pruneUnreferencedStoryMedia(env) {
-  if (typeof env.FILES?.list !== 'function' || typeof env.FILES?.delete !== 'function') return;
-  const usedRows = await all(env, `SELECT media_key AS key FROM stories WHERE media_key IS NOT NULL
-    UNION SELECT poster_key AS key FROM stories WHERE poster_key IS NOT NULL
-    UNION SELECT cover_key AS key FROM story_highlights WHERE cover_key IS NOT NULL
-    UNION SELECT media_key AS key FROM story_archive WHERE media_key IS NOT NULL`);
-  const used = new Set(usedRows.map((row) => row.key).filter(Boolean));
-  const nowMs = Date.now();
-  let deleted = 0;
-  for (const prefix of ['ai-character/stories/', 'story/']) {
-    let cursor;
-    for (let page = 0; page < 10 && deleted < 500; page += 1) {
-      const listed = await env.FILES.list({ prefix, cursor, limit: 1000 });
-      for (const object of listed.objects ?? []) {
-        const key = String(object.key ?? '');
-        if (!key || used.has(key)) continue;
-        const uploaded = object.uploaded ? new Date(object.uploaded).getTime() : 0;
-        // Keep anything under 26h old: a live story upload or cleanup retry.
-        if (!(uploaded > 0) || nowMs - uploaded < 26 * 60 * 60 * 1000) continue;
-        await env.FILES.delete(key).catch(() => {});
-        deleted += 1;
-        if (deleted >= 500) break;
-      }
-      if (deleted >= 500 || !listed.truncated || !listed.cursor) break;
-      cursor = listed.cursor;
-    }
+  for (const [userId, ids] of byUser) {
+    try {
+      await deleteStoriesRigid(env, userId, ids);
+    } catch { /* Best effort: the next tick retries. */ }
   }
 }
 
