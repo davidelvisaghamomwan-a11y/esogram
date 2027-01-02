@@ -18,12 +18,13 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Avatar } from '@/components/Avatar';
 import { StoryMedia } from '@/components/story/StoryMedia';
+import { StorySoundtrack } from '@/components/story/StoryMusic';
 import { StoryProgress } from '@/components/story/StoryProgress';
 import { StoryText } from '@/components/story/StoryText';
 import { StoryStickerView } from '@/components/story/StoryStickerView';
 import { liveStories, orderStoryQueue, type StoryQueueEntry } from '@/lib/storyNavigation';
 import { storyPlaybackDuration } from '@/lib/storyPlayback';
-import type { Story } from '@/lib/storyData';
+import { storyTimeAgo, type Story } from '@/lib/storyData';
 import { sendStoryReply, useStoryStore } from '@/store/storyStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useBlockedStore } from '@/store/blockedStore';
@@ -349,6 +350,17 @@ export default function StoryViewerV2() {
         <Pressable style={[styles.tapZone, styles.rightZone]} onPress={nextStory}
           onLongPress={() => setPauseReason('hold', true)} onPressOut={() => setPauseReason('hold', false)} delayLongPress={180} />
       </View>
+      {story.music ? (
+        <StorySoundtrack
+          key={story.id}
+          trackId={story.music.id}
+          volume={story.musicMuted ? 0 : story.musicVolume ?? 1}
+          startTime={story.music.startTime}
+          loop={story.kind === 'video' || story.kind === 'boomerang'}
+          duration={story.kind === 'video' || story.kind === 'boomerang' ? undefined : durationMs / 1000}
+          playing={ready && focused && appActive && !paused && !failed}
+        />
+      ) : null}
       {story.kind === 'text' && story.text ? (
         <View pointerEvents="box-none" style={styles.textOverlay}>
           <Text style={styles.storyText}>{story.text}</Text>
@@ -374,7 +386,7 @@ export default function StoryViewerV2() {
             <Avatar source={profile?.avatar} name={owner} size={38} />
             <View style={styles.profileCopy}>
               <Text style={styles.username}>{owner}</Text>
-              <Text style={styles.timestamp}>{story.createdAt ? new Date(story.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}</Text>
+              <Text style={styles.timestamp}>{storyTimeAgo(story.createdAt)}</Text>
             </View>
           </Pressable>
           <View style={styles.headerActions}>
