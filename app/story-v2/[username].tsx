@@ -105,7 +105,7 @@ export default function StoryViewerV2() {
     return firstUnseen?.index ?? ownerEntries[0]?.index ?? -1;
   }, [queue, routeTarget]);
 
-  const [activeIndex, setActiveIndex] = useState(-1);
+  const [activeStoryId, setActiveStoryId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -130,10 +130,11 @@ export default function StoryViewerV2() {
   }, []);
 
   useEffect(() => {
-    if (activeIndex >= 0 || initialIndex < 0) return;
-    setActiveIndex(initialIndex);
-  }, [activeIndex, initialIndex]);
+    if (activeStoryId !== null || initialIndex < 0) return;
+    setActiveStoryId(queue[initialIndex]?.story.id ?? null);
+  }, [activeStoryId, initialIndex, queue]);
 
+  const activeIndex = activeStoryId ? queue.findIndex((item) => item.story.id === activeStoryId) : -1;
   const entry = activeIndex >= 0 ? queue[activeIndex] : undefined;
   const story = entry?.story;
   const owner = entry?.owner ?? routeTarget;
@@ -166,8 +167,10 @@ export default function StoryViewerV2() {
 
   const moveTo = useCallback((nextIndex: number) => {
     if (nextIndex < 0 || nextIndex >= queue.length) return;
+    const target = queue[nextIndex];
+    if (!target) return;
     resetMedia();
-    setActiveIndex(nextIndex);
+    setActiveStoryId(target.story.id);
   }, [queue.length, resetMedia]);
 
   const nextStory = useCallback(() => {
