@@ -76,7 +76,7 @@ test('a tap right on the last slide of a person opens the next person at their f
   assert.deepEqual(tapNext(allSeen, 0), { kind: 'slide', index: 1 });
 });
 
-const viewer = fs.readFileSync('app/story/[username].tsx', 'utf8');
+const viewer = fs.readFileSync('app/story-legacy/[username].tsx', 'utf8');
 const media = fs.readFileSync('components/story/StoryMedia.tsx', 'utf8');
 
 test('tap zones split 30 / 70 and a hold starts after 180 ms', () => {
