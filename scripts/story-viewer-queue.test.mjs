@@ -123,8 +123,8 @@ test('viewer marks only the current story after it plays, and blocks non-followe
   const source = fs.readFileSync('app/story/[username].tsx', 'utf8');
   assert.ok(source.includes('orderStoryQueue('));
   assert.ok(source.includes('isEligible: storyAllowed'));
-  assert.ok(source.includes('if (name !== me && !following.includes(name)) return false;'));
-  assert.ok(source.includes('if (owner && owner !== me && !following.includes(owner))'));
+  assert.ok(source.includes('if (name !== me && !following.includes(name)) {'));
+  assert.ok(source.includes('if (owner && owner !== me && followingHydrated && !following.includes(owner))'));
   assert.ok(!source.includes('markOwnerSeen'), 'closing or finishing a ring must not mark unplayed stories seen');
   assert.ok(!source.includes('finishOwner'), 'finishing a ring must not mark every story seen');
   assert.match(source, /const markStorySeen = \(entry[\s\S]{0,320}markSeen\(entry\.story\.id\);/);

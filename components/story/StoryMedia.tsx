@@ -7,8 +7,34 @@ import type { Story } from '@/lib/storyData';
 import { toImageSource } from '@/lib/feed';
 import { STORY } from '@/lib/storyTheme';
 import { API_BASE_URL } from '@/lib/config';
+import { getMediaAuthHeaders } from '@/lib/media-auth';
 import { loadSession } from '@/lib/session';
 import { RESUME_MEDIA_DELAY_MS } from '@/lib/resumeOptimizer';
+
+/** Resolved story sources, so the next slide can start without a second blank load. */
+const resolvedStorySources = new Map<string, VideoSource>();
+
+function rememberStorySource(media: string, source: VideoSource) {
+  if (source == null) return;
+  resolvedStorySources.delete(media);
+  resolvedStorySources.set(media, source);
+  if (resolvedStorySources.size <= 8) return;
+  const oldest = resolvedStorySources.keys().next().value;
+  if (typeof oldest !== 'string') return;
+  const stale = resolvedStorySources.get(oldest);
+  resolvedStorySources.delete(oldest);
+  if (typeof stale === 'string' && stale.startsWith('blob:') && stale !== source) {
+    URL.revokeObjectURL(stale);
+  }
+}
+
+function cachedStorySource(media: string | number | undefined): VideoSource | undefined {
+  return typeof media === 'string' ? resolvedStorySources.get(media) : undefined;
+}
+
+function nativeStorySource(media: string, headers?: Record<string, string>): VideoSource {
+  return headers ? { uri: media, headers } : { uri: media };
+}
 
 type Props = {
   story: Pick<Story, 'kind' | 'image' | 'video' | 'background' | 'photoX' | 'photoY' | 'photoScale'>;
@@ -80,14 +106,38 @@ export function StoryMedia({ story, paused, muted = true, volume = 1, loop = fal
   // (or for a permanently missing URL). A null source while authenticated
   // media is still resolving is loading, not failure.
   useEffect(() => {
-    if (!isPhoto) return;
+    if (isPhoto) {
+      if (sourceFailed || (!source && !isProtectedPending(media))) {
+        setPhotoFailed(true);
+        onError?.();
+      }
+      return;
+    }
+    if (story.kind !== 'video' && story.kind !== 'boomerang') return;
     if (sourceFailed || (!source && !isProtectedPending(media))) {
-      setPhotoFailed(true);
       onError?.();
     }
-  }, [isPhoto, source, sourceFailed, media, onError]);
+  }, [isPhoto, source, sourceFailed, media, onError, story.kind]);
 
   if (story.kind === 'video' || story.kind === 'boomerang') {
+    // An empty Android player reports STATE_ENDED. That fired playToEnd as
+    // soon as the viewer opened, and the last slide then closed back to Home.
+    // Keep the skeleton up until the real clip URL is ready, and never mount
+    // the player with a null source.
+    if (!source && !sourceFailed) {
+      return (
+        <View style={[styles.fill, { backgroundColor: '#000000' }]}>
+          <StorySkeleton />
+        </View>
+      );
+    }
+    if (sourceFailed || !source) {
+      return (
+        <View style={[styles.fill, { backgroundColor: '#000000' }]}>
+          <StoryFallback />
+        </View>
+      );
+    }
     return <StoryVideo story={story} paused={paused} muted={muted} volume={volume} loop={loop} surfaceType={surfaceType} source={source} sourceFailed={sourceFailed}
       onReady={onReady} onError={onError} onProgress={onProgress} onEnded={onEnded} />;
   }
@@ -246,7 +296,21 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
         const durationMs = Number.isFinite(player.duration) ? player.duration * 1000 : 0;
         callbacks.current.onProgress?.(currentTime * 1000, durationMs);
       }),
-      player.addListener('playToEnd', () => callbacks.current.onEnded?.()),
+      player.addListener('playToEnd', () => {
+        // ExoPlayer also enters STATE_ENDED for an empty playlist. That is
+        // not the end of the story clip, so the viewer must stay open.
+        let duration = 0;
+        let position = 0;
+        try {
+          duration = Number(player.duration);
+          position = Number(player.currentTime);
+        } catch {
+          return;
+        }
+        if (!Number.isFinite(duration) || duration < 0.25) return;
+        if (!Number.isFinite(position) || position < Math.min(duration - 0.35, duration * 0.85)) return;
+        callbacks.current.onEnded?.();
+      }),
     ];
     // The native player can be ready before the listeners attach. Read its
     // current status once so a fast local load never stays on the skeleton.
@@ -329,27 +393,48 @@ export function useStorySourceState(media: string | number | undefined): { sourc
   // header and must not wait for session restore before it starts loading.
   const publicAiMedia = typeof media === 'string' && /\/media\/ai-character\//.test(media);
   const protectedMedia = !publicAiMedia && typeof media === 'string' && Boolean(API_BASE_URL) && media.startsWith(`${API_BASE_URL}/media/`);
+  const cached = cachedStorySource(media);
+  const nativeHeaders = protectedMedia && Platform.OS !== 'web' ? getMediaAuthHeaders() : undefined;
+  const immediate = cached
+    ?? (protectedMedia && Platform.OS !== 'web' && typeof media === 'string' && nativeHeaders
+      ? nativeStorySource(media, nativeHeaders)
+      : protectedMedia ? null : (media ?? null));
   const [resolved, setResolved] = useState<{ key: string | number | undefined; source: VideoSource; failed: boolean }>({
     key: media,
-    source: protectedMedia ? null : (media ?? null),
+    source: immediate,
     failed: false,
   });
 
   useEffect(() => {
     let active = true;
-    let objectUrl: string | undefined;
     if (!protectedMedia || typeof media !== 'string') {
       setResolved({ key: media, source: media ?? null, failed: false });
       return;
     }
-    setResolved({ key: media, source: null, failed: false });
+    const ready = cachedStorySource(media);
+    if (ready) {
+      setResolved({ key: media, source: ready, failed: false });
+      return;
+    }
+    // A native clip can start with the token the feed already loaded. Clearing
+    // the source here left the next slide on the black loading skeleton.
+    const headersNow = Platform.OS !== 'web' ? getMediaAuthHeaders() : undefined;
+    if (Platform.OS !== 'web' && headersNow) {
+      const source = nativeStorySource(media, headersNow);
+      rememberStorySource(media, source);
+      setResolved({ key: media, source, failed: false });
+    } else {
+      setResolved({ key: media, source: null, failed: false });
+    }
     void (async () => {
       try {
         const token = await loadSession();
         if (!active) return;
-        const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
+        const headers = token ? { Authorization: `Bearer ${token}` } : getMediaAuthHeaders();
         if (Platform.OS !== 'web') {
-          setResolved({ key: media, source: { uri: media, headers }, failed: false });
+          const source = nativeStorySource(media, headers);
+          rememberStorySource(media, source);
+          setResolved({ key: media, source, failed: false });
           return;
         }
         const response = await fetch(media, { headers });
@@ -358,8 +443,9 @@ export function useStorySourceState(media: string | number | undefined): { sourc
           return;
         }
         const blob = await response.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        rememberStorySource(media, objectUrl);
         if (!active) return;
-        objectUrl = URL.createObjectURL(blob);
         setResolved({ key: media, source: objectUrl, failed: false });
       } catch {
         if (active) setResolved({ key: media, source: null, failed: true });
@@ -367,10 +453,11 @@ export function useStorySourceState(media: string | number | undefined): { sourc
     })();
     return () => {
       active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [media, protectedMedia]);
   if (resolved.key === media) return { source: resolved.source, failed: resolved.failed };
+  const again = cachedStorySource(media);
+  if (again) return { source: again, failed: false };
   return { source: protectedMedia ? null : (media ?? null), failed: false };
 }
 
