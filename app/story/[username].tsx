@@ -112,6 +112,15 @@ function queueStartIndex(
   return first ? queue.indexOf(first) : -1;
 }
 
+/** Find a story bucket by name, ignoring case and extra spaces. */
+function storyBucket<T>(storiesByUser: Record<string, T[]>, name: string | undefined): T[] {
+  if (!name) return [];
+  if (storiesByUser[name]) return storiesByUser[name];
+  const wanted = normalizeId(name);
+  const key = Object.keys(storiesByUser).find((item) => normalizeId(item) === wanted);
+  return key ? storiesByUser[key] ?? [] : [];
+}
+
 export default function StoryViewerScreen() {
   const focused = useIsFocused();
   const params = useLocalSearchParams<{
@@ -120,6 +129,7 @@ export default function StoryViewerScreen() {
     storyId?: string;
   }>();
   const raw = storyViewerParam(params);
+  const routeName = raw ? normalizeId(raw) : raw;
   const insets = useSafeAreaInsets();
   const theme = useTheme();
   const keyboardHeight = useKeyboardHeight();
@@ -139,30 +149,55 @@ export default function StoryViewerScreen() {
   const checkStaff = useStaffStore((state) => state.check);
 
   const users = useProfileStore((state) => state.users);
-  const me = useProfileStore((state) => state.me);
-  const followingList = useProfileStore((state) => state.following[state.me]);
-  const following = useMemo(() => followingList ?? [], [followingList]);
-  const blocked = useProfileStore((state) => state.blocked);
+  const meRaw = useProfileStore((state) => state.me);
+  const me = useMemo(() => normalizeId(meRaw), [meRaw]);
+  const followingMap = useProfileStore((state) => state.following);
+  const followingList = useMemo(
+    () => followingMap[meRaw] ?? followingMap[me] ?? Object.entries(followingMap).find(([key]) => normalizeId(key) === me)?.[1],
+    [followingMap, meRaw, me]
+  );
+  const following = useMemo(() => (followingList ?? []).map((name) => normalizeId(name)), [followingList]);
+  const blockedRaw = useProfileStore((state) => state.blocked);
+  const blocked = useMemo(() => (blockedRaw ?? []).map((name) => normalizeId(name)), [blockedRaw]);
 
   const direct = useMemo(() => {
     for (const list of Object.values(storiesByUser)) {
       const row = liveStories(list).find((story) => story.id === raw || story.remoteId === raw);
       if (row) return row;
     }
+    // A story id may differ in case from the route. Match by its owner name next.
+    if (!routeName) return null;
+    for (const list of Object.values(storiesByUser)) {
+      const row = liveStories(list).find((story) => normalizeId(story.username) === routeName);
+      if (row) return row;
+    }
     return null;
-  }, [raw, storiesByUser]);
+  }, [raw, routeName, storiesByUser]);
+
+  // The viewer matches people by name without regard to case or spaces, so a
+  // bucket key that differs in case still joins the queue.
+  const normalizedStories = useMemo(() => {
+    const map: Record<string, Story[]> = {};
+    for (const [name, list] of Object.entries(storiesByUser)) {
+      const key = normalizeId(name);
+      map[key] = [...(map[key] ?? []), ...list];
+    }
+    return map;
+  }, [storiesByUser]);
 
   // The viewer walks one queue of live stories. Only followed accounts enter
   // it, never strangers. Own stories stay at the front for the owner's ring.
   const storyAllowed = useMemo(() => (name: string, item: Story) => {
+    const who = normalizeId(name);
+    if (who !== me && !following.includes(who)) return false;
     if (name !== me && !following.includes(name)) return false;
-    if (blocked.includes(name) || blockedEntries.some((entry) => entry.username === name) || blockedByOthers.includes(name)) return false;
-    if (name !== me && mutedAccounts.some((entry) => entry.username === name && entry.muteStory)) return false;
-    if (item.audience === 'close_friends' && name !== me && !item.visibilityVerified && !canSeeCloseFriendsContent(name, me)) return false;
+    if (blocked.includes(who) || blockedEntries.some((entry) => normalizeId(entry.username) === who) || blockedByOthers.some((entry) => normalizeId(entry) === who)) return false;
+    if (who !== me && mutedAccounts.some((entry) => normalizeId(entry.username) === who && entry.muteStory)) return false;
+    if (item.audience === 'close_friends' && who !== me && !item.visibilityVerified && !canSeeCloseFriendsContent(who, me)) return false;
     return true;
   }, [me, following, blocked, blockedEntries, blockedByOthers, mutedAccounts]);
 
-  const routeKey = raw ?? '';
+  const routeKey = routeName ?? '';
   const queueRouteRef = useRef(routeKey);
   const queueSeenRef = useRef(seen);
   const openedCountRef = useRef(0);
@@ -178,11 +213,11 @@ export default function StoryViewerScreen() {
   const queue = useMemo<StoryQueueEntry<Story>[]>(() => {
     const seenNow = queueSeenRef.current;
     const own = me
-      ? liveStories(storiesByUser[me] ?? [])
+      ? liveStories(storyBucket(storiesByUser, me))
           .filter((item) => storyAllowed(me, item))
           .map((storyItem) => ({ owner: me, story: storyItem, seen: isStorySeen(storyItem, seenNow) }))
       : [];
-    const followed = orderStoryQueue(storiesByUser, {
+    const followed = orderStoryQueue(normalizedStories, {
       me,
       following,
       seen: seenNow,
@@ -196,11 +231,11 @@ export default function StoryViewerScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storiesByUser, me, following, storyAllowed, routeKey]);
 
-  const [queueIndex, setQueueIndex] = useState(() => queueStartIndex(queue, direct, raw));
-  const startedRouteRef = useRef(queueStartIndex(queue, direct, raw) >= 0 ? routeKey : null);
+  const [queueIndex, setQueueIndex] = useState(() => Math.max(0, queueStartIndex(queue, direct, routeName)));
+  const startedRouteRef = useRef(queueStartIndex(queue, direct, routeName) >= 0 ? routeKey : null);
   const currentEntry = queueIndex >= 0 && startedRouteRef.current === routeKey ? queue[queueIndex] : undefined;
-  const queueOwner = currentEntry?.owner ?? direct?.username ?? raw;
-  const ownerStories = useMemo(() => liveStories(storiesByUser[queueOwner] ?? []), [storiesByUser, queueOwner]);
+  const queueOwner = normalizeId(currentEntry?.owner ?? direct?.username ?? raw ?? '') || (currentEntry?.owner ?? direct?.username ?? raw);
+  const ownerStories = useMemo(() => liveStories(storyBucket(storiesByUser, queueOwner)), [storiesByUser, queueOwner]);
   const ownerQueueStories = useMemo(
     () => queue.filter((entry) => normalizeId(entry.owner) === normalizeId(queueOwner)).map((entry) => entry.story),
     [queue, queueOwner]
@@ -216,7 +251,7 @@ export default function StoryViewerScreen() {
     (Boolean(me) && normalizeId(activeStory?.username) === normalizeId(me))
   );
   const isMine = isOwner;
-  const owner = activeStory?.username ?? queueOwner;
+  const owner = normalizeId(activeStory?.username ?? queueOwner ?? '') || (activeStory?.username ?? queueOwner);
   const canModerate = staffAccess === true && !isOwner;
   const user = isOwner ? users[me] : users[owner];
   // Poppins Bold for the handle; the system bold is the fallback.
@@ -259,8 +294,8 @@ export default function StoryViewerScreen() {
   const locationSticker = story?.stickers.find((item) => item.type === 'location');
   const canViewStory = Boolean(story) && owner !== me && !following.includes(owner) ? false : Boolean(story) && (isMine || (
     !blocked.includes(owner) &&
-    !blockedEntries.some((entry) => entry.username === owner) &&
-    !blockedByOthers.includes(owner) &&
+    !blockedEntries.some((entry) => normalizeId(entry.username) === owner) &&
+    !blockedByOthers.some((entry) => normalizeId(entry) === owner) &&
     (!user?.isPrivate || following.includes(owner)) &&
     (story?.audience !== 'close_friends' || story.visibilityVerified || canSeeCloseFriendsContent(owner, me))
   ));
@@ -354,8 +389,10 @@ export default function StoryViewerScreen() {
     if (!queue.length) return;
     if (startedRouteRef.current === routeKey && queueIndex >= 0 && queue[queueIndex]) return;
     startedRouteRef.current = routeKey;
-    setQueueIndex(queueStartIndex(queue, direct, raw));
-  }, [queue, queueIndex, direct, raw, routeKey]);
+    const start = queueStartIndex(queue, direct, routeName);
+    // A queue with entries must never land on a missing index: fall back to 0.
+    setQueueIndex(start >= 0 ? start : 0);
+  }, [queue, queueIndex, direct, routeName, routeKey]);
 
   const close = () => {
     if (closed.current) return;
@@ -464,7 +501,7 @@ export default function StoryViewerScreen() {
     if (!past && entry.story.id === story?.id && mediaError) return;
     openedCountRef.current += 1;
     markSeen(entry.story.id);
-    if (entry.story.username !== me) useStoryViewersStore.getState().markSeen(entry.story.id);
+    if (normalizeId(entry.story.username) !== me) useStoryViewersStore.getState().markSeen(entry.story.id);
   };
 
   // Mark the visible story seen right away. Each new slide token runs this
@@ -492,12 +529,21 @@ export default function StoryViewerScreen() {
 
   const applyMove = (move: ViewerMove, direction: 'next' | 'previous' | 'skip' = 'next', drag?: DragTurn) => {
     if (turning.current) return;
-    if (direction === 'skip') markOwnerPastSeen();
-    else if (direction === 'next') markStorySeen(queue[queueIndex]);
     if (move.kind === 'close') {
+      // Never drop the viewer to Home when the queue has no valid position or
+      // holds only one slide (your own single story). Replay the slide instead.
+      if (queueIndex < 0 || queueIndex >= queue.length || !queue[queueIndex] || queue.length <= 1) {
+        if (drag) settleTurn(0, drag.velocity);
+        restartSlide();
+        return;
+      }
+      if (direction === 'skip') markOwnerPastSeen();
+      else if (direction === 'next') markStorySeen(queue[queueIndex]);
       close();
       return;
     }
+    if (direction === 'skip') markOwnerPastSeen();
+    else if (direction === 'next') markStorySeen(queue[queueIndex]);
     if (move.kind === 'restart') {
       if (drag) settleTurn(0, drag.velocity);
       else restartSlide();
@@ -848,7 +894,7 @@ export default function StoryViewerScreen() {
   };
 
   if (!story) {
-    const isOtherUser = Boolean(raw) && raw !== me;
+    const isOtherUser = Boolean(routeName) && routeName !== me;
     return (
       <View style={[styles.empty, { paddingTop: insets.top + 24 }]}>
         <Ionicons name="albums-outline" size={44} color={STORY.muted} />
@@ -925,8 +971,8 @@ export default function StoryViewerScreen() {
    */
   if (
     owner !== me &&
-    (blockedEntries.some((entry) => entry.username === owner) ||
-      blockedByOthers.includes(owner))
+    (blockedEntries.some((entry) => normalizeId(entry.username) === owner) ||
+      blockedByOthers.some((entry) => normalizeId(entry) === owner))
   ) {
     return (
       <View style={[styles.empty, { paddingTop: insets.top + 24 }]}>

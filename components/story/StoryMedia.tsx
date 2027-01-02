@@ -78,9 +78,11 @@ export function StoryMedia({ story, paused, muted = true, volume = 1, loop = fal
 
   // Only treat a missing source as an error after resolution has failed
   // (or for a permanently missing URL). A null source while authenticated
-  // media is still resolving is loading, not failure.
+  // media is still resolving is loading, not failure. A local file URI that
+  // fails to load stays in loading state: it is never reported as an error.
   useEffect(() => {
     if (!isPhoto) return;
+    if (isLocalMedia(media)) return;
     if (sourceFailed || (!source && !isProtectedPending(media))) {
       setPhotoFailed(true);
       onError?.();
@@ -89,7 +91,7 @@ export function StoryMedia({ story, paused, muted = true, volume = 1, loop = fal
 
   if (story.kind === 'video' || story.kind === 'boomerang') {
     return <StoryVideo story={story} paused={paused} muted={muted} volume={volume} loop={loop} surfaceType={surfaceType} source={source} sourceFailed={sourceFailed}
-      onReady={onReady} onError={onError} onProgress={onProgress} onEnded={onEnded} />;
+      onReady={onReady} onError={isLocalMedia(media) ? undefined : onError} onProgress={onProgress} onEnded={onEnded} />;
   }
 
   if (story.kind === 'text') {
@@ -114,6 +116,8 @@ export function StoryMedia({ story, paused, muted = true, volume = 1, loop = fal
                 onReady?.();
               }}
               onError={() => {
+                // A local file URI stays in loading state; never report it as an error.
+                if (isLocalMedia(media)) return;
                 setPhotoFailed(true);
                 onError?.();
               }}
@@ -142,6 +146,11 @@ function isProtectedPending(media: string | number | undefined): boolean {
   if (typeof media !== 'string' || !API_BASE_URL) return false;
   if (/\/media\/ai-character\//.test(media)) return false;
   return media.startsWith(`${API_BASE_URL}/media/`);
+}
+
+/** A URI that points at a file on this device, not at a server URL. */
+function isLocalMedia(media: string | number | undefined): boolean {
+  return typeof media === 'string' && /^(file|content|ph|assets-library):/i.test(media);
 }
 
 function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, surfaceType, source, sourceFailed = false, onReady, onError, onProgress, onEnded }: Props & { source: VideoSource; sourceFailed?: boolean }) {
