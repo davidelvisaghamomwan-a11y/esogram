@@ -129,6 +129,20 @@ const storyStoreMocks = {
   zustand: { create: (init) => createStore(init) },
   '@/lib/storyData': { DEFAULT_STORY_SETTINGS: { saveToArchive: true }, seedStories: () => ({}), findStoryIn: () => null },
   '@/lib/storyTheme': { STORY_DURATION: { photo: 5000, videoFallback: 15000, boomerang: 3000 } },
+  '@/lib/storyDuration': {
+    STORY_PHOTO_MS: 15000,
+    STORY_PHOTO_DB_MUSIC_MS: 30000,
+    STORY_VIDEO_MAX_MS: 60000,
+    resolveStoryDurationMs: (item) => {
+      if (item?.kind === 'boomerang') return 3000;
+      if (item?.kind === 'video') {
+        const ms = Number(item.actualDurationMs ?? item.durationMs);
+        return Number.isFinite(ms) && ms >= 1000 ? Math.min(60000, ms) : 60000;
+      }
+      if (item?.kind === 'photo' && item.music?.fromDatabase === true) return 30000;
+      return 15000;
+    },
+  },
   '@/lib/storyNavigation': { liveStories: (items) => items },
   '@/lib/config': { isApiConfigured: false },
   '@/lib/media/mixVideoAudio': { mixVideoAudio: async () => ({ uri: 'file:///mixed.mp4' }) },

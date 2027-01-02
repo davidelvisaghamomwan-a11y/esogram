@@ -5,6 +5,13 @@ import { test } from 'node:test';
 import { shortAgo, storyInsights } from '../components/igstory/storyInsights.ts';
 import { canShare, draftToStoryInput } from '../components/igstory/storyComposer.ts';
 import { brokenItemAction } from '../components/igstory/brokenItem.ts';
+import {
+  STORY_PHOTO_DB_MUSIC_MS,
+  STORY_PHOTO_MS,
+  STORY_VIDEO_MAX_MS,
+  resolveStoryDurationMs,
+  storyVideoPlayback,
+} from '../lib/storyDuration.ts';
 
 const NOW = Date.parse('2027-01-02T10:00:00Z');
 
@@ -49,7 +56,7 @@ test('draftToStoryInput builds a 24 hour photo story with a trimmed caption', ()
   assert.deepEqual(input, {
     audience: 'close_friends',
     expiresIn: '24h',
-    durationMs: 5000,
+    durationMs: 15000,
     kind: 'photo',
     image: 'file:///a.jpg',
     caption: 'Sunset',
@@ -69,4 +76,28 @@ test('a broken item skips forward unless it is the last one', () => {
   assert.equal(brokenItemAction(1, 3), 'skip');
   assert.equal(brokenItemAction(2, 3), 'stay');
   assert.equal(brokenItemAction(0, 1), 'stay');
+});
+
+test('story duration: 15s photo, 30s photo with database music, 60s video cap', () => {
+  assert.equal(STORY_PHOTO_MS, 15000);
+  assert.equal(STORY_PHOTO_DB_MUSIC_MS, 30000);
+  assert.equal(STORY_VIDEO_MAX_MS, 60000);
+  assert.equal(resolveStoryDurationMs({ kind: 'photo' }), 15000);
+  assert.equal(resolveStoryDurationMs({ kind: 'photo', durationMs: 5000 }), 15000);
+  assert.equal(resolveStoryDurationMs({ kind: 'text' }), 15000);
+  assert.equal(resolveStoryDurationMs({ kind: 'photo', music: { fromDatabase: false, duration: 180 } }), 15000);
+  assert.equal(resolveStoryDurationMs({ kind: 'photo', music: { duration: 180 } }), 15000, 'music without the database flag stays 15 seconds');
+  assert.equal(resolveStoryDurationMs({ kind: 'photo', music: { fromDatabase: true, duration: 180 } }), 30000);
+  assert.equal(resolveStoryDurationMs({ kind: 'photo', durationMs: 5000, music: { fromDatabase: true } }), 30000);
+  assert.equal(resolveStoryDurationMs({ kind: 'text', music: { fromDatabase: true } }), 15000);
+  assert.equal(resolveStoryDurationMs({ kind: 'video', durationMs: 12000 }), 12000);
+  assert.equal(resolveStoryDurationMs({ kind: 'video', durationMs: 90000 }), 60000);
+  assert.equal(resolveStoryDurationMs({ kind: 'video', durationMs: 90000, actualDurationMs: 45000 }), 45000);
+  assert.equal(resolveStoryDurationMs({ kind: 'video', durationMs: 90000, actualDurationMs: 120000 }), 60000);
+  assert.equal(resolveStoryDurationMs({ kind: 'video' }), 60000);
+  assert.deepEqual(storyVideoPlayback(6, 12), { progress: 0.5, advance: false });
+  assert.deepEqual(storyVideoPlayback(12, 12), { progress: 1, advance: false });
+  assert.deepEqual(storyVideoPlayback(30, 90), { progress: 0.5, advance: false });
+  assert.equal(storyVideoPlayback(60, 90).advance, true);
+  assert.equal(storyVideoPlayback(60, 90).progress, 1);
 });

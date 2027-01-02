@@ -27,7 +27,7 @@ import {
   type StoryTextLayer,
   type StoryViewer,
 } from '@/lib/storyData';
-import { STORY_DURATION } from '@/lib/storyTheme';
+import { resolveStoryDurationMs, STORY_PHOTO_DB_MUSIC_MS, STORY_VIDEO_MAX_MS } from '@/lib/storyDuration';
 import { liveStories } from '@/lib/storyNavigation';
 import { createPosterFrame, uploadStoryMedia } from '@/lib/uploads';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
@@ -192,7 +192,7 @@ export function storyFromRow(row: StoryFeedRow): Story {
   const isVideo = kind === 'video' || kind === 'boomerang';
   const music =
     row.music && typeof row.music === 'object'
-      ? (row.music as { trackId?: string; title?: string; artist?: string; startTime?: number; startAt?: number; duration?: number })
+      ? (row.music as { trackId?: string; title?: string; artist?: string; startTime?: number; startAt?: number; duration?: number; fromDatabase?: boolean })
       : null;
   const durationSeconds = Math.max(1, Number(row.duration ?? 60) || 60);
   return {
@@ -212,10 +212,13 @@ export function storyFromRow(row: StoryFeedRow): Story {
     video: isVideo ? row.media_url ?? undefined : undefined,
     text: kind === 'text' ? row.caption ?? undefined : undefined,
     background: row.background_color,
-    // Photos and text hold for 15s. A video keeps its saved length, capped at 60s.
+    // Photos hold for 15s, or 30s with a database track. A video keeps its saved length, capped at 60s.
     durationMs: isVideo
-      ? Math.min(60000, Math.max(1000, durationSeconds * 1000))
-      : 15000,
+      ? resolveStoryDurationMs({ kind, durationMs: Math.max(1000, durationSeconds * 1000) })
+      : resolveStoryDurationMs({
+          kind,
+          music: music?.fromDatabase === true ? { fromDatabase: true } : undefined,
+        }),
     createdAt: row.created_at,
     audience: row.audience === 'CLOSE_FRIENDS' ? 'close_friends' : 'everyone',
     caption: row.caption ?? undefined,
@@ -233,7 +236,14 @@ export function storyFromRow(row: StoryFeedRow): Story {
     texts: Array.isArray(row.text_layers) ? (row.text_layers as StoryTextLayer[]) : undefined,
     drawings: Array.isArray(row.drawings) ? (row.drawings as StoryDrawing[]) : undefined,
     music: music?.trackId
-      ? { id: music.trackId, title: music.title ?? '', artist: music.artist ?? '', startTime: music.startAt ?? music.startTime, duration: music.duration }
+      ? {
+          id: music.trackId,
+          title: music.title ?? '',
+          artist: music.artist ?? '',
+          startTime: music.startAt ?? music.startTime,
+          duration: music.duration,
+          fromDatabase: music.fromDatabase === true,
+        }
       : undefined,
     videoVolume: typeof row.video_volume === 'number' ? row.video_volume : undefined,
     musicVolume: typeof row.music_volume === 'number' ? row.music_volume : undefined,
@@ -423,10 +433,8 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
     allow_reshare: Boolean(story.allowReshare),
     duration:
       story.kind === 'video' || story.kind === 'boomerang'
-        ? Math.max(1, Math.round((story.durationMs ?? 5000) / 1000))
-        : story.music?.duration
-          ? Math.max(1, Math.min(15, story.music.duration))
-          : Math.max(1, Math.round((story.durationMs ?? 5000) / 1000)),
+        ? Math.max(1, Math.min(STORY_VIDEO_MAX_MS / 1000, Math.round((story.durationMs ?? 5000) / 1000)))
+        : resolveStoryDurationMs({ kind: story.kind, music: story.music }) / 1000,
     filter_id: story.filter ?? null,
     filter_intensity: story.filterIntensity ?? 0.9,
     photo_scale: story.photoScale,
@@ -450,8 +458,12 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
           startAt: story.music.startTime ?? 0,
           duration: Math.max(
             1,
-            Math.min(15, story.music.duration ?? (isVideo ? story.durationMs / 1000 : 15))
+            Math.min(
+              story.kind === 'photo' && story.music.fromDatabase === true ? STORY_PHOTO_DB_MUSIC_MS / 1000 : 15,
+              story.music.duration ?? (isVideo ? story.durationMs / 1000 : story.music.fromDatabase === true ? 30 : 15)
+            )
           ),
+          fromDatabase: story.music.fromDatabase === true,
         }
       : null,
     video_volume: story.videoVolume,
@@ -717,11 +729,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
       background: input.background,
       durationMs:
         input.durationMs ??
-        (input.kind === 'video'
-          ? STORY_DURATION.videoFallback
-          : input.kind === 'boomerang'
-            ? STORY_DURATION.boomerang
-            : STORY_DURATION.photo),
+        resolveStoryDurationMs({ kind: input.kind, music: input.music }),
       createdAt: new Date().toISOString(),
       audience: input.audience ?? 'everyone',
       allowReshare: get().settings.allowSharing,

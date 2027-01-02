@@ -32,11 +32,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { shortAgo } from './storyInsights';
 import { brokenItemAction } from './brokenItem';
 import { StoryHeader, StoryProgressBar, StoryReplyBar, type StoryRingState } from './ui';
+import { resolveStoryDurationMs, storyVideoPlayback, STORY_PHOTO_MS, STORY_VIDEO_MAX_MS } from '../../lib/storyDuration';
 
 /** Touch target size used across the app (lib/layout.ts). */
 const TOUCH_TARGET = 48;
 /** How long a photo or text item stays on screen when the person does not touch it. */
-export const IG_STORY_PHOTO_MS = 5000;
+export const IG_STORY_PHOTO_MS = STORY_PHOTO_MS;
 /** How long a broken item stays on screen before the viewer moves on. */
 const BROKEN_ITEM_MS = 800;
 /** Pulling down this far (px) closes the viewer. */
@@ -54,8 +55,8 @@ export type IgStoryItem =
       /** Server id, used for the insights screen. */
       remoteId?: string;
       liked?: boolean;
-      /** Song on the story, shown under the name. */
-      music?: { title: string; artist: string };
+      /** Song on the story, shown under the name. `fromDatabase` is our catalogue, not original audio. */
+      music?: { title: string; artist: string; fromDatabase?: boolean };
       kind: 'photo';
       /** Photo URL. */
       mediaUrl: string;
@@ -66,8 +67,8 @@ export type IgStoryItem =
       id: string;
       remoteId?: string;
       liked?: boolean;
-      /** Song on the story, shown under the name. */
-      music?: { title: string; artist: string };
+      /** Song on the story, shown under the name. `fromDatabase` is our catalogue, not original audio. */
+      music?: { title: string; artist: string; fromDatabase?: boolean };
       kind: 'video';
       /** Video URL, or a bundled asset (number). */
       source: VideoSource;
@@ -81,8 +82,8 @@ export type IgStoryItem =
       id: string;
       remoteId?: string;
       liked?: boolean;
-      /** Song on the story, shown under the name. */
-      music?: { title: string; artist: string };
+      /** Song on the story, shown under the name. `fromDatabase` is our catalogue, not original audio. */
+      music?: { title: string; artist: string; fromDatabase?: boolean };
       kind: 'text';
       text: string;
       background: string;
@@ -192,7 +193,12 @@ export function InstagramStoryViewer({
 
   const current = items[index];
   const durationFor = useCallback(
-    (item?: IgStoryItem) => (item?.durationMs && item.durationMs > 0 ? item.durationMs : IG_STORY_PHOTO_MS),
+    (item?: IgStoryItem) =>
+      resolveStoryDurationMs(
+        item
+          ? { kind: item.kind, durationMs: item.durationMs, music: item.music }
+          : undefined
+      ),
     []
   );
 
@@ -327,13 +333,18 @@ export function InstagramStoryViewer({
     (id: string, position: number, duration: number) => {
       const s = latest.current;
       if (id !== s.currentId) return;
+      const playback = storyVideoPlayback(position, duration);
       if (duration > 0) {
-        videoDurationRef.current = duration;
-        progress.setValue(Math.min(1, Math.max(0, position / duration)));
+        videoDurationRef.current = Math.min(duration, STORY_VIDEO_MAX_MS / 1000);
+        progress.setValue(playback.progress);
+        if (playback.advance) {
+          moveNext(id);
+          return;
+        }
       }
       if (!s.paused) armStall(id, VIDEO_STALL_MS);
     },
-    [armStall, progress]
+    [armStall, moveNext, progress]
   );
 
   const swipe = useRef(

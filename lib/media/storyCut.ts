@@ -1,12 +1,27 @@
-export const STORY_PHOTO_SECONDS = 15;
-export const STORY_VIDEO_SECONDS = 60;
+import {
+  STORY_PHOTO_DB_MUSIC_SECONDS,
+  STORY_PHOTO_SECONDS,
+  STORY_VIDEO_MAX_SECONDS,
+} from '../storyDuration';
 
-export function storyDuration(type: 'photo' | 'image' | 'video', duration: number): number {
-  return type === 'video' ? Math.min(STORY_VIDEO_SECONDS, duration) : STORY_PHOTO_SECONDS;
+export { STORY_PHOTO_SECONDS, STORY_PHOTO_DB_MUSIC_SECONDS };
+export const STORY_VIDEO_SECONDS = STORY_VIDEO_MAX_SECONDS;
+
+export function storyDuration(
+  type: 'photo' | 'image' | 'video',
+  duration: number,
+  options?: { databaseMusic?: boolean }
+): number {
+  if (type === 'video') return Math.min(STORY_VIDEO_SECONDS, duration);
+  return options?.databaseMusic ? STORY_PHOTO_DB_MUSIC_SECONDS : STORY_PHOTO_SECONDS;
 }
 
-export function storyCutNotice(type: 'photo' | 'image' | 'video', duration: number): string | null {
-  if (type !== 'video') return '15s';
+export function storyCutNotice(
+  type: 'photo' | 'image' | 'video',
+  duration: number,
+  options?: { databaseMusic?: boolean }
+): string | null {
+  if (type !== 'video') return options?.databaseMusic ? '30s' : '15s';
   return duration > STORY_VIDEO_SECONDS ? 'Trimmed to 1:00 for Story' : null;
 }
 

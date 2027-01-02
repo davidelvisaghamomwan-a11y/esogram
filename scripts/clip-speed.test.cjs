@@ -32,7 +32,7 @@ const { effectTimelineWindows } = load('lib/media/timedEffect.ts', {
   './clipCurveTiming': curveTiming,
 });
 const { mixedSlideSpan } = load('lib/media/mixedPost.ts');
-const { storyClip } = load('lib/media/storyCut.ts');
+const { storyClip } = load('lib/media/storyCut.ts', { '../storyDuration': load('lib/storyDuration.ts') });
 const asset = (id, initialSpeed = 1) => ({ id, type: 'video', uri: `file:///${id}.mp4`, width: 360, height: 640, duration: 8, initialSpeed });
 
 test('motion blur stays with its clip through split, duplication and replacement', () => {

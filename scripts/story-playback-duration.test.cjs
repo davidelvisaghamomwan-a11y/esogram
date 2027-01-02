@@ -14,7 +14,10 @@ function load(path, mocks) {
   return mod.exports;
 }
 
-const { storyPlaybackDuration, PHOTO_STORY_MS, VIDEO_STORY_MAX_MS } = load('lib/storyPlayback.ts', {});
+const storyDuration = load('lib/storyDuration.ts', {});
+const { storyPlaybackDuration, PHOTO_STORY_MS, VIDEO_STORY_MAX_MS } = load('lib/storyPlayback.ts', {
+  './storyDuration': storyDuration,
+});
 assert.equal(PHOTO_STORY_MS, 15000);
 assert.equal(VIDEO_STORY_MAX_MS, 60000);
 assert.equal(storyPlaybackDuration({ kind: 'photo' }), 15000, 'photos hold for 15 seconds by default');

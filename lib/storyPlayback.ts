@@ -1,35 +1,30 @@
 import type { Story } from './storyData';
+import {
+  resolveStoryDurationMs,
+  STORY_PHOTO_MS,
+  STORY_VIDEO_MAX_MS,
+} from './storyDuration';
 
 /** A photo or text slide holds the screen for 15 seconds by default. */
-export const PHOTO_STORY_MS = 15_000;
+export const PHOTO_STORY_MS = STORY_PHOTO_MS;
 /** A video Story never plays longer than 1 minute in the viewer. */
-export const VIDEO_STORY_MAX_MS = 60_000;
-
-/** A saved duration counts only when it is a real number of seconds in range. */
-function validMs(value: unknown): number | null {
-  const ms = Number(value);
-  return Number.isFinite(ms) && ms >= 1000 ? ms : null;
-}
+export const VIDEO_STORY_MAX_MS = STORY_VIDEO_MAX_MS;
 
 /**
  * How long a slide holds the screen.
- * - Photo and text: always 15 seconds. A stale saved duration (for example
- *   5s from an older build) must not shorten it.
- * - Video: the actual clip length, capped at 60 seconds. Until the player
- *   reports the real length, use the saved length, also capped at 60 seconds.
- * - Boomerang: a short 3 second loop.
+ * Photo and text are 15 seconds unless the photo plays a database track (30 seconds).
+ * Video uses the real clip length, capped at 60 seconds.
+ * Boomerang is a 3 second loop.
  */
 export function storyPlaybackDuration(
   story: Pick<Story, 'kind' | 'durationMs' | 'music'> | null | undefined,
   actualVideoMs?: number | null
 ): number {
   if (!story) return PHOTO_STORY_MS;
-  if (story.kind === 'boomerang') return 3000;
-  if (story.kind === 'video') {
-    const actual = validMs(actualVideoMs);
-    if (actual !== null) return Math.min(VIDEO_STORY_MAX_MS, actual);
-    const saved = validMs(story.durationMs);
-    return saved !== null ? Math.min(VIDEO_STORY_MAX_MS, saved) : VIDEO_STORY_MAX_MS;
-  }
-  return PHOTO_STORY_MS;
+  return resolveStoryDurationMs({
+    kind: story.kind,
+    durationMs: story.durationMs,
+    actualDurationMs: story.kind === 'video' ? actualVideoMs : undefined,
+    music: story.music,
+  });
 }

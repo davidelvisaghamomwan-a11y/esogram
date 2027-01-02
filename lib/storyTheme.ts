@@ -5,6 +5,8 @@
  * mode: a story is always full-screen black. Every story screen reads these
  * tokens, never a local hex value.
  */
+import { STORY_PHOTO_DB_MUSIC_MS, STORY_PHOTO_MS, STORY_VIDEO_MAX_MS } from './storyDuration';
+
 export const STORY = {
   background: '#000000',
   text: '#FFFFFF',
@@ -21,10 +23,11 @@ export const STORY = {
   sheetBorder: '#333333',
 } as const;
 
-/** Photo, text and boomerang timings, in milliseconds. */
+/** Photo, text and boomerang timings, in milliseconds. Database-music photos use photoDatabaseMusic. */
 export const STORY_DURATION = {
-  photo: 15000,
-  text: 15000,
+  photo: STORY_PHOTO_MS,
+  text: STORY_PHOTO_MS,
   boomerang: 3000,
-  videoFallback: 60000,
+  videoFallback: STORY_VIDEO_MAX_MS,
+  photoDatabaseMusic: STORY_PHOTO_DB_MUSIC_MS,
 } as const;

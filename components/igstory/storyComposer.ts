@@ -14,9 +14,9 @@ export function canShare(draft: ComposerDraft | null): boolean {
   return draft.text.trim().length > 0;
 }
 
-/** Turns a draft into the store's NewStoryInput. Photos last 5 seconds, text stories too. */
+/** Turns a draft into the store's NewStoryInput. Photos and text stories last 15 seconds. */
 export function draftToStoryInput(draft: ComposerDraft) {
-  const base = { audience: draft.audience, expiresIn: '24h' as const, durationMs: 5000 };
+  const base = { audience: draft.audience, expiresIn: '24h' as const, durationMs: 15000 };
   if (draft.mode === 'photo') {
     const caption = draft.text.trim();
     return { ...base, kind: 'photo' as const, image: draft.imageUri, ...(caption ? { caption } : {}) };

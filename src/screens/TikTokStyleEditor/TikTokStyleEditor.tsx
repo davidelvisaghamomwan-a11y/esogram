@@ -69,7 +69,7 @@ import { musicSegmentMaxStart, musicSegmentSelection, photoMusicSelection, resto
 import { DEFAULT_PHOTO_RETOUCH, GLAM_GLOW_RETOUCH, normalizePhotoRetouch, photoRetouchOverlays, type PhotoRetouch } from '@/lib/media/photoRetouch';
 import { photoAdjustmentDetail, photoAdjustmentOverlays, photoAdjustmentStyle } from '@/lib/media/photoAdjustments';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
-import { STORY_VIDEO_SECONDS, storyClip, storyCutNotice, storyDuration } from '@/lib/media/storyCut';
+import { STORY_PHOTO_DB_MUSIC_SECONDS, STORY_VIDEO_SECONDS, storyClip, storyCutNotice, storyDuration } from '@/lib/media/storyCut';
 import { exportStoryCut } from '@/lib/media/exportStoryCut';
 import { uploadMessageFile, uploadStoryMedia, validateMedia } from '@/lib/uploads';
 import { assertNoUnsupportedSpeedCurves } from '@/lib/media/curveAvailability';
@@ -1803,8 +1803,12 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const timelinePreviewCues = multiTrackOpen ? previewSoundCues : magicPlan.cues;
   const clipSeconds = clip ? clipOutputDuration(clip, speed) : 0;
   const busy = progress !== null;
-  // A photo plays 15 s of music; a video plays a music segment as long as the video.
-  const musicSegmentSeconds = photoMode ? PHOTO_MUSIC_MAX_SECONDS : Math.max(0.1, totalSeconds);
+  // A photo post plays 15 s of music. A photo Story with a database track plays 30 s.
+  // A video plays a music segment as long as the video.
+  const storyDatabaseMusic = storySelected && photoMode && Boolean(music && !music.isOriginal && !musicMuted && musicVolume > 0);
+  const musicSegmentSeconds = photoMode
+    ? (storyDatabaseMusic ? STORY_PHOTO_DB_MUSIC_SECONDS : PHOTO_MUSIC_MAX_SECONDS)
+    : Math.max(0.1, totalSeconds);
   const trimSelection = musicSegmentSelection(music?.trackDuration, trimOffset, musicSegmentSeconds);
   const trimTrackDuration = music?.trackDuration && music.trackDuration > 0
     ? music.trackDuration : Math.max(1, trimSelection.startTime + trimSelection.duration);
@@ -5865,7 +5869,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       for (const [index, item] of state.clips.entries()) {
         if (postedStoryClips.current.has(item.id)) continue;
         if (controller.signal.aborted) throw new Error('Cancelled.');
-        const storyDuration = item.freezeFrameUri ? clipOutputDuration(item, 1) : item.end;
+        const databaseMusic = item.type === 'photo' && Boolean(music && !music.isOriginal && !musicMuted && musicVolume > 0);
+        const storyDuration = databaseMusic
+          ? STORY_PHOTO_DB_MUSIC_SECONDS
+          : (item.freezeFrameUri ? clipOutputDuration(item, 1) : item.end);
         const { media: rendered } = await renderMixedSlide(state, index, controller, (value, label) => {
           if (!controller.signal.aborted && mountedRef.current) setProgress({ value, label });
         }, false, releases);
@@ -5888,7 +5895,9 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
         const uploaded = await uploadStoryMedia(optimized.media, { signal: controller.signal });
         if (controller.signal.aborted) return;
         setProgress({ value: 90, label: 'Publishing story' });
-        const photoMusic = music && mediaType === 'IMAGE' ? photoMusicSelection(music.trackDuration, music.startTime) : null;
+        const photoMusic = music && mediaType === 'IMAGE'
+          ? musicSegmentSelection(music.trackDuration, music.startTime, databaseMusic ? STORY_PHOTO_DB_MUSIC_SECONDS : PHOTO_MUSIC_MAX_SECONDS)
+          : null;
         const musicStart = music ? (photoMusic ? photoMusic.startTime : Math.max(0, music.startTime)) : 0;
         const storyMusic = music
           ? {
@@ -5900,6 +5909,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
               duration: music.loopToFit ? storyDuration : photoMusic
                 ? photoMusic.duration
                 : Math.max(1, Math.min(15, Math.max(1, (music.trackDuration ?? 15) - musicStart))),
+              fromDatabase: databaseMusic,
             }
           : null;
         const row = await createStory({
@@ -5930,6 +5940,7 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
                 artist: storyMusic.artist,
                 startTime: storyMusic.startAt,
                 duration: storyMusic.duration,
+                fromDatabase: storyMusic.fromDatabase === true,
               }
             : undefined;
           useStoryStore.getState().receiveStory({

@@ -53,7 +53,13 @@ export default function InstagramStoryPreviewRoute() {
           id: story.id,
           remoteId: story.remoteId,
           liked: Boolean(liked[story.id]),
-          music: story.music ? { title: story.music.title, artist: story.music.artist } : undefined,
+          music: story.music
+            ? {
+                title: story.music.title,
+                artist: story.music.artist,
+                fromDatabase: story.music.fromDatabase === true,
+              }
+            : undefined,
           createdAt: story.createdAt,
           durationMs: story.durationMs,
         };

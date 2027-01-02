@@ -19,7 +19,7 @@ const handlers = await import(`data:text/javascript;base64,${Buffer.from(('impor
 const db = new DatabaseSync(':memory:');
 db.exec(`
   CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, is_private INTEGER, deactivated_at TEXT, deletion_requested_at TEXT, avatar_key TEXT, is_verified INTEGER);
-  CREATE TABLE stories (id TEXT PRIMARY KEY, user_id TEXT, audience TEXT, media_key TEXT, media_type TEXT, created_at TEXT, expires_at TEXT, moderation_status TEXT, poster_key TEXT, duration INTEGER, filter_id TEXT, filter_intensity REAL, photo_scale REAL, photo_x REAL, photo_y REAL, video_volume REAL DEFAULT 1, music_volume REAL DEFAULT 1, music_muted INTEGER DEFAULT 0, music_track_id TEXT, music_start_at REAL, music_duration REAL, music_title TEXT, music_artist TEXT, music_cover_url TEXT, background_color TEXT, stickers TEXT, text_layers TEXT, drawings TEXT, link_url TEXT, caption TEXT, save_to_archive INTEGER DEFAULT 1, is_highlighted INTEGER DEFAULT 0, highlight_id TEXT, shared_story_id TEXT, allow_reshare INTEGER DEFAULT 0);
+  CREATE TABLE stories (id TEXT PRIMARY KEY, user_id TEXT, audience TEXT, media_key TEXT, media_type TEXT, created_at TEXT, expires_at TEXT, moderation_status TEXT, poster_key TEXT, duration INTEGER, filter_id TEXT, filter_intensity REAL, photo_scale REAL, photo_x REAL, photo_y REAL, video_volume REAL DEFAULT 1, music_volume REAL DEFAULT 1, music_muted INTEGER DEFAULT 0, music_from_database INTEGER NOT NULL DEFAULT 0, music_track_id TEXT, music_start_at REAL, music_duration REAL, music_title TEXT, music_artist TEXT, music_cover_url TEXT, background_color TEXT, stickers TEXT, text_layers TEXT, drawings TEXT, link_url TEXT, caption TEXT, save_to_archive INTEGER DEFAULT 1, is_highlighted INTEGER DEFAULT 0, highlight_id TEXT, shared_story_id TEXT, allow_reshare INTEGER DEFAULT 0);
   CREATE TABLE story_mentions (story_id TEXT, user_id TEXT, PRIMARY KEY(story_id, user_id));
   CREATE TABLE story_archive (story_id TEXT PRIMARY KEY, user_id TEXT, media_key TEXT, created_at TEXT, archived_at TEXT, is_archived INTEGER);
   CREATE TABLE story_highlights (id TEXT PRIMARY KEY, user_id TEXT, title TEXT, cover_key TEXT, created_at TEXT, paused INTEGER NOT NULL DEFAULT 0, source_position INTEGER, instagram_highlight_id TEXT, instagram_username TEXT, source TEXT, last_synced_at TEXT);
@@ -156,6 +156,20 @@ assert.equal(framedInFeed.music.trackId, 'audio-track');
 assert.equal(framedInFeed.music.startAt, 4);
 assert.equal(framedInFeed.music.duration, 15, 'photo story keeps the selected music clip length');
 assert.equal(framedInFeed.duration, 15, 'photo story holds for the selected music clip');
+assert.equal(framedInFeed.music.fromDatabase, false, 'music without the database flag is not a catalogue track');
+const databasePhoto = await data(await handlers.createStory(request('owner', 'POST', {
+  media_type: 'IMAGE', media_key: 'story/owner/framed.jpg', duration: 90,
+  music: { trackId: 'catalog-track', title: 'Long song', artist: 'Catalogue', duration: 180, fromDatabase: true },
+}), env));
+const databaseInFeed = (await data(await handlers.storyFeed(request('owner'), env))).stories.find((story) => story.id === databasePhoto.id);
+assert.equal(databaseInFeed.duration, 30, 'a database music photo is cut to 30 seconds');
+assert.equal(databaseInFeed.music.duration, 30);
+assert.equal(databaseInFeed.music.fromDatabase, true);
+const longVideo = await data(await handlers.createStory(request('owner', 'POST', {
+  media_type: 'VIDEO', media_key: 'story/owner/framed.jpg', duration: 90,
+}), env));
+const videoInFeed = (await data(await handlers.storyFeed(request('owner'), env))).stories.find((story) => story.id === longVideo.id);
+assert.equal(videoInFeed.duration, 60, 'a video story is capped at 60 seconds');
 assert.equal(created.story.photo_scale, null);
 db.exec(`UPDATE stories SET expires_at = '2000-01-01', poster_key = 'story/owner/poster.jpg' WHERE id = 'close'`);
 const highlightParams = { userId: 'owner', id: 'highlight' };
