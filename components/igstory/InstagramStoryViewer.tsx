@@ -568,7 +568,7 @@ export function InstagramStoryViewer({
           style={[
             styles.sentToast,
             notice.type === 'error' ? styles.sentToastError : null,
-            { bottom: insets.bottom + 68, opacity: noticeOpacity },
+            { bottom: insets.bottom + (current.sharedReel ? 116 : 68), opacity: noticeOpacity },
           ]}
           accessibilityRole="alert"
         >
