@@ -26,6 +26,21 @@ test('story seen state is written only after first-frame readiness', () => {
   assert.ok(!viewer.includes('markSeen(story.id);\n  const'));
 });
 
+test('queue order is frozen during playback and refreshed after hydration or route changes', () => {
+  assert.match(viewer, /const seenSnapshot = useRef\(seen\)/);
+  assert.match(viewer, /storyStatus === 'ready' && !queueStarted\.current/);
+  assert.match(viewer, /seen: seenAtOpen/);
+  assert.doesNotMatch(viewer.slice(viewer.indexOf('const queue = useMemo'), viewer.indexOf('const initialIndex')), /\], \[storiesByUser, me, following, seen\]\)/);
+});
+
+test('follow, block, mute, private-account, and close-friends visibility gates are applied', () => {
+  assert.match(viewer, /followingHydrated \? orderStoryQueue/);
+  assert.match(viewer, /blockedEntries\.some/);
+  assert.match(viewer, /blockedByOthers\.includes/);
+  assert.match(viewer, /row\.muteStory/);
+  assert.match(viewer, /canSeeCloseFriendsContent/);
+});
+
 test('tap navigation and user swipes have independent handlers', () => {
   assert.match(viewer, /onPress=\{previousStory\}/);
   assert.match(viewer, /onPress=\{nextStory\}/);
