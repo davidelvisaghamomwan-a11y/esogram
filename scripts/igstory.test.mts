@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { shortAgo, storyInsights } from '../components/igstory/storyInsights.ts';
 import { canShare, draftToStoryInput } from '../components/igstory/storyComposer.ts';
+import { brokenItemAction } from '../components/igstory/brokenItem.ts';
 
 const NOW = Date.parse('2027-01-02T10:00:00Z');
 
@@ -61,4 +62,11 @@ test('draftToStoryInput builds a text story without a caption field', () => {
   assert.equal(input.text, 'Hi');
   assert.equal(input.background, '#515BD4');
   assert.equal('caption' in input, false);
+});
+
+test('a broken item skips forward unless it is the last one', () => {
+  assert.equal(brokenItemAction(0, 3), 'skip');
+  assert.equal(brokenItemAction(1, 3), 'skip');
+  assert.equal(brokenItemAction(2, 3), 'stay');
+  assert.equal(brokenItemAction(0, 1), 'stay');
 });

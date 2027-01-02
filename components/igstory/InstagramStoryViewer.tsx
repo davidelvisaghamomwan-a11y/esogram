@@ -29,6 +29,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { shortAgo } from './storyInsights';
+import { brokenItemAction } from './brokenItem';
 import { StoryHeader, StoryProgressBar, StoryReplyBar, type StoryRingState } from './ui';
 
 /** Touch target size used across the app (lib/layout.ts). */
@@ -247,10 +248,16 @@ export function InstagramStoryViewer({
   ).current;
 
   // A broken item is skipped after a short pause. It never closes the viewer.
+  const [brokenId, setBrokenId] = useState<string | null>(null);
   const skipBroken = useCallback(() => {
     animation.current?.stop();
-    setTimeout(goNext, BROKEN_ITEM_MS);
-  }, [goNext]);
+    if (brokenItemAction(index, items.length) === 'skip') {
+      setTimeout(goNext, BROKEN_ITEM_MS);
+    } else if (current) {
+      // Last item: stay on the card. Never close to Home by itself.
+      setBrokenId(current.id);
+    }
+  }, [current, goNext, index, items.length]);
 
   if (!current) {
     return (
@@ -266,6 +273,12 @@ export function InstagramStoryViewer({
   return (
     <Animated.View style={[styles.root, { transform: [{ translateY: swipeY }] }]} {...swipe.panHandlers}>
       <ItemMedia key={current.id} item={current} paused={paused} onBroken={skipBroken} />
+      {brokenId === current.id ? (
+        <View style={styles.unavailable} accessibilityRole="alert">
+          <Text style={styles.unavailableTitle}>Story unavailable</Text>
+          <Text style={styles.unavailableBody}>This story could not be loaded.</Text>
+        </View>
+      ) : null}
 
       <StoryProgressBar count={items.length} index={index} progress={progress} top={insets.top + 6} />
 
@@ -694,6 +707,23 @@ const styles = StyleSheet.create({
   sheetText: {
     color: '#FFFFFF',
     fontSize: 16,
+  },
+  unavailable: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#000000',
+    zIndex: 1,
+  },
+  unavailableTitle: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  unavailableBody: {
+    color: '#9CA3AF',
+    fontSize: 14,
+    marginTop: 6,
   },
   empty: {
     flex: 1,
