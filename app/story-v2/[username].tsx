@@ -185,6 +185,14 @@ export default function StoryViewerV2() {
     }, 0.9,
   ), [story?.filter]);
 
+  const previousRouteTarget = useRef(routeTarget);
+  useEffect(() => {
+    if (previousRouteTarget.current === routeTarget) return;
+    previousRouteTarget.current = routeTarget;
+    setActiveStoryId(null);
+    resetMedia();
+  }, [routeTarget, resetMedia]);
+
   const resetMedia = useCallback(() => {
     generation.current += 1;
     readyGeneration.current = -1;
