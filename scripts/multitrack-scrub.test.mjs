@@ -23,6 +23,7 @@ test('the centre playhead stays fixed and the strip scrolls the time under it', 
   assert.match(timeline, /const centerPad = Math\.max\(1, width \/ 2 - TRACK_HEADER_W\)/,
     'the playhead sits on the screen centre, not the centre of the strip beside the mute button');
   assert.match(timeline, /left: centerPad - 1/, 'the playhead stays fixed while the strip scrolls');
+  assert.match(timeline, /playheadCap/, 'the playhead shows a ruler cap like the phone studio reference');
   assert.match(timeline, /const trimLeftX = clipStartX - TRIM_HANDLE_W \/ 2/,
     'trim handles are centred on the clip edges');
   assert.match(timeline, /left: x - 20/, 'ruler labels are centred on their ticks');

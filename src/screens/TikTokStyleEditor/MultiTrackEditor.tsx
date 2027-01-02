@@ -599,7 +599,7 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
     </View>
     <View style={[styles.timelineRow, (hideTimelineChrome || curveCustomOpen) && styles.hiddenSheetContent]}>
       <View style={styles.trackHeader}>
-        <Pressable accessibilityRole="button" accessibilityLabel={muted ? 'Unmute original audio' : 'Mute original audio'} hitSlop={hitSlop} onPress={onMute}>
+        <Pressable accessibilityRole="button" accessibilityLabel={muted ? 'Unmute audio output' : 'Mute audio output'} accessibilityHint="Controls original clip audio in the timeline" hitSlop={hitSlop} onPress={onMute}>
           <Ionicons name={muted ? 'volume-mute-outline' : 'volume-high-outline'} color="#FFFFFF" size={22} />
         </Pressable>
       </View>
@@ -730,7 +730,9 @@ export function MultiTrackEditor({ clips, currentClip, onSelectClip, speed, tota
             </View>
           </ScrollView>
         </GestureDetector>
-        <View pointerEvents="none" style={[styles.playhead, { left: centerPad - 1 }]} />
+        <View pointerEvents="none" style={[styles.playhead, { left: centerPad - 1 }]}>
+          <View style={styles.playheadCap} />
+        </View>
         {addPinned ? <Pressable accessibilityRole="button" accessibilityLabel="Add clips" hitSlop={hitSlop} onPress={onAdd}
           style={[styles.add, styles.addPinned]}><Ionicons name="add" size={24} color="#111111" /></Pressable> : null}
         {activeClip?.type === 'video' ? <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
@@ -886,7 +888,8 @@ const styles = StyleSheet.create({
   textClipSelected: { borderWidth: 2, borderColor: '#FFFFFF' },
   textClipBody: { flex: 1, height: '100%', justifyContent: 'center', paddingHorizontal: 6 },
   captionClipText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
-  playhead: { position: 'absolute', top: 20, bottom: 16, width: 2, backgroundColor: '#FFFFFF', borderRadius: 1 },
+  playhead: { position: 'absolute', top: 20, bottom: 16, width: 2, backgroundColor: chrome.text, borderRadius: 1 },
+  playheadCap: { position: 'absolute', top: -5, left: -4, width: 10, height: 10, borderRadius: 5, backgroundColor: chrome.text },
   trimHandle: { position: 'absolute', width: TRIM_HANDLE_W, height: 58, borderRadius: 9, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', zIndex: 6, elevation: 6, borderWidth: 1, borderColor: 'rgba(0,0,0,0.28)' },
   trimGrip: { width: 4, height: 26, borderRadius: 2, backgroundColor: chrome.primary },
   trimGhost: { position: 'absolute', top: 29, bottom: 29, backgroundColor: 'rgba(0,0,0,0.15)', zIndex: 5, pointerEvents: 'none' },
