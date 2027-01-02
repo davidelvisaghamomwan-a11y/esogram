@@ -72,7 +72,7 @@ jobs:
       - name: Silent video retry
         run: node --test scripts/silent-video-retry.test.cjs scripts/resume-instant.test.cjs
       - name: Story viewer navigation
-        run: node --test scripts/story-viewer-navigation.test.mjs scripts/story-viewer-queue.test.mjs scripts/story-viewer-ui.test.cjs
+        run: node --test scripts/igstory.test.mts scripts/igstory-viewer.test.mts
       - name: Post timestamps
         run: node --test scripts/post-timestamp.test.cjs
       - name: Worker JavaScript syntax
