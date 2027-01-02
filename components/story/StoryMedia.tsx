@@ -48,6 +48,8 @@ type Props = {
   loop?: boolean;
   /** The first frame is on screen (photo loaded, or the video is ready). */
   onReady?: () => void;
+  /** The media is ready, even when no onReady listener is attached yet. */
+  onLoaded?: () => void;
   /** The media could not load. The viewer decides what to show next. */
   onError?: () => void;
   /** Playback position and length of a video, in milliseconds. */
@@ -56,7 +58,7 @@ type Props = {
   onEnded?: () => void;
 };
 
-type MediaCallbacks = Pick<Props, 'onReady' | 'onError' | 'onProgress' | 'onEnded'>;
+type MediaCallbacks = Pick<Props, 'onReady' | 'onLoaded' | 'onError' | 'onProgress' | 'onEnded'>;
 
 /** Dark skeleton shown while the first frame loads. It is never a white circle. */
 function StorySkeleton() {
@@ -89,18 +91,42 @@ function StoryFallback() {
  * The viewer owns the timer and sound setting; the player follows `paused`.
  * Every surface is black or dark so a loading or failed slide never flashes white.
  */
-export function StoryMedia({ story, paused, muted = true, volume = 1, loop = false, surfaceType, onReady, onError, onProgress, onEnded }: Props) {
+export function StoryMedia({ story, paused, muted = true, volume = 1, loop = false, surfaceType, onReady, onLoaded, onError, onProgress, onEnded }: Props) {
   const media = story.kind === 'video' || story.kind === 'boomerang' ? story.video : story.image;
   const { source, failed: sourceFailed } = useStorySourceState(media);
   const [frame, setFrame] = useState({ width: 0, height: 0 });
   const [photoLoaded, setPhotoLoaded] = useState(false);
   const [photoFailed, setPhotoFailed] = useState(false);
+  const photoLoadedNotified = useRef(false);
+  const photoReadyNotified = useRef(false);
   const mediaKey = JSON.stringify(source ?? null) + String(sourceFailed);
   const isPhoto = story.kind !== 'video' && story.kind !== 'boomerang' && story.kind !== 'text';
   useEffect(() => {
     setPhotoLoaded(false);
     setPhotoFailed(false);
+    photoLoadedNotified.current = false;
+    photoReadyNotified.current = false;
   }, [mediaKey]);
+
+  // A warm page loads first; tell the viewer as soon as it becomes active.
+  useEffect(() => {
+    if (!photoLoaded) {
+      photoLoadedNotified.current = false;
+      photoReadyNotified.current = false;
+      return;
+    }
+    if (onLoaded && !photoLoadedNotified.current) {
+      photoLoadedNotified.current = true;
+      onLoaded();
+    }
+    if (!onReady) {
+      photoReadyNotified.current = false;
+      return;
+    }
+    if (photoReadyNotified.current) return;
+    photoReadyNotified.current = true;
+    onReady();
+  }, [photoLoaded, onLoaded, onReady]);
 
   // Only treat a missing source as an error after resolution has failed
   // (or for a permanently missing URL). A null source while authenticated
@@ -141,7 +167,7 @@ export function StoryMedia({ story, paused, muted = true, volume = 1, loop = fal
       );
     }
     return <StoryVideo story={story} paused={paused} muted={muted} volume={volume} loop={loop} surfaceType={surfaceType} source={source} sourceFailed={sourceFailed}
-      onReady={onReady} onError={isLocalMedia(media) ? undefined : onError} onProgress={onProgress} onEnded={onEnded} />;
+      onReady={onReady} onLoaded={onLoaded} onError={isLocalMedia(media) ? undefined : onError} onProgress={onProgress} onEnded={onEnded} />;
   }
 
   if (story.kind === 'text') {
@@ -163,7 +189,6 @@ export function StoryMedia({ story, paused, muted = true, volume = 1, loop = fal
             <Image
               onLoad={() => {
                 setPhotoLoaded(true);
-                onReady?.();
               }}
               onError={() => {
                 // A local file URI stays in loading state; never report it as an error.
@@ -203,10 +228,12 @@ function isLocalMedia(media: string | number | undefined): boolean {
   return typeof media === 'string' && /^(file|content|ph|assets-library):/i.test(media);
 }
 
-function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, surfaceType, source, sourceFailed = false, onReady, onError, onProgress, onEnded }: Props & { source: VideoSource; sourceFailed?: boolean }) {
+function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, surfaceType, source, sourceFailed = false, onReady, onLoaded, onError, onProgress, onEnded }: Props & { source: VideoSource; sourceFailed?: boolean }) {
   // Latest callbacks for the player listeners, which are attached once per player.
   const callbacks = useRef<MediaCallbacks>({});
-  callbacks.current = { onReady, onError, onProgress, onEnded };
+  callbacks.current = { onReady, onLoaded, onError, onProgress, onEnded };
+  const loadedNotified = useRef(false);
+  const readyNotified = useRef(false);
   // Release the native player while another app is open; return loads lazily.
   const [appActive, setAppActive] = useState(() => AppState.currentState == null || AppState.currentState === 'active');
   useEffect(() => {
@@ -283,7 +310,14 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
   useEffect(() => {
     const markReady = (startPlayback: boolean) => {
       setStatus('ready');
-      callbacks.current.onReady?.();
+      if (!loadedNotified.current) {
+        loadedNotified.current = true;
+        callbacks.current.onLoaded?.();
+      }
+      if (callbacks.current.onReady && !readyNotified.current) {
+        readyNotified.current = true;
+        callbacks.current.onReady();
+      }
       // Start as soon as the clip can play, without waiting for a tap.
       if (startPlayback && !pausedRef.current) {
         try { player.play(); } catch { /* released player */ }
@@ -331,6 +365,27 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
     }
     return () => subscriptions.forEach((subscription) => subscription.remove());
   }, [player]);
+
+  // A clip can become ready while its page is still a warm, paused neighbour.
+  // When the page becomes active, tell the viewer without reloading the clip.
+  useEffect(() => {
+    if (status !== 'ready') {
+      loadedNotified.current = false;
+      readyNotified.current = false;
+      return;
+    }
+    if (onLoaded && !loadedNotified.current) {
+      loadedNotified.current = true;
+      onLoaded();
+    }
+    if (!onReady) {
+      readyNotified.current = false;
+      return;
+    }
+    if (readyNotified.current) return;
+    readyNotified.current = true;
+    onReady();
+  }, [status, onLoaded, onReady]);
 
   // A clip that never becomes ready must not hold the viewer on a skeleton.
   // Also covers the case where protected media never resolves.
@@ -383,8 +438,9 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
           pointerEvents="none"
         />
       ) : null}
-      {/* Dark poster/skeleton until the first frame, never a white flash. */}
-      {status === 'loading' && !playingEvent.isPlaying ? <StorySkeleton /> : null}
+      {/* The poster holds the screen while the clip loads. Show the dark
+          skeleton only when there is no poster image to show. */}
+      {status === 'loading' && !playingEvent.isPlaying && !poster ? <StorySkeleton /> : null}
       {status === 'error' ? <StoryFallback /> : null}
     </View>
   );

@@ -27,7 +27,7 @@ import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type RefObject } from 'react';
 import {
   Animated,
   Easing,
@@ -326,6 +326,8 @@ export default function StoryViewerScreen() {
   // Both pages sit side by side, so the screen never shows an empty gap.
   const [neighbor, setNeighbor] = useState<{ index: number; side: 1 | -1 } | null>(null);
   const neighborRef = useRef<{ index: number; side: 1 | -1 } | null>(null);
+  // People shown just before, kept mounted and paused so a return is instant.
+  const [recent, setRecent] = useState<{ index: number; owner: string }[]>([]);
   const pendingTurn = useRef<{ target: 1 | -1; run: () => void } | null>(null);
   const replyInputRef = useRef<TextInput>(null);
   const elapsed = useRef(0);
@@ -618,6 +620,16 @@ export default function StoryViewerScreen() {
     setShareOpen(false);
   }, [owner, queueIndex]);
 
+  // Keep the last people viewed as warm pages, so returning to them does not
+  // load the same slide again.
+  useEffect(() => {
+    if (!owner || queueIndex < 0) return;
+    setRecent((prev) => {
+      if (prev[0]?.owner === owner && prev[0]?.index === queueIndex) return prev;
+      return [{ index: queueIndex, owner }, ...prev.filter((item) => item.owner !== owner)].slice(0, 3);
+    });
+  }, [owner, queueIndex]);
+
   // A person turn changed the slide: now that it is drawn, snap the pages back to rest.
   useLayoutEffect(() => {
     if (!pendingSettle.current) return;
@@ -667,8 +679,11 @@ export default function StoryViewerScreen() {
     );
     return indexes
       .map((at) => queue[at])
-      .filter((entry) => entry.story.id !== story?.id && entry.story.id !== (neighbor ? queue[neighbor.index]?.story.id : undefined));
-  }, [queue, queueIndex, story?.id, neighbor]);
+      .filter((entry) => entry.story.id !== story?.id && entry.story.id !== (neighbor ? queue[neighbor.index]?.story.id : undefined))
+      // People changes are warmed as full pages; this layer only warms slides
+      // of the person on screen.
+      .filter((entry) => normalizeId(entry.owner) === normalizeId(owner));
+  }, [queue, queueIndex, story?.id, neighbor, owner]);
 
   // The gesture handlers are created once; the refs keep the current queue moves.
   const canReplyRef = useRef(false);
@@ -1082,6 +1097,167 @@ export default function StoryViewerScreen() {
     !neighborIsMine &&
     neighborStory?.replyPrivacy !== 'off' &&
     neighborStory?.canReply !== false;
+  const neighborMediaKey = neighborStory ? `${neighborStory.id}:${slideRound}` : '';
+  const currentMediaKey = story ? `${story.id}:${slideRound}` : '';
+
+  // Warm pages: recent people plus the next and previous person. They stay
+  // mounted, paused and off screen, so their media is ready before a turn.
+  const warmEntries = (() => {
+    if (queueIndex < 0 || !queue[queueIndex]) return [] as { index: number; owner: string }[];
+    const taken = new Set<string>();
+    taken.add(normalizeId(owner));
+    if (neighborOwner) taken.add(normalizeId(neighborOwner));
+    const list: { index: number; owner: string }[] = [];
+    const add = (at: number) => {
+      if (at < 0 || at >= queue.length) return;
+      const name = normalizeId(queue[at].owner);
+      if (!name || taken.has(name)) return;
+      taken.add(name);
+      list.push({ index: at, owner: name });
+    };
+    for (const item of recent) add(item.index);
+    add(ownerEnd(queue, queueIndex) + 1);
+    add(ownerStart(queue, queueIndex) - 1);
+    return list.slice(0, 4);
+  })();
+
+  // One keyed array of pages: a turn moves the same page element from the
+  // neighbour slot to the current slot, so its player is never remounted.
+  const pageElements: ReactElement[] = [];
+  pageElements.push(
+    <Animated.View
+      key={`page:${normalizeId(owner)}`}
+      pointerEvents={neighbor ? 'none' : 'auto'}
+      style={[
+        styles.page,
+        { opacity: fade },
+        {
+          transform: [
+            { perspective: cubePerspective },
+            { translateX: currentX },
+            { rotateY: currentRotateY },
+          ],
+        },
+      ]}>
+      <StoryPage
+        story={story}
+        owner={owner}
+        stories={stories}
+        index={index}
+        progress={progress}
+        paused={paused}
+        mediaKey={currentMediaKey}
+        mediaPaused={!focused || isPaused || flipping || moreOpen || viewersOpen || shareOpen}
+        soundtrackPlaying={focused && !muted && !isPaused && !moreOpen && !viewersOpen && !shareOpen}
+        overlaysPaused={!focused || isPaused || moreOpen || viewersOpen || shareOpen}
+        muted={muted}
+        holding={holding}
+        isMine={isMine}
+        canReply={canReply}
+        viewCount={viewCount}
+        reply={reply}
+        heartScale={heartScale}
+        resharing={resharing}
+        replyInputRef={replyInputRef}
+        onMediaReady={() => setReadyToken(slideToken)}
+        onMediaError={() => setErrorToken(slideToken)}
+        onMediaProgress={(positionMs, durationMs) => { if (durationMs > 0) setProgress(Math.min(1, positionMs / Math.min(60000, durationMs))); if (durationMs > 0) setMediaDurationMs(durationMs); }}
+        onMediaEnded={() => { if (mediaReady) nextRef.current(); }}
+        toggleMute={toggleMute}
+        setPaused={setPaused}
+        setReply={setReply}
+        submitReply={() => void submitReply()}
+        like={like}
+        setShareOpen={setShareOpen}
+        setMoreOpen={setMoreOpen}
+        close={close}
+        setViewersTab={setViewersTab}
+        setViewersOpen={setViewersOpen}
+        addToStory={() => void addToStory()}
+        held={held}
+        setHolding={setHolding}
+        next={next}
+        previous={previous}
+      />
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.cubeShade, { opacity: currentShade }]} />
+    </Animated.View>
+  );
+  // Once the turn settles the neighbour is the current person. Do not push
+  // the same key twice during that render: the keyed element moves slots.
+  if (neighbor && neighborStory && normalizeId(neighborOwner) !== normalizeId(owner)) {
+    pageElements.push(
+      <Animated.View
+        key={`page:${normalizeId(neighborOwner)}`}
+        pointerEvents="none"
+        style={[
+          styles.page,
+          {
+            transform: [
+              { perspective: cubePerspective },
+              { translateX: neighborX },
+              { rotateY: neighborRotateY },
+            ],
+          },
+        ]}>
+        <StoryPage
+          story={neighborStory}
+          owner={neighborOwner}
+          stories={neighborStories}
+          index={neighborIndex}
+          progress={0}
+          paused
+          mediaKey={neighborMediaKey}
+          mediaPaused
+          soundtrackPlaying={false}
+          overlaysPaused
+          muted={muted}
+          holding={false}
+          isMine={neighborIsMine}
+          canReply={neighborCanReply}
+          viewCount={Math.max(neighborStory.viewers.length, neighborStory.viewCount ?? 0)}
+          reply=""
+          interactive={false}
+          heartScale={heartScale}
+        />
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.cubeShade, { opacity: neighborShade }]} />
+      </Animated.View>
+    );
+  }
+  for (const warmEntry of warmEntries) {
+    const warmStory = queue[warmEntry.index]?.story;
+    if (!warmStory) continue;
+    const warmOwner = queue[warmEntry.index]?.owner ?? '';
+    const warmStories = queue.filter((entry) => normalizeId(entry.owner) === warmEntry.owner).map((entry) => entry.story);
+    const warmIndex = Math.max(0, warmStories.findIndex((item) => item.id === warmStory.id));
+    const warmIsMine = normalizeId(warmOwner) === me;
+    pageElements.push(
+      <Animated.View
+        key={`page:${warmEntry.owner}`}
+        pointerEvents="none"
+        style={[styles.page, styles.warmPage, { transform: [{ translateX: width * 2 }] }]}>
+        <StoryPage
+          story={warmStory}
+          owner={warmOwner}
+          stories={warmStories}
+          index={warmIndex}
+          progress={0}
+          paused
+          mediaKey={`${warmStory.id}:${slideRound}`}
+          mediaPaused
+          soundtrackPlaying={false}
+          overlaysPaused
+          muted={muted}
+          holding={false}
+          isMine={warmIsMine}
+          canReply={false}
+          viewCount={Math.max(warmStory.viewers.length, warmStory.viewCount ?? 0)}
+          reply=""
+          interactive={false}
+          heartScale={heartScale}
+        />
+      </Animated.View>
+    );
+  }
 
   return (
     <View style={styles.screen} {...swipe.panHandlers}>
@@ -1098,98 +1274,7 @@ export default function StoryViewerScreen() {
           />
         ))}
       </View>
-      <Animated.View
-        style={[
-          styles.page,
-          { opacity: fade },
-          {
-            transform: [
-              { perspective: cubePerspective },
-              { translateX: currentX },
-              { rotateY: currentRotateY },
-            ],
-          },
-        ]}
-        pointerEvents={neighbor ? 'none' : 'auto'}>
-        <StoryPage
-          story={story}
-          owner={owner}
-          stories={stories}
-          index={index}
-          progress={progress}
-          paused={paused}
-          mediaKey={slideToken}
-          mediaPaused={!focused || isPaused || flipping || moreOpen || viewersOpen || shareOpen}
-          soundtrackPlaying={focused && !muted && !isPaused && !moreOpen && !viewersOpen && !shareOpen}
-          overlaysPaused={!focused || isPaused || moreOpen || viewersOpen || shareOpen}
-          muted={muted}
-          holding={holding}
-          isMine={isMine}
-          canReply={canReply}
-          viewCount={viewCount}
-          reply={reply}
-          heartScale={heartScale}
-          resharing={resharing}
-          replyInputRef={replyInputRef}
-          onMediaReady={() => setReadyToken(slideToken)}
-          onMediaError={() => setErrorToken(slideToken)}
-          onMediaProgress={(positionMs, durationMs) => { if (durationMs > 0) setProgress(Math.min(1, positionMs / Math.min(60000, durationMs))); if (durationMs > 0) setMediaDurationMs(durationMs); }}
-          onMediaEnded={() => { if (mediaReady) nextRef.current(); }}
-          toggleMute={toggleMute}
-          setPaused={setPaused}
-          setReply={setReply}
-          submitReply={() => void submitReply()}
-          like={like}
-          setShareOpen={setShareOpen}
-          setMoreOpen={setMoreOpen}
-          close={close}
-          setViewersTab={setViewersTab}
-          setViewersOpen={setViewersOpen}
-          addToStory={() => void addToStory()}
-          held={held}
-          setHolding={setHolding}
-          next={next}
-          previous={previous}
-        />
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.cubeShade, { opacity: currentShade }]} />
-      </Animated.View>
-
-      {neighbor && neighborStory ? (
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.page,
-            {
-              transform: [
-                { perspective: cubePerspective },
-                { translateX: neighborX },
-                { rotateY: neighborRotateY },
-              ],
-            },
-          ]}>
-          <StoryPage
-            story={neighborStory}
-            owner={neighborOwner}
-            stories={neighborStories}
-            index={neighborIndex}
-            progress={0}
-            paused={false}
-            mediaKey={`${neighbor.index}:${neighborStory.id}`}
-            mediaPaused
-            soundtrackPlaying={false}
-            overlaysPaused
-            muted={muted}
-            holding={false}
-            isMine={neighborIsMine}
-            canReply={neighborCanReply}
-            viewCount={Math.max(neighborStory.viewers.length, neighborStory.viewCount ?? 0)}
-            reply=""
-            interactive={false}
-            heartScale={heartScale}
-          />
-          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.cubeShade, { opacity: neighborShade }]} />
-        </Animated.View>
-      ) : null}
+      {pageElements}
 
       {/* Bottom-center toast above the reply pill: never blocks story taps on success. */}
       {viewerToast ? (
@@ -1572,16 +1657,16 @@ function StoryPage(props: StoryPageProps) {
                 muted={current ? muted : true}
                 volume={layer.story.videoVolume ?? 1}
                 paused={current ? mediaPaused : true}
-                onReady={current ? () => {
+                onLoaded={current ? () => {
                   setMediaLayers((layers) => layers.filter((item) => item.key === mediaKey).slice(-1));
-                  onMediaReady();
                 } : undefined}
-                onError={current ? () => {
+                onReady={current && interactive ? () => onMediaReady() : undefined}
+                onError={current && interactive ? () => {
                   setMediaLayers((layers) => layers.filter((item) => item.key === mediaKey).slice(-1));
                   onMediaError();
                 } : undefined}
-                onProgress={current ? onMediaProgress : undefined}
-                onEnded={current ? onMediaEnded : undefined}
+                onProgress={current && interactive ? onMediaProgress : undefined}
+                onEnded={current && interactive ? onMediaEnded : undefined}
               />
             </View>
           );
@@ -1931,6 +2016,15 @@ const styles = StyleSheet.create({
     height: 1,
     opacity: 0,
     overflow: 'hidden',
+  },
+  warmPage: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
+    opacity: 0,
+    transform: [{ translateX: 2000 }],
   },
   page: {
     ...StyleSheet.absoluteFillObject,
