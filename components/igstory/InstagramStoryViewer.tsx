@@ -38,6 +38,8 @@ export const IG_STORY_PHOTO_MS = 5000;
 const BROKEN_ITEM_MS = 800;
 /** Pulling down this far (px) closes the viewer. */
 const SWIPE_CLOSE_PX = 120;
+/** Swiping sideways this far (px) moves to the next or previous person. */
+const SWIPE_CHANGE_PX = 60;
 
 export type IgStoryItem =
   | {
@@ -110,6 +112,9 @@ export function InstagramStoryViewer({
   const animation = useRef<Animated.CompositeAnimation | null>(null);
   const remainingRef = useRef(0);
   const swipeY = useRef(new Animated.Value(0)).current;
+  // The swipe handler is created once, so it reads the latest callbacks from here.
+  const latest = useRef({ onFinishOwner, onPreviousOwner, onClose });
+  latest.current = { onFinishOwner, onPreviousOwner, onClose };
 
   const current = items[index];
   const durationFor = useCallback(
@@ -169,11 +174,24 @@ export function InstagramStoryViewer({
 
   const swipe = useRef(
     PanResponder.create({
-      onMoveShouldSetPanResponder: (_, g) => g.dy > 12 && Math.abs(g.dy) > Math.abs(g.dx) * 1.5,
-      onPanResponderMove: (_, g) => swipeY.setValue(Math.max(0, g.dy)),
+      onMoveShouldSetPanResponder: (_, g) => {
+        const vertical = g.dy > 12 && Math.abs(g.dy) > Math.abs(g.dx) * 1.5;
+        const horizontal = Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5;
+        return vertical || horizontal;
+      },
+      onPanResponderMove: (_, g) => {
+        // Only the downward pull moves the screen; sideways moves change person.
+        if (Math.abs(g.dx) <= Math.abs(g.dy)) swipeY.setValue(Math.max(0, g.dy));
+      },
       onPanResponderRelease: (_, g) => {
+        if (Math.abs(g.dx) > Math.abs(g.dy)) {
+          // Swipe left = next person, swipe right = previous person.
+          if (g.dx < -SWIPE_CHANGE_PX) latest.current.onFinishOwner();
+          else if (g.dx > SWIPE_CHANGE_PX) latest.current.onPreviousOwner?.();
+          return;
+        }
         if (g.dy > SWIPE_CLOSE_PX) {
-          onClose();
+          latest.current.onClose();
         } else {
           Animated.spring(swipeY, { toValue: 0, useNativeDriver: true }).start();
         }
