@@ -118,6 +118,7 @@ export default function StoryViewerV2() {
   const elapsed = useRef(0);
   const lastTick = useRef(0);
   const readyGeneration = useRef(-1);
+  const activeGeneration = generation.current;
   const inputRef = useRef<TextInput>(null);
 
   useEffect(() => {
@@ -228,19 +229,20 @@ export default function StoryViewerV2() {
   }, [story, ready, markSeen]);
 
   const onMediaReady = useCallback(() => {
+    if (generation.current !== activeGeneration) return;
     readyGeneration.current = -1;
     setReady(true);
-  }, []);
+  }, [activeGeneration]);
 
   const onMediaProgress = useCallback((positionMs: number, actualDurationMs: number) => {
-    if (story?.kind !== 'video') return;
+    if (generation.current !== activeGeneration || story?.kind !== 'video') return;
     if (actualDurationMs > 0) setVideoDurationMs(actualDurationMs);
     setProgressMs(positionMs);
-  }, [story?.kind]);
+  }, [activeGeneration, story?.kind]);
 
   const onMediaEnded = useCallback(() => {
-    if (ready && !paused && !holding) nextStory();
-  }, [ready, paused, holding, nextStory]);
+    if (generation.current === activeGeneration && ready && !paused && !holding) nextStory();
+  }, [activeGeneration, ready, paused, holding, nextStory]);
 
   const pan = useMemo(() => PanResponder.create({
     onMoveShouldSetPanResponder: (_event, gesture) =>
@@ -312,7 +314,7 @@ export default function StoryViewerV2() {
         paused={!focused || paused || holding || !ready}
         muted={false}
         onReady={onMediaReady}
-        onError={() => setFailed(true)}
+        onError={() => { if (generation.current === activeGeneration) setFailed(true); }}
         onProgress={onMediaProgress}
         onEnded={onMediaEnded}
       />
