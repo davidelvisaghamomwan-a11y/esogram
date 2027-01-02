@@ -4,6 +4,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   KeyboardAvoidingView,
   PanResponder,
   Platform,
@@ -108,8 +109,10 @@ export default function StoryViewerV2() {
   const [activeStoryId, setActiveStoryId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [paused, setPaused] = useState(false);
-  const [holding, setHolding] = useState(false);
+  const [pauseReasons, setPauseReasons] = useState<ReadonlySet<string>>(new Set());
+  const paused = pauseReasons.size > 0;
+  const holding = pauseReasons.has('hold');
+  const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
   const [reply, setReply] = useState('');
   const [sending, setSending] = useState(false);
   const [progressMs, setProgressMs] = useState(0);
@@ -120,6 +123,25 @@ export default function StoryViewerV2() {
   const readyGeneration = useRef(-1);
   const activeGeneration = generation.current;
   const inputRef = useRef<TextInput>(null);
+
+  const setPauseReason = useCallback((reason: string, active: boolean) => {
+    setPauseReasons((current) => {
+      if (current.has(reason) === active) return current;
+      const next = new Set(current);
+      if (active) next.add(reason);
+      else next.delete(reason);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      const active = state === 'active';
+      setAppActive(active);
+      setPauseReason('app-background', !active);
+    });
+    return () => subscription.remove();
+  }, [setPauseReason]);
 
   useEffect(() => {
     void (async () => {
@@ -210,7 +232,7 @@ export default function StoryViewerV2() {
   }, [story?.id, story?.kind]);
 
   useEffect(() => {
-    if (!story || !ready || !focused || paused || holding || failed || story.kind === 'video') return;
+    if (!story || !ready || !focused || !appActive || paused || failed || story.kind === 'video') return;
     const token = generation.current;
     lastTick.current = Date.now();
     const timer = setInterval(() => {
@@ -222,7 +244,7 @@ export default function StoryViewerV2() {
       if (elapsed.current >= durationMs) nextStory();
     }, TICK_MS);
     return () => clearInterval(timer);
-  }, [story, ready, focused, paused, holding, failed, durationMs, nextStory]);
+  }, [story, ready, focused, appActive, paused, failed, durationMs, nextStory]);
 
   useEffect(() => {
     if (story && ready && readyGeneration.current !== generation.current) {
@@ -244,8 +266,8 @@ export default function StoryViewerV2() {
   }, [activeGeneration, story?.kind]);
 
   const onMediaEnded = useCallback(() => {
-    if (generation.current === activeGeneration && ready && !paused && !holding) nextStory();
-  }, [activeGeneration, ready, paused, holding, nextStory]);
+    if (generation.current === activeGeneration && ready && !paused && appActive && focused) nextStory();
+  }, [activeGeneration, ready, paused, appActive, focused, nextStory]);
 
   const pan = useMemo(() => PanResponder.create({
     onMoveShouldSetPanResponder: (_event, gesture) =>
@@ -314,7 +336,7 @@ export default function StoryViewerV2() {
       <StoryMedia
         key={`${story.id}:${generation.current}`}
         story={story}
-        paused={!focused || paused || holding || !ready}
+        paused={!focused || !appActive || paused || !ready}
         muted={false}
         onReady={onMediaReady}
         onError={() => { if (generation.current === activeGeneration) setFailed(true); }}
@@ -339,7 +361,7 @@ export default function StoryViewerV2() {
       ))}
       {story.stickers.map((sticker) => (
         <StoryStickerView key={sticker.id} storyId={story.id} sticker={sticker} isOwner={isOwner}
-          onAnswerFocus={(value) => setPaused(value)} />
+          onAnswerFocus={(value) => setPauseReason('sticker-answer', value)} />
       ))}
 
 
@@ -356,7 +378,7 @@ export default function StoryViewerV2() {
             </View>
           </Pressable>
           <View style={styles.headerActions}>
-            <Pressable onPress={() => setPaused((value) => !value)} style={styles.iconButton} accessibilityLabel={paused ? 'Resume story' : 'Pause story'}>
+            <Pressable onPress={() => setPauseReason('manual', !pauseReasons.has('manual'))} style={styles.iconButton} accessibilityLabel={paused ? 'Resume story' : 'Pause story'}>
               <Ionicons name={paused ? 'play' : 'pause'} size={21} color="#FFFFFF" />
             </Pressable>
             <Pressable onPress={close} style={styles.iconButton} accessibilityLabel="Close story">
@@ -371,7 +393,7 @@ export default function StoryViewerV2() {
           {canReply ? (
             <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.replyWrap}>
               <TextInput ref={inputRef} value={reply} onChangeText={setReply} placeholder="Reply to story…" placeholderTextColor="rgba(255,255,255,0.75)"
-                onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}
+                onFocus={() => setPauseReason('reply', true)} onBlur={() => setPauseReason('reply', false)}
                 style={styles.replyInput} returnKeyType="send" onSubmitEditing={submitReply} />
               <Pressable onPress={submitReply} disabled={!reply.trim() || sending} style={styles.sendButton}>
                 <Ionicons name="send" size={20} color="#FFFFFF" />
