@@ -1180,6 +1180,10 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
   const [soundCues, setSoundCues] = useState<TimelineSoundCue[]>(() => normalizeSoundCues(draft?.soundCues));
   const [historyReady, setHistoryReady] = useState(false);
   const [timelineHistoryStarted, setTimelineHistoryStarted] = useState(resumeTimeline);
+  // A new video edit records undo as soon as the timeline opens, not only after a resumed draft or beat sync.
+  useEffect(() => {
+    if (multiTrackOpen) setTimelineHistoryStarted(true);
+  }, [multiTrackOpen]);
   const [historyGesture, setHistoryGesture] = useState(false);
   const returnToMultiTrack = useRef(false);
   const returnFromMultiTool = useRef(false);
@@ -6826,6 +6830,25 @@ export default function TikTokStyleEditor({ assets, draft, initialSpeed = 1, sto
       onAudio={openTimelineMusic} onMusicControl={openTimelineMusicControl}
       onSfxClip={openSfx} selectedSfx={sfxOpen ? selectedSfx : null}
       captions={captions} selectedCaptionId={captionsOpen ? selectedCaptionId : null}
+      texts={texts}
+      onTextEdit={(id, mode, delta) => {
+        if (!Number.isFinite(delta)) return;
+        const item = useEditorStore.getState().texts.find((entry) => entry.id === id);
+        if (!item || item.end <= item.start) return;
+        const length = item.end - item.start;
+        if (mode === 'move') {
+          const shift = clampNumber(delta, -item.start, Math.max(0, totalSeconds - item.end));
+          updateText(id, { start: item.start + shift, end: item.end + shift });
+          return;
+        }
+        if (mode === 'start') {
+          const start = clampNumber(item.start + delta, 0, item.end - 0.1);
+          updateText(id, { start });
+          return;
+        }
+        const end = clampNumber(item.end + delta, item.start + 0.1, totalSeconds);
+        updateText(id, { end });
+      }}
       onSelectCaptionClip={(id) => {
         const item = captions.find((entry) => entry.id === id);
         if (!item) return;

@@ -11,7 +11,7 @@ export async function readWebFilmstrip(uri: string, times: number[], signal: Abo
   const waitFor = (event: 'loadeddata' | 'seeked', start: () => void) => new Promise<void>((resolve, reject) => {
     const abort = () => finish(new Error('Video thumbnail unavailable'));
     const loaded = () => finish();
-    const timeout = setTimeout(abort, 2500);
+    const timeout = setTimeout(abort, 6000);
     function finish(error?: Error) {
       clearTimeout(timeout);
       video.removeEventListener(event, loaded);
