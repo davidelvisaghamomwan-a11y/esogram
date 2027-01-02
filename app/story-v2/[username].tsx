@@ -21,9 +21,8 @@ import { StoryMedia } from '@/components/story/StoryMedia';
 import { StoryProgress } from '@/components/story/StoryProgress';
 import { StoryText } from '@/components/story/StoryText';
 import { StoryStickerView } from '@/components/story/StoryStickerView';
-import { useTheme } from '@/lib/theme';
 import { liveStories, orderStoryQueue, type StoryQueueEntry } from '@/lib/storyNavigation';
-import { PHOTO_STORY_MS, storyPlaybackDuration } from '@/lib/storyPlayback';
+import { storyPlaybackDuration } from '@/lib/storyPlayback';
 import type { Story } from '@/lib/storyData';
 import { sendStoryReply, useStoryStore } from '@/store/storyStore';
 import { useProfileStore } from '@/store/profileStore';
@@ -36,8 +35,6 @@ export default function StoryViewerV2() {
   const routeTarget = typeof routeValue === 'string' ? decodeURIComponent(routeValue) : '';
   const focused = useIsFocused();
   const insets = useSafeAreaInsets();
-  const theme = useTheme();
-  const { width } = useWindowDimensions();
 
   const storiesByUser = useStoryStore((state) => state.stories);
   const seen = useStoryStore((state) => state.seen);
@@ -171,6 +168,10 @@ export default function StoryViewerV2() {
   }, [story?.id, resetMedia]);
 
   useEffect(() => {
+    if (story?.kind === 'text') setReady(true);
+  }, [story?.id, story?.kind]);
+
+  useEffect(() => {
     if (!story || !ready || !focused || paused || holding || failed || story.kind === 'video' || story.kind === 'boomerang') return;
     const token = generation.current;
     lastTick.current = Date.now();
@@ -295,6 +296,12 @@ export default function StoryViewerV2() {
           onAnswerFocus={(value) => setPaused(value)} />
       ))}
 
+      <View style={styles.tapZones} pointerEvents="box-none">
+        <Pressable style={[styles.tapZone, styles.leftZone]} onPress={previousStory}
+          onLongPress={() => setHolding(true)} onPressOut={() => setHolding(false)} delayLongPress={180} />
+        <Pressable style={[styles.tapZone, styles.rightZone]} onPress={nextStory}
+          onLongPress={() => setHolding(true)} onPressOut={() => setHolding(false)} delayLongPress={180} />
+      </View>
       <View pointerEvents="box-none" style={[styles.chrome, { paddingTop: insets.top + 6, paddingBottom: insets.bottom + 10 }]}>
         <View style={styles.progressWrap}>
           <StoryProgress count={ownerCount} index={Math.max(0, ownerPosition)} progress={durationMs > 0 ? progressMs / durationMs : 0} />
@@ -346,12 +353,7 @@ export default function StoryViewerV2() {
         </View>
       </View>
 
-      <View style={styles.tapZones} pointerEvents="box-none">
-        <Pressable style={[styles.tapZone, styles.leftZone]} onPress={previousStory}
-          onLongPress={() => setHolding(true)} onPressOut={() => setHolding(false)} delayLongPress={180} />
-        <Pressable style={[styles.tapZone, styles.rightZone]} onPress={nextStory}
-          onLongPress={() => setHolding(true)} onPressOut={() => setHolding(false)} delayLongPress={180} />
-      </View>
+
     </View>
   );
 }
