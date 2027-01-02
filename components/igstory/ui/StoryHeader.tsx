@@ -25,6 +25,8 @@ export type StoryHeaderProps = {
   ringState?: StoryRingState;
   onPressOwner?: () => void;
   onMore?: () => void;
+  /** Other people's stories show a close X on the right instead of a menu. */
+  onClose?: () => void;
 };
 
 export function StoryHeader({
@@ -36,6 +38,7 @@ export function StoryHeader({
   ringState = 'seen',
   onPressOwner,
   onMore,
+  onClose,
 }: StoryHeaderProps) {
   return (
     <View style={styles.row}>
@@ -73,7 +76,11 @@ export function StoryHeader({
           ) : null}
         </View>
       </Pressable>
-      {onMore ? (
+      {onClose ? (
+        <Pressable onPress={onClose} style={styles.more} accessibilityRole="button" accessibilityLabel="Close story">
+          <Ionicons name="close" size={26} color="#FFFFFF" />
+        </Pressable>
+      ) : onMore ? (
         <Pressable onPress={onMore} style={styles.more} accessibilityRole="button" accessibilityLabel="Story menu">
           <Ionicons name="ellipsis-vertical" size={20} color="#FFFFFF" />
         </Pressable>

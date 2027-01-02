@@ -63,6 +63,8 @@ export type IgStoryItem =
       liked?: boolean;
       /** Song on the story, shown under the name. `fromDatabase` is our catalogue, not original audio. */
       music?: { title: string; artist: string; fromDatabase?: boolean };
+      /** Reel shared into this story, shown as a black pill that opens it. */
+      sharedReel?: { id: string; durationMs?: number };
       kind: 'photo';
       /** Photo URL. */
       mediaUrl: string;
@@ -75,6 +77,8 @@ export type IgStoryItem =
       liked?: boolean;
       /** Song on the story, shown under the name. `fromDatabase` is our catalogue, not original audio. */
       music?: { title: string; artist: string; fromDatabase?: boolean };
+      /** Reel shared into this story, shown as a black pill that opens it. */
+      sharedReel?: { id: string; durationMs?: number };
       kind: 'video';
       /** Video URL, or a bundled asset (number). */
       source: VideoSource;
@@ -90,6 +94,8 @@ export type IgStoryItem =
       liked?: boolean;
       /** Song on the story, shown under the name. `fromDatabase` is our catalogue, not original audio. */
       music?: { title: string; artist: string; fromDatabase?: boolean };
+      /** Reel shared into this story, shown as a black pill that opens it. */
+      sharedReel?: { id: string; durationMs?: number };
       kind: 'text';
       text: string;
       background: string;
@@ -125,8 +131,10 @@ export type InstagramStoryViewerProps = {
   loadStoryActivity?: (item: IgStoryItem) => Promise<StoryActivityViewer[] | null>;
   /** Story boost. Omitted when the app has no story boost function; the Boost button is then hidden. */
   onBoostStory?: (item: IgStoryItem) => void;
-  /** Heart button: like or unlike the item on screen. */
-  onLike?: (item: IgStoryItem) => void;
+  /** Heart button: like or unlike the item on screen. Returns false when it failed. */
+  onLike?: (item: IgStoryItem) => void | boolean | Promise<void | boolean>;
+  /** Opens the full reel when the story shares a reel. Omitted hides the pill. */
+  onOpenReel?: (reelId: string) => void;
   /** More sheet: delete the item on screen (owner only). */
   onDelete?: (item: IgStoryItem) => void;
   /** More sheet: add the story to a highlight. Omitted hides the Highlight row. */
@@ -141,8 +149,8 @@ export type InstagramStoryViewerProps = {
   onCreate?: () => void;
   /** Owner bar: up to two viewer photo URLs for the Activity avatars. */
   loadViewerAvatars?: (item: IgStoryItem) => Promise<string[]>;
-  /** Sends a short reply to the item on screen. Optional: hides the reply bar when not given. */
-  onReply?: (text: string, item: IgStoryItem) => void;
+  /** Sends a short reply to the item on screen. Optional: hides the reply bar when not given. Returns false when it failed. */
+  onReply?: (text: string, item: IgStoryItem) => void | boolean | Promise<void | boolean>;
 };
 
 const SCREEN = Dimensions.get('window');
@@ -166,10 +174,16 @@ export function InstagramStoryViewer({
   onCreate,
   loadViewerAvatars,
   onReply,
+  onOpenReel,
 }: InstagramStoryViewerProps) {
   const [moreOpen, setMoreOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
   const [viewerAvatars, setViewerAvatars] = useState<string[]>([]);
+  const [heartBusy, setHeartBusy] = useState(false);
+  const [notice, setNotice] = useState<{ type: 'sent' | 'error'; text: string } | null>(null);
+  const noticeOpacity = useRef(new Animated.Value(0)).current;
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const noticeSeq = useRef(0);
   const insets = useSafeAreaInsets();
   const [index, setIndex] = useState(() => Math.min(Math.max(startIndex, 0), Math.max(items.length - 1, 0)));
   const [paused, setPaused] = useState(false);
@@ -211,6 +225,62 @@ export function InstagramStoryViewer({
   };
 
   const current = items[index];
+
+  const flashNotice = useCallback(
+    (text: string, type: 'sent' | 'error' = 'sent') => {
+      noticeSeq.current += 1;
+      const id = noticeSeq.current;
+      if (noticeTimer.current) clearTimeout(noticeTimer.current);
+      setNotice({ type, text });
+      noticeOpacity.setValue(0);
+      Animated.timing(noticeOpacity, { toValue: 1, duration: 120, useNativeDriver: true }).start();
+      noticeTimer.current = setTimeout(() => {
+        Animated.timing(noticeOpacity, { toValue: 0, duration: 180, useNativeDriver: true }).start(() => {
+          if (noticeSeq.current === id) setNotice(null);
+        });
+      }, 1800);
+    },
+    [noticeOpacity]
+  );
+
+  useEffect(
+    () => () => {
+      if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    },
+    []
+  );
+
+  const likeCurrent = async () => {
+    if (!current || !onLike || heartBusy) return;
+    const wasLiked = Boolean(current.liked);
+    setHeartBusy(true);
+    try {
+      const result = await onLike(current);
+      if (result === false) flashNotice('Could not send heart', 'error');
+      else if (!wasLiked) flashNotice('Heart sent', 'sent');
+    } catch {
+      flashNotice('Could not send heart', 'error');
+    } finally {
+      setHeartBusy(false);
+    }
+  };
+
+  const sendReply = async (text: string) => {
+    if (!current || !onReply) return false;
+    try {
+      const result = await onReply(text, current);
+      if (result === false) {
+        flashNotice('Could not send. Try again.', 'error');
+        return false;
+      }
+      flashNotice('Message sent', 'sent');
+      return true;
+    } catch {
+      flashNotice('Could not send. Try again.', 'error');
+      return false;
+    }
+  };
+
   const durationFor = useCallback(
     (item?: IgStoryItem) =>
       resolveStoryDurationMs(
@@ -450,7 +520,7 @@ export function InstagramStoryViewer({
           timeLabel={shortAgo(current.createdAt)}
           music={current.music ? `${current.music.artist} • ${current.music.title}` : undefined}
           ownBadge={owner.isMine}
-          onMore={owner.isMine ? undefined : () => shareItem(current)}
+          onClose={owner.isMine ? undefined : onClose}
           ringState={owner.ringState ?? 'seen'}
           onPressOwner={owner.onPress}
         />
@@ -473,6 +543,39 @@ export function InstagramStoryViewer({
           accessibilityLabel="Next story"
         />
       </View>
+
+      {!owner.isMine && current.sharedReel && onOpenReel ? (
+        <Pressable
+          onPress={() => {
+            const reel = current.sharedReel;
+            if (reel) onOpenReel(reel.id);
+          }}
+          style={[styles.reelPill, { bottom: insets.bottom + 72 }]}
+          accessibilityRole="button"
+          accessibilityLabel={`Watch full reel${current.sharedReel.durationMs ? `, ${formatDuration(current.sharedReel.durationMs)}` : ''}`}
+        >
+          <Ionicons name="play" size={14} color="#FFFFFF" />
+          <Text style={styles.reelPillText}>Watch full reel</Text>
+          {current.sharedReel.durationMs ? (
+            <Text style={styles.reelPillTime}>{formatDuration(current.sharedReel.durationMs)}</Text>
+          ) : null}
+        </Pressable>
+      ) : null}
+
+      {notice ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.sentToast,
+            notice.type === 'error' ? styles.sentToastError : null,
+            { bottom: insets.bottom + 68, opacity: noticeOpacity },
+          ]}
+          accessibilityRole="alert"
+        >
+          {notice.type === 'sent' ? <Ionicons name="checkmark" size={15} color="#FFFFFF" /> : null}
+          <Text style={styles.sentToastText}>{notice.text}</Text>
+        </Animated.View>
+      ) : null}
 
       {owner.isMine ? (
         <OwnerBar
@@ -497,13 +600,12 @@ export function InstagramStoryViewer({
           <StoryReplyBar
             placeholder="Send message"
             onFocusChange={setPaused}
-            onSend={(text) => {
-              if (current) onReply(text, current);
-            }}
+            onSend={sendReply}
           />
           {onLike && current ? (
             <Pressable
-              onPress={() => onLike(current)}
+              onPress={() => void likeCurrent()}
+              disabled={heartBusy}
               style={styles.iconTarget}
               accessibilityRole="button"
               accessibilityLabel={current.liked ? 'Unlike story' : 'Like story'}
@@ -621,6 +723,14 @@ export function InstagramStoryViewer({
       ) : null}
     </Animated.View>
   );
+}
+
+/** "0:15" from milliseconds, for the shared reel duration pill. */
+function formatDuration(ms: number) {
+  const total = Math.max(0, Math.round(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
 /** The link to share for a story item: its photo, or its video when it is a URL. */
@@ -1117,6 +1227,48 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     zIndex: 4,
+  },
+  reelPill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    height: 36,
+    paddingHorizontal: 16,
+    borderRadius: 18,
+    backgroundColor: 'rgba(0,0,0,0.88)',
+    zIndex: 4,
+  },
+  reelPillText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  reelPillTime: {
+    color: 'rgba(255,255,255,0.75)',
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  sentToast: {
+    position: 'absolute',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 34,
+    paddingHorizontal: 14,
+    borderRadius: 17,
+    backgroundColor: 'rgba(38,38,38,0.94)',
+    zIndex: 6,
+  },
+  sentToastError: {
+    backgroundColor: '#ED4956',
+  },
+  sentToastText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
   },
   iconTarget: {
     width: TOUCH_TARGET,

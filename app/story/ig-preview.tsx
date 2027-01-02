@@ -7,8 +7,8 @@
  */
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useMemo } from 'react';
-import { View } from 'react-native';
+import { useEffect, useMemo, useRef } from 'react';
+import { Animated, Easing, View } from 'react-native';
 import { InstagramStoryViewer, type IgStoryItem } from '@/components/igstory/InstagramStoryViewer';
 import { storyPeopleOrder } from '@/components/igstory/storyPeopleOrder';
 import { storyInsights } from '@/components/igstory/storyInsights';
@@ -17,6 +17,29 @@ import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { useProfileStore } from '@/store/profileStore';
 import { fetchStoryViewersRemote } from '@/lib/storyViewersApi';
 import { sendStoryReply, useStoryStore } from '@/store/storyStore';
+import { useReelsStore } from '@/store/reelsStore';
+import type { Reel } from '@/lib/reels';
+import type { Story } from '@/lib/storyData';
+
+/** Direction of the cube turn the next person enters from (-1 left, 1 right). */
+let pendingCubeEnter: -1 | 0 | 1 = 0;
+
+/** The reel linked in a story's link sticker, with its length when known. */
+function sharedReelForStory(story: Story, reels: Reel[]): { id: string; durationMs?: number } | undefined {
+  const urls = (story.stickers ?? [])
+    .filter((sticker): sticker is Extract<Story['stickers'][number], { type: 'link' }> => sticker.type === 'link')
+    .map((sticker) => sticker.url);
+  for (const url of urls) {
+    const match = url.match(/(?:esogram:\/\/|\/)(?:reels?)\/([A-Za-z0-9_-]+)/i);
+    if (!match) continue;
+    const reel = reels.find((item) => item.id === match[1]);
+    const raw = reel?.duration;
+    const durationMs =
+      typeof raw === 'number' && raw > 0 ? (raw > 600 ? raw : Math.round(raw * 1000)) : undefined;
+    return { id: match[1], durationMs };
+  }
+  return undefined;
+}
 
 export default function InstagramStoryPreviewRoute() {
   const params = useLocalSearchParams<{ username?: string }>();
@@ -30,6 +53,7 @@ export default function InstagramStoryPreviewRoute() {
   const me = useProfileStore((state) => state.me);
   const following = useProfileStore((state) => state.following);
   const mutedAccounts = useBlockMuteStore((state) => state.muted);
+  const reels = useReelsStore((state) => state.reels);
 
   // People in the same order as the home story row.
   const people = useMemo(
@@ -61,6 +85,7 @@ export default function InstagramStoryPreviewRoute() {
                 fromDatabase: story.music.fromDatabase === true,
               }
             : undefined,
+          sharedReel: sharedReelForStory(story, reels),
           createdAt: story.createdAt,
           durationMs: story.durationMs,
         };
@@ -75,7 +100,7 @@ export default function InstagramStoryPreviewRoute() {
         }
         return [];
       }),
-    [personStories, liked]
+    [personStories, liked, reels]
   );
   const avatarUrl = personStories.find((story) => story.avatarUrl)?.avatarUrl ?? null;
   const live = liveStories(personStories);
@@ -97,18 +122,68 @@ export default function InstagramStoryPreviewRoute() {
     router.replace({ pathname: '/story/ig-preview', params: { username: next } } as never);
   };
 
+  const cube = useRef(new Animated.Value(0)).current;
+  const changingPerson = useRef(false);
+
+  // The new person turns in from the side that matches the swipe direction.
+  useEffect(() => {
+    if (pendingCubeEnter === 0) return;
+    const from = pendingCubeEnter;
+    pendingCubeEnter = 0;
+    changingPerson.current = true;
+    cube.setValue(from);
+    Animated.timing(cube, {
+      toValue: 0,
+      duration: 280,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start(() => {
+      changingPerson.current = false;
+    });
+  }, [username, cube]);
+
+  const turnToPerson = (next: string, direction: 1 | -1) => {
+    if (changingPerson.current) return;
+    changingPerson.current = true;
+    Animated.timing(cube, {
+      toValue: direction,
+      duration: 180,
+      easing: Easing.in(Easing.cubic),
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (!finished) {
+        changingPerson.current = false;
+        cube.setValue(0);
+        return;
+      }
+      pendingCubeEnter = direction === 1 ? -1 : 1;
+      openPerson(next);
+    });
+  };
+
   const nextPerson = () => {
-    if (personIndex >= 0 && personIndex < people.length - 1) openPerson(people[personIndex + 1]);
+    if (changingPerson.current) return;
+    if (personIndex >= 0 && personIndex < people.length - 1) turnToPerson(people[personIndex + 1], 1);
     else close();
   };
 
   const previousPerson = () => {
-    if (personIndex > 0) openPerson(people[personIndex - 1]);
+    if (changingPerson.current) return;
+    if (personIndex > 0) turnToPerson(people[personIndex - 1], -1);
   };
+
+  const rotateY = cube.interpolate({ inputRange: [-1, 0, 1], outputRange: ['-90deg', '0deg', '90deg'] });
 
   return (
     <View style={{ flex: 1, backgroundColor: '#000000' }}>
       <StatusBar style="light" />
+      <Animated.View
+        style={{
+          flex: 1,
+          backfaceVisibility: 'hidden',
+          transform: [{ perspective: 1000 }, { rotateY }],
+        }}
+      >
       <InstagramStoryViewer
         key={username}
         owner={{ username, avatarUrl, ringState, onPress: openProfile, isMine: username === me }}
@@ -117,9 +192,12 @@ export default function InstagramStoryPreviewRoute() {
         onPreviousOwner={previousPerson}
         onClose={close}
         onItemShown={(item) => useStoryStore.getState().markSeen(item.id)}
-        onLike={(item) => {
-          toggleLike(item.id);
-        }}
+        onOpenReel={(reelId) => router.push(`/reel/${encodeURIComponent(reelId)}` as never)}
+        onLike={(item) =>
+          new Promise<boolean>((resolve) => {
+            toggleLike(item.id, (result) => resolve(item.remoteId ? Boolean(result) : true));
+          })
+        }
         onDelete={(item) => {
           void deleteStory(item.id).then(() => {
             if (personStories.length <= 1) close();
@@ -150,10 +228,14 @@ export default function InstagramStoryPreviewRoute() {
             avatarUrl: row.avatar_url,
           }));
         }}
-        onReply={(text, item) => {
-          void sendStoryReply(item.id, text);
+        onReply={async (text, item) => {
+          // Local preview rows have no Worker id; real stories send to the owner's DM.
+          if (!item.remoteId) return true;
+          const result = await sendStoryReply(item.id, text);
+          return Boolean(result);
         }}
       />
+      </Animated.View>
     </View>
   );
 }

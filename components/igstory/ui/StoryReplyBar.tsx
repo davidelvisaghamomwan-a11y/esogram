@@ -11,17 +11,24 @@ const TOUCH_TARGET = 48;
 
 export type StoryReplyBarProps = {
   placeholder: string;
-  onSend: (text: string) => void;
+  /** Returns false (or resolves false) when the reply did not send. */
+  onSend: (text: string) => void | boolean | Promise<void | boolean>;
   onFocusChange?: (focused: boolean) => void;
 };
 
 export function StoryReplyBar({ placeholder, onSend, onFocusChange }: StoryReplyBarProps) {
   const [draft, setDraft] = useState('');
-  const send = () => {
+  const [sending, setSending] = useState(false);
+  const send = async () => {
     const text = draft.trim();
-    if (!text) return;
-    onSend(text);
-    setDraft('');
+    if (!text || sending) return;
+    setSending(true);
+    try {
+      const result = await onSend(text);
+      if (result !== false) setDraft('');
+    } finally {
+      setSending(false);
+    }
   };
   return (
     <View style={styles.wrap}>
@@ -34,11 +41,18 @@ export function StoryReplyBar({ placeholder, onSend, onFocusChange }: StoryReply
         placeholderTextColor="rgba(255,255,255,0.85)"
         style={styles.input}
         returnKeyType="send"
-        onSubmitEditing={send}
+        onSubmitEditing={() => void send()}
+        editable={!sending}
       />
       {draft.trim() ? (
-        <Pressable onPress={send} style={styles.send} accessibilityRole="button" accessibilityLabel="Send reply">
-          <Text style={styles.sendText}>Send</Text>
+        <Pressable
+          onPress={() => void send()}
+          disabled={sending}
+          style={styles.send}
+          accessibilityRole="button"
+          accessibilityLabel="Send reply"
+        >
+          <Text style={styles.sendText}>{sending ? 'Sending' : 'Send'}</Text>
         </Pressable>
       ) : null}
     </View>
