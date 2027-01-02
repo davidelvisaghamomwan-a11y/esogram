@@ -141,6 +141,7 @@ export default function StoryViewerScreen() {
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
   const followingList = useProfileStore((state) => state.following[state.me]);
+  const followingHydrated = Array.isArray(followingList);
   const following = useMemo(() => followingList ?? [], [followingList]);
   const blocked = useProfileStore((state) => state.blocked);
 
@@ -155,21 +156,33 @@ export default function StoryViewerScreen() {
   // The viewer walks one queue of live stories. Only followed accounts enter
   // it, never strangers. Own stories stay at the front for the owner's ring.
   const storyAllowed = useMemo(() => (name: string, item: Story) => {
-    if (name !== me && !following.includes(name)) return false;
+    if (name !== me && !following.includes(name)) {
+      // Home already filtered the tray. While the follow list is still
+      // loading, keep the account the user just opened in the queue.
+      const openingThisOwner = Boolean(raw) && (
+        normalizeId(name) === normalizeId(raw) ||
+        normalizeId(direct?.username) === normalizeId(name)
+      );
+      if (!(openingThisOwner && !followingHydrated)) return false;
+    }
     if (blocked.includes(name) || blockedEntries.some((entry) => entry.username === name) || blockedByOthers.includes(name)) return false;
     if (name !== me && mutedAccounts.some((entry) => entry.username === name && entry.muteStory)) return false;
     if (item.audience === 'close_friends' && name !== me && !item.visibilityVerified && !canSeeCloseFriendsContent(name, me)) return false;
     return true;
-  }, [me, following, blocked, blockedEntries, blockedByOthers, mutedAccounts]);
+  }, [me, following, followingHydrated, raw, direct?.username, blocked, blockedEntries, blockedByOthers, mutedAccounts]);
 
   const routeKey = raw ?? '';
   const queueRouteRef = useRef(routeKey);
   const queueSeenRef = useRef(seen);
   const openedCountRef = useRef(0);
+  const closed = useRef(false);
+  const openedAt = useRef(Date.now());
   if (queueRouteRef.current !== routeKey) {
     queueRouteRef.current = routeKey;
     openedCountRef.current = 0;
     queueSeenRef.current = seen;
+    openedAt.current = Date.now();
+    closed.current = false;
   } else if (openedCountRef.current === 0) {
     // Before the first story plays, keep the snapshot in step with server seen flags.
     queueSeenRef.current = seen;
@@ -207,7 +220,7 @@ export default function StoryViewerScreen() {
   );
   const stories = sortStoriesChronologically(ownerQueueStories.length ? ownerQueueStories : ownerStories);
   const currentUser = { id: users[me]?.id ?? '', username: me };
-  const activeStory: Story | undefined = currentEntry?.story ?? (queueIndex < 0 ? (direct ?? (normalizeId(queueOwner) === normalizeId(me) ? ownerStories[0] : undefined)) : undefined);
+  const activeStory: Story | undefined = currentEntry?.story ?? (queueIndex < 0 ? (direct ?? ownerStories[0]) : undefined);
   // Ownership is recomputed from the active story on every change. A local
   // story can be saved before the profile id exists, so the owner username is
   // also a reliable owner check.
@@ -257,11 +270,11 @@ export default function StoryViewerScreen() {
   const canReply = Boolean(story) && !isOwner && story?.replyPrivacy !== 'off' && story?.canReply !== false;
   const typingReply = reply.trim().length > 0;
   const locationSticker = story?.stickers.find((item) => item.type === 'location');
-  const canViewStory = Boolean(story) && owner !== me && !following.includes(owner) ? false : Boolean(story) && (isMine || (
+  const canViewStory = Boolean(story) && owner !== me && followingHydrated && !following.includes(owner) ? false : Boolean(story) && (isMine || (
     !blocked.includes(owner) &&
     !blockedEntries.some((entry) => entry.username === owner) &&
     !blockedByOthers.includes(owner) &&
-    (!user?.isPrivate || following.includes(owner)) &&
+    (!user?.isPrivate || !followingHydrated || following.includes(owner)) &&
     (story?.audience !== 'close_friends' || story.visibilityVerified || canSeeCloseFriendsContent(owner, me))
   ));
   // The rows load when the sheet opens; the count is already in the feed.
@@ -280,7 +293,6 @@ export default function StoryViewerScreen() {
   const replyInputRef = useRef<TextInput>(null);
   const elapsed = useRef(0);
   const held = useRef(false);
-  const closed = useRef(false);
   const sendingReply = useRef(false);
   const aiTimers = useRef<ReturnType<typeof setInterval>[]>([]);
   const alive = useRef(true);
@@ -525,7 +537,12 @@ export default function StoryViewerScreen() {
   // Tap right: next slide (or the next person's first slide). Tap left:
   // previous slide (or the previous person's last slide). The end of the last
   // person closes the viewer. Swipe left/right jumps a whole person at a time.
-  const next = () => applyMove(tapNext(queue, queueIndex), 'next');
+  const next = () => {
+    // A player "ended" event can arrive before the queue index is ready.
+    // Closing then would drop the user back on Home as the story opens.
+    if (queueIndex < 0 || queueIndex >= queue.length || !queue[queueIndex]) return;
+    applyMove(tapNext(queue, queueIndex), 'next');
+  };
   const previous = () => applyMove(tapPrevious(queue, queueIndex), 'previous');
   const nextUser = (drag?: DragTurn) => applyMove(swipeNextUser(queue, queueIndex), 'skip', drag);
   const previousUser = (drag?: DragTurn) => applyMove(swipePreviousUser(queue, queueIndex), 'previous', drag);
@@ -623,12 +640,8 @@ export default function StoryViewerScreen() {
     return true;
   };
 
-  // A failed slide skips to the next one after 2 seconds, with no error text.
-  useEffect(() => {
-    if (!mediaError) return;
-    const timer = setTimeout(() => nextRef.current(), 2000);
-    return () => clearTimeout(timer);
-  }, [mediaError, slideToken]);
+  // A failed slide stays on the fallback. Skipping used to walk the queue
+  // and close the viewer back to Home as soon as the last clip failed.
 
   // Preload the next slide, the previous one, the next person's first slide
   // and the previous person's last slide, so a tap, an automatic advance or
@@ -676,8 +689,14 @@ export default function StoryViewerScreen() {
           }
         },
         onPanResponderRelease: (_event, gesture) => {
-          // Swipe down: close with the slide away.
+          // Swipe down: close with the slide away. Ignore the leftover finger
+          // motion from the tap that opened the viewer.
           if (gesture.dy > 110) {
+            if (Date.now() - openedAt.current < 450) {
+              finishTurn(null, true);
+              Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
+              return;
+            }
             Animated.timing(fade, { toValue: 0, duration: 150, useNativeDriver: true }).start(close);
             return;
           }
@@ -869,7 +888,7 @@ export default function StoryViewerScreen() {
   }
 
   // The story queue is for your own stories and accounts you follow only.
-  if (owner && owner !== me && !following.includes(owner)) {
+  if (owner && owner !== me && followingHydrated && !following.includes(owner)) {
     return (
       <View style={[styles.empty, { paddingTop: insets.top + 24 }]}>
         <Ionicons name="person-add-outline" size={44} color={STORY.muted} />
@@ -1067,7 +1086,7 @@ export default function StoryViewerScreen() {
           onMediaReady={() => setReadyToken(slideToken)}
           onMediaError={() => setErrorToken(slideToken)}
           onMediaProgress={(positionMs, durationMs) => { if (durationMs > 0) setProgress(Math.min(1, positionMs / Math.min(60000, durationMs))); if (durationMs > 0) setMediaDurationMs(durationMs); }}
-          onMediaEnded={() => nextRef.current()}
+          onMediaEnded={() => { if (mediaReady) nextRef.current(); }}
           toggleMute={toggleMute}
           setPaused={setPaused}
           setReply={setReply}

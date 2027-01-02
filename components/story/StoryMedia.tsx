@@ -80,14 +80,38 @@ export function StoryMedia({ story, paused, muted = true, volume = 1, loop = fal
   // (or for a permanently missing URL). A null source while authenticated
   // media is still resolving is loading, not failure.
   useEffect(() => {
-    if (!isPhoto) return;
+    if (isPhoto) {
+      if (sourceFailed || (!source && !isProtectedPending(media))) {
+        setPhotoFailed(true);
+        onError?.();
+      }
+      return;
+    }
+    if (story.kind !== 'video' && story.kind !== 'boomerang') return;
     if (sourceFailed || (!source && !isProtectedPending(media))) {
-      setPhotoFailed(true);
       onError?.();
     }
-  }, [isPhoto, source, sourceFailed, media, onError]);
+  }, [isPhoto, source, sourceFailed, media, onError, story.kind]);
 
   if (story.kind === 'video' || story.kind === 'boomerang') {
+    // An empty Android player reports STATE_ENDED. That fired playToEnd as
+    // soon as the viewer opened, and the last slide then closed back to Home.
+    // Keep the skeleton up until the real clip URL is ready, and never mount
+    // the player with a null source.
+    if (!source && !sourceFailed) {
+      return (
+        <View style={[styles.fill, { backgroundColor: '#000000' }]}>
+          <StorySkeleton />
+        </View>
+      );
+    }
+    if (sourceFailed || !source) {
+      return (
+        <View style={[styles.fill, { backgroundColor: '#000000' }]}>
+          <StoryFallback />
+        </View>
+      );
+    }
     return <StoryVideo story={story} paused={paused} muted={muted} volume={volume} loop={loop} surfaceType={surfaceType} source={source} sourceFailed={sourceFailed}
       onReady={onReady} onError={onError} onProgress={onProgress} onEnded={onEnded} />;
   }
@@ -246,7 +270,21 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sur
         const durationMs = Number.isFinite(player.duration) ? player.duration * 1000 : 0;
         callbacks.current.onProgress?.(currentTime * 1000, durationMs);
       }),
-      player.addListener('playToEnd', () => callbacks.current.onEnded?.()),
+      player.addListener('playToEnd', () => {
+        // ExoPlayer also enters STATE_ENDED for an empty playlist. That is
+        // not the end of the story clip, so the viewer must stay open.
+        let duration = 0;
+        let position = 0;
+        try {
+          duration = Number(player.duration);
+          position = Number(player.currentTime);
+        } catch {
+          return;
+        }
+        if (!Number.isFinite(duration) || duration < 0.25) return;
+        if (!Number.isFinite(position) || position < Math.min(duration - 0.35, duration * 0.85)) return;
+        callbacks.current.onEnded?.();
+      }),
     ];
     // The native player can be ready before the listeners attach. Read its
     // current status once so a fast local load never stays on the skeleton.
