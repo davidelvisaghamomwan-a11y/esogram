@@ -127,10 +127,11 @@ test('the viewer walks the full tray queue and turns like a cube between people'
   assert.ok(viewer.includes('ownerStart(queue, queueIndex)'), 'the previous person slide is preloaded');
 });
 
-test('video progress follows the player, and a failed slide skips after 2 seconds', () => {
+test('video progress follows the player, and a failed media item cannot auto-close the viewer', () => {
   assert.match(viewer, /onMediaProgress=\{\(positionMs, durationMs\) => \{ if \(durationMs > 0\) setProgress/);
   assert.match(viewer, /onMediaEnded=\{\(\) => nextRef\.current\(\)\}/);
-  assert.match(viewer, /setTimeout\(\(\) => nextRef\.current\(\), 2000\)/);
+  assert.doesNotMatch(viewer, /setTimeout\(\(\) => nextRef\.current\(\), 2000\)/);
+  assert.match(viewer, /onMediaError=\{\(\) => setErrorToken\(slideToken\)\}/);
   assert.match(media, /addListener\('playToEnd'/);
   assert.match(media, /addListener\('timeUpdate'/);
 });
